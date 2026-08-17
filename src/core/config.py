@@ -1,0 +1,48 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    app_name: str = "LegalAI AI Service"
+    app_env: str = "development"
+    app_host: str = "localhost"
+    app_port: int = 8000
+
+    ocr_lang: str = "vie+eng"
+    pdf_text_min_chars: int = 20
+    tesseract_cmd: str | None = None
+    poppler_path: str | None = None
+
+    gemini_api_key: str
+    embedding_model: str = "gemini-embedding-001"
+    embedding_dimensions: int = 768
+    embedding_max_retries: int = 5
+    embedding_initial_retry_seconds: int = 20
+
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+    postgres_db: str
+    postgres_user: str
+    postgres_password: str
+    postgres_vector_dimensions: int = 768
+
+    elasticsearch_url: str = "http://localhost:9200"
+    elasticsearch_index: str = "legal_hybrid_index"
+
+    minio_endpoint: str = "localhost:9000"
+    minio_access_key: str
+    minio_secret_key: str
+    minio_bucket: str = "legal-documents"
+    minio_secure: bool = False
+    local_download_dir: str = "tmp/downloads"
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+    )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
