@@ -1,0 +1,96 @@
+from pathlib import Path
+
+from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
+from src.services.embedding_service import EmbeddingService
+from src.services.legal_chunker import LegalChunker
+from src.services.legal_text_normalizer import LegalTextNormalizer
+from src.services.parsers.parser_factory import DocumentParserFactory
+from src.services.postgres_chunk_store import PostgresChunkStore
+from src.services.minio_service import MinioService
+
+class IngestionService:
+    def __init__(self) -> None:
+        self.normalizer = LegalTextNormalizer()
+        self.chunker = LegalChunker()
+        self.embedder = EmbeddingService()
+        self.postgres_store = PostgresChunkStore()
+        self.elasticsearch_store = ElasticsearchChunkStore()
+        self.minio_service = MinioService()
+
+    def ingest_local_file(
+        self,
+        file_path: str | Path,
+        document_id: int,
+        object_key: str | None = None,
+        source_file: str | None = None,
+        title: str | None = None,
+    ) -> dict:
+        path = Path(file_path)
+
+        display_source_file = source_file or path.name
+
+        if not path.exists():
+            raise FileNotFoundError(f"File not found: {path}")
+
+        parser = DocumentParserFactory.get_parser(path)
+        parsed_document = parser.parse(path)
+        parsed_document.text = self.normalizer.normalize(parsed_document.text)
+
+        chunks = self.chunker.chunk(
+            parsed_document=parsed_document,
+            source_file=display_source_file,
+            document_id=document_id,
+            object_key=object_key,
+            title=title,
+        )
+
+        if not chunks:
+            raise ValueError("No legal article headings found in document")
+
+        chunks_with_embeddings = []
+
+        for index, chunk in enumerate(chunks):
+            chunk.metadata["chunk_index"] = index
+
+            embedding = self.embedder.embed_text(chunk.content)
+            chunks_with_embeddings.append((chunk, embedding))
+
+        self.postgres_store.init_store()
+        self.elasticsearch_store.init_store()
+
+        self.postgres_store.delete_by_document_id(document_id)
+        self.elasticsearch_store.delete_by_document_id(document_id)
+
+        postgres_saved = self.postgres_store.save_chunks(chunks_with_embeddings)
+        elasticsearch_saved = self.elasticsearch_store.save_chunks(
+            chunks_with_embeddings
+        )
+
+        return {
+            "document_id": document_id,
+            "source_file": display_source_file,
+            "title": title,
+            "object_key": object_key,
+            "total_chunks": len(chunks),
+            "postgres_saved": postgres_saved,
+            "elasticsearch_saved": elasticsearch_saved,
+        }
+
+    def ingest_minio_document(
+        self,
+        document_id: int,
+        object_key: str,
+        source_file: str | None = None,
+        title: str | None = None,
+    ) -> dict:
+        local_path = self.minio_service.download_file(object_key)
+
+        result = self.ingest_local_file(
+            file_path=local_path,
+            document_id=document_id,
+            object_key=object_key,
+            source_file=source_file,
+            title=title,
+        )
+
+        return result
