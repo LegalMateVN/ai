@@ -46,6 +46,16 @@ ANSWER_PROMPT_TEMPLATE = """
 {question}
 """
 
+TITLE_PROMPT_TEMPLATE = """
+Dựa vào câu hỏi và câu trả lời dưới đây, hãy đặt một tiêu đề ngắn gọn (tối đa 6 từ)
+để đại diện cho chủ đề của cuộc trò chuyện này. Tiêu đề bằng tiếng Việt, không dùng
+dấu ngoặc kép, không có dấu chấm câu ở cuối, không giải thích thêm.
+Chỉ trả về đúng tiêu đề, tuyệt đối không thêm gì khác.
+
+Câu hỏi: {question}
+Câu trả lời: {answer}
+"""
+
 
 class GenerationService:
     def __init__(self) -> None:
@@ -97,3 +107,18 @@ class GenerationService:
                 "Hệ thống AI đang gặp lỗi khi tổng hợp câu trả lời. "
                 "Bạn vui lòng thử lại sau."
             )
+
+    def generate_title(self, question: str, answer: str) -> str:
+        prompt = TITLE_PROMPT_TEMPLATE.format(question=question, answer=answer)
+
+        try:
+            response = self.client.models.generate_content(
+                model=self.settings.generation_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(temperature=0.3),
+            )
+            title = response.text.strip().strip('"').strip("'").strip()
+            return title or question[:60]
+        except Exception as exc:
+            print(f"Lỗi generate title: {exc}")
+            return question[:60]
