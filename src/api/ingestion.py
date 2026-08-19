@@ -1,6 +1,12 @@
 from fastapi import APIRouter
 
-from src.schemas.ingestion import IngestDocumentRequest, IngestDocumentResponse
+from src.schemas.ingestion import (
+    DeleteDocumentChunksResponse,
+    IngestDocumentRequest,
+    IngestDocumentResponse,
+    UpdateDocumentMetadataRequest,
+    UpdateDocumentMetadataResponse,
+)
 from src.services.ingestion_service import IngestionService
 
 router = APIRouter(prefix="/ingestions", tags=["Ingestion"])
@@ -16,3 +22,29 @@ def ingest_document(payload: IngestDocumentRequest) -> IngestDocumentResponse:
     )
 
     return IngestDocumentResponse(**result)
+
+
+@router.delete(
+    "/documents/{document_id}/chunks",
+    response_model=DeleteDocumentChunksResponse,
+)
+def delete_document_chunks(document_id: int) -> DeleteDocumentChunksResponse:
+    result = IngestionService().delete_document_chunks(document_id=document_id)
+
+    return DeleteDocumentChunksResponse(**result)
+
+
+@router.patch(
+    "/documents/{document_id}/metadata",
+    response_model=UpdateDocumentMetadataResponse,
+)
+def update_document_metadata(
+    document_id: int,
+    payload: UpdateDocumentMetadataRequest,
+) -> UpdateDocumentMetadataResponse:
+    result = IngestionService().update_document_title_metadata(
+        document_id=document_id,
+        title=payload.title,
+    )
+
+    return UpdateDocumentMetadataResponse(**result)

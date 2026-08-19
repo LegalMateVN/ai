@@ -138,3 +138,40 @@ class IngestionService:
         )
 
         return result
+
+    def delete_document_chunks(self, document_id: int) -> dict:
+        self.postgres_store.init_store()
+        self.elasticsearch_store.init_store()
+
+        postgres_deleted = self.postgres_store.delete_by_document_id(document_id)
+        elasticsearch_deleted = self.elasticsearch_store.delete_by_document_id(
+            document_id
+        )
+
+        return {
+            "document_id": document_id,
+            "postgres_deleted": postgres_deleted,
+            "elasticsearch_deleted": elasticsearch_deleted,
+        }
+
+    def update_document_title_metadata(self, document_id: int, title: str) -> dict:
+        self.postgres_store.init_store()
+        self.elasticsearch_store.init_store()
+
+        postgres_updated = self.postgres_store.update_van_ban_by_document_id(
+            document_id=document_id,
+            van_ban=title,
+        )
+        elasticsearch_updated = (
+            self.elasticsearch_store.update_van_ban_by_document_id(
+                document_id=document_id,
+                van_ban=title,
+            )
+        )
+
+        return {
+            "document_id": document_id,
+            "title": title,
+            "postgres_updated": postgres_updated,
+            "elasticsearch_updated": elasticsearch_updated,
+        }
