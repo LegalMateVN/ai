@@ -36,6 +36,16 @@ class Settings(BaseSettings):
     minio_bucket: str = "legal-documents"
     minio_secure: bool = False
 
+    generation_model: str = "gemini-2.5-flash"
+    generation_temperature: float = 0.3
+    chat_history_max_turns: int = 5
+
+    retrieval_top_k: int = 5
+    retrieval_knn_k: int = 10
+    retrieval_num_candidates: int = 50
+    retrieval_rrf_k: int = 60
+    retrieval_min_rrf_score: float = 0.015
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
