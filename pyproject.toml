@@ -6,7 +6,7 @@ authors = [
     {name = "2112pk1z",email = "viet04hoang@gmail.com"}
 ]
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<4.0"
 dependencies = [
     "fastapi (>=0.141.1,<0.142.0)",
     "uvicorn (>=0.52.3,<0.53.0)",
@@ -22,8 +22,12 @@ dependencies = [
     "pgvector (>=0.5.0,<0.6.0)",
     "elasticsearch (==8.15.0)",
     "minio (>=7.2.20,<8.0.0)",
+    "langgraph (>=1.2.11,<2.0.0)",
 ]
 
+
+[tool.poetry]
+package-mode = false
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
