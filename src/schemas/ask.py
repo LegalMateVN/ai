@@ -1,0 +1,51 @@
+from enum import StrEnum
+
+from pydantic import BaseModel
+
+
+class ChatRole(StrEnum):
+    USER = "user"
+    ASSISTANT = "assistant"
+
+
+class ChatTurn(BaseModel):
+    role: ChatRole
+    content: str
+
+
+class AskIntent(StrEnum):
+    LEGAL = "LEGAL"
+    UNSAFE = "UNSAFE"
+    OUT_OF_SCOPE = "OUT_OF_SCOPE"
+    PROMPT_INJECTION = "PROMPT_INJECTION"
+
+
+class AskStatus(StrEnum):
+    ANSWERED = "answered"
+    NO_CONTEXT = "no_context"
+    UNSAFE = "unsafe"
+    OUT_OF_SCOPE = "out_of_scope"
+    PROMPT_INJECTION = "prompt_injection"
+
+
+class Citation(BaseModel):
+    text: str
+    content: str
+    van_ban: str | None = None
+    dieu: str | None = None
+    khoan: str | None = None
+    diem: str | None = None
+    source_file: str | None = None
+    document_id: int | None = None
+    score: float
+
+
+class AskRequest(BaseModel):
+    question: str
+    history: list[ChatTurn] = []
+
+
+class AskResponse(BaseModel):
+    answer: str
+    citations: list[Citation] = []
+    status: AskStatus

@@ -88,3 +88,60 @@ class ElasticsearchChunkStore:
         self.client.indices.refresh(index=self.settings.elasticsearch_index)
 
         return saved_count
+
+    def hybrid_search(
+        self,
+        query_vector: list[float],
+        query_text: str,
+    ) -> list[tuple[dict, float]]:
+        """Kết hợp KNN (vector) và BM25 (từ khóa) bằng Reciprocal Rank Fusion.
+
+        Trả về top_k tài liệu (source dict kèm điểm RRF), đã lọc dưới
+        min_rrf_score, sắp xếp điểm cao xuống thấp.
+        """
+        index_name = self.settings.elasticsearch_index
+
+        knn_response = self.client.search(
+            index=index_name,
+            knn={
+                "field": "embedding",
+                "query_vector": query_vector,
+                "k": self.settings.retrieval_knn_k,
+                "num_candidates": self.settings.retrieval_num_candidates,
+            },
+            source=["content", "metadata"],
+            size=self.settings.retrieval_knn_k,
+        )
+
+        bm25_response = self.client.search(
+            index=index_name,
+            query={"match": {"content": query_text}},
+            source=["content", "metadata"],
+            size=self.settings.retrieval_knn_k,
+        )
+
+        rrf_k = self.settings.retrieval_rrf_k
+        rrf_scores: dict[str, float] = {}
+        docs_by_id: dict[str, dict] = {}
+
+        for rank, hit in enumerate(knn_response["hits"]["hits"], start=1):
+            doc_id = hit["_id"]
+            docs_by_id[doc_id] = hit["_source"]
+            rrf_scores[doc_id] = 1.0 / (rrf_k + rank)
+
+        for rank, hit in enumerate(bm25_response["hits"]["hits"], start=1):
+            doc_id = hit["_id"]
+            if doc_id not in docs_by_id:
+                docs_by_id[doc_id] = hit["_source"]
+                rrf_scores[doc_id] = 0.0
+            rrf_scores[doc_id] += 1.0 / (rrf_k + rank)
+
+        sorted_ids = sorted(
+            rrf_scores.items(), key=lambda item: item[1], reverse=True
+        )[: self.settings.retrieval_top_k]
+
+        return [
+            (docs_by_id[doc_id], score)
+            for doc_id, score in sorted_ids
+            if score >= self.settings.retrieval_min_rrf_score
+        ]
