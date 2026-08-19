@@ -8,14 +8,14 @@ from src.services.parsers.txt_parser import TxtParser
 
 
 class DocumentParser(Protocol):
-    def parse(self, file_path: str | Path) -> ParsedDocument:
+    def parse(self, source: str | Path | bytes) -> ParsedDocument:
         pass
 
 
 class DocumentParserFactory:
     @staticmethod
-    def get_parser(file_path: str | Path) -> DocumentParser:
-        suffix = Path(file_path).suffix.lower()
+    def get_parser(file_name: str | Path) -> DocumentParser:
+        suffix = Path(file_name).suffix.lower()
 
         if suffix == ".txt":
             return TxtParser()
