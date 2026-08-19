@@ -1,3 +1,5 @@
+from typing import Iterator
+
 from google import genai
 from google.genai import types
 
@@ -122,3 +124,54 @@ class GenerationService:
         except Exception as exc:
             print(f"Lỗi generate title: {exc}")
             return question[:60]
+
+    def generate_answer_stream(
+        self,
+        question: str,
+        history_text: str,
+        reference_text: str,
+    ) -> Iterator[str]:
+        prompt = ANSWER_PROMPT_TEMPLATE.format(
+            history_text=history_text,
+            reference_text=reference_text,
+            question=question,
+        )
+
+        try:
+            stream = self.client.models.generate_content_stream(
+                model=self.settings.generation_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=GENERATION_SYSTEM_PROMPT,
+                    temperature=self.settings.generation_temperature,
+                ),
+            )
+            for chunk in stream:
+                if chunk.text:
+                    yield chunk.text
+        except Exception as exc:
+            print(f"Lỗi generate answer stream: {exc}")
+            yield (
+                "Hệ thống AI đang gặp lỗi khi tổng hợp câu trả lời. "
+                "Bạn vui lòng thử lại sau."
+            )
+
+    def generate_title_stream(self, question: str, answer: str) -> Iterator[str]:
+        prompt = TITLE_PROMPT_TEMPLATE.format(question=question, answer=answer)
+
+        try:
+            stream = self.client.models.generate_content_stream(
+                model=self.settings.generation_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(temperature=0.3),
+            )
+            has_output = False
+            for chunk in stream:
+                if chunk.text:
+                    has_output = True
+                    yield chunk.text
+            if not has_output:
+                yield question[:60]
+        except Exception as exc:
+            print(f"Lỗi generate title stream: {exc}")
+            yield question[:60]

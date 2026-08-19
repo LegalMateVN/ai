@@ -1,4 +1,4 @@
-from typing import TypedDict
+from typing import Iterator, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
@@ -73,6 +73,73 @@ class AskService:
             citations=final_state.get("citations", []),
             status=AskStatus(final_state["status"]),
         )
+
+    def ask_stream(
+        self,
+        question: str,
+        history: list[ChatTurn],
+    ) -> Iterator[dict]:
+        """Biến thể streaming của ask(): tái dùng đúng các node method của
+        graph (không đi qua StateGraph.invoke, vốn chặn tới khi xong toàn bộ)
+        để có thể yield token trả lời ngay khi Gemini sinh ra.
+
+        Yield các event dict:
+        - {"type": "citations", "citations": [...]}: gửi 1 lần, ngay khi biết.
+        - {"type": "chunk", "text": "..."}: từng mảnh text của câu trả lời.
+        - {"type": "done", "status": "..."}: cuối cùng, kèm status.
+        """
+        state: RAGState = {
+            "question": question,
+            "history_text": self._format_history(history),
+        }
+
+        state.update(self._intent_guard_node(state))
+        intent_route = self._route_intent(state)
+
+        if intent_route != "hop_le":
+            fallback_node = {
+                "khong_an_toan": self._safety_fallback_node,
+                "ngoai_pham_vi": self._out_of_scope_fallback_node,
+                "tan_cong_he_thong": self._security_fallback_node,
+            }[intent_route]
+            result = fallback_node(state)
+
+            yield {"type": "citations", "citations": []}
+            yield {"type": "chunk", "text": result["answer"]}
+            yield {"type": "done", "status": result["status"]}
+            return
+
+        state.update(self._retrieve_node(state))
+        retrieval_route = self._route_retrieval(state)
+
+        if retrieval_route != "co_du_lieu":
+            result = self._fallback_node(state)
+
+            yield {"type": "citations", "citations": []}
+            yield {"type": "chunk", "text": result["answer"]}
+            yield {"type": "done", "status": result["status"]}
+            return
+
+        yield {
+            "type": "citations",
+            "citations": [c.model_dump() for c in state.get("citations", [])],
+        }
+
+        full_answer = ""
+        for text_chunk in self.generator.generate_answer_stream(
+            state["question"],
+            state["history_text"],
+            state["reference_text"],
+        ):
+            full_answer += text_chunk
+            yield {"type": "chunk", "text": text_chunk}
+
+        status = (
+            AskStatus.NO_CONTEXT.value
+            if full_answer.strip() == FALLBACK_ANSWER
+            else AskStatus.ANSWERED.value
+        )
+        yield {"type": "done", "status": status}
 
     # --- Xây dựng graph ---------------------------------------------------
 
