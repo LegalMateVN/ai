@@ -146,6 +146,13 @@ class AskService:
             state["reference_text"],
         )
 
+        # Dù retrieval có tài liệu vượt ngưỡng RRF, model vẫn có thể tự đánh giá
+        # chúng không thực sự trả lời được câu hỏi (xem rule #1 trong
+        # GENERATION_SYSTEM_PROMPT) — khi đó phải coi như no_context, không
+        # gắn kèm các citation không liên quan vào một response "answered".
+        if answer.strip() == FALLBACK_ANSWER:
+            return {"answer": answer, "citations": [], "status": AskStatus.NO_CONTEXT.value}
+
         return {"answer": answer, "status": AskStatus.ANSWERED.value}
 
     def _fallback_node(self, state: RAGState) -> dict:
