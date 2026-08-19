@@ -1,3 +1,4 @@
+from io import BytesIO
 from pathlib import Path
 
 from docx import Document
@@ -6,10 +7,9 @@ from src.schemas.ingestion import ParsedDocument, ParsedPage
 
 
 class DocxParser:
-    def parse(self, file_path: str | Path) -> ParsedDocument:
-        path = Path(file_path)
-
-        document = Document(path)
+    def parse(self, source: str | Path | bytes) -> ParsedDocument:
+        document_source = BytesIO(source) if isinstance(source, bytes) else Path(source)
+        document = Document(document_source)
         paragraphs = [p.text.strip() for p in document.paragraphs if p.text.strip()]
         text = "\n".join(paragraphs)
 

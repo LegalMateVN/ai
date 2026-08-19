@@ -1,7 +1,8 @@
+from io import BytesIO
 from pathlib import Path
 
 import pytesseract
-from pdf2image import convert_from_path
+from pdf2image import convert_from_bytes
 from pypdf import PdfReader
 
 from src.core.config import get_settings
@@ -15,9 +16,9 @@ class PdfParser:
         if self.settings.tesseract_cmd:
             pytesseract.pytesseract.tesseract_cmd = self.settings.tesseract_cmd
 
-    def parse(self, file_path: str | Path) -> ParsedDocument:
-        path = Path(file_path)
-        reader = PdfReader(path)
+    def parse(self, source: str | Path | bytes) -> ParsedDocument:
+        document_bytes = source if isinstance(source, bytes) else Path(source).read_bytes()
+        reader = PdfReader(BytesIO(document_bytes))
 
         pages: list[ParsedPage] = []
 
@@ -25,7 +26,7 @@ class PdfParser:
             text = page.extract_text() or ""
 
             if len(text.strip()) < self.settings.pdf_text_min_chars:
-                ocr_text = self._ocr_page(path, index)
+                ocr_text = self._ocr_page(document_bytes, index)
                 if ocr_text.strip():
                     text = ocr_text
 
@@ -44,9 +45,9 @@ class PdfParser:
             pages=pages,
         )
 
-    def _ocr_page(self, file_path: Path, page_number: int) -> str:
-        images = convert_from_path(
-            file_path,
+    def _ocr_page(self, document_bytes: bytes, page_number: int) -> str:
+        images = convert_from_bytes(
+            document_bytes,
             first_page=page_number,
             last_page=page_number,
             poppler_path=self.settings.poppler_path,

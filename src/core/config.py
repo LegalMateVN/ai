@@ -35,7 +35,6 @@ class Settings(BaseSettings):
     minio_secret_key: str
     minio_bucket: str = "legal-documents"
     minio_secure: bool = False
-    local_download_dir: str = "tmp/downloads"
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from src.schemas.ingestion import ParsedDocument
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
 from src.services.embedding_service import EmbeddingService
 from src.services.legal_chunker import LegalChunker
@@ -7,6 +8,7 @@ from src.services.legal_text_normalizer import LegalTextNormalizer
 from src.services.parsers.parser_factory import DocumentParserFactory
 from src.services.postgres_chunk_store import PostgresChunkStore
 from src.services.minio_service import MinioService
+
 
 class IngestionService:
     def __init__(self) -> None:
@@ -36,9 +38,48 @@ class IngestionService:
         parsed_document = parser.parse(path)
         parsed_document.text = self.normalizer.normalize(parsed_document.text)
 
+        return self._store_parsed_document(
+            parsed_document=parsed_document,
+            document_id=document_id,
+            object_key=object_key,
+            source_file=display_source_file,
+            title=title,
+        )
+
+    def ingest_bytes(
+        self,
+        content: bytes,
+        file_name: str,
+        document_id: int,
+        object_key: str | None = None,
+        source_file: str | None = None,
+        title: str | None = None,
+    ) -> dict:
+        display_source_file = source_file or Path(file_name).name
+
+        parser = DocumentParserFactory.get_parser(file_name)
+        parsed_document = parser.parse(content)
+        parsed_document.text = self.normalizer.normalize(parsed_document.text)
+
+        return self._store_parsed_document(
+            parsed_document=parsed_document,
+            document_id=document_id,
+            object_key=object_key,
+            source_file=display_source_file,
+            title=title,
+        )
+
+    def _store_parsed_document(
+        self,
+        parsed_document: ParsedDocument,
+        document_id: int,
+        object_key: str | None,
+        source_file: str,
+        title: str | None,
+    ) -> dict:
         chunks = self.chunker.chunk(
             parsed_document=parsed_document,
-            source_file=display_source_file,
+            source_file=source_file,
             document_id=document_id,
             object_key=object_key,
             title=title,
@@ -68,7 +109,7 @@ class IngestionService:
 
         return {
             "document_id": document_id,
-            "source_file": display_source_file,
+            "source_file": source_file,
             "title": title,
             "object_key": object_key,
             "total_chunks": len(chunks),
@@ -83,13 +124,16 @@ class IngestionService:
         source_file: str | None = None,
         title: str | None = None,
     ) -> dict:
-        local_path = self.minio_service.download_file(object_key)
+        document_bytes = self.minio_service.get_file_bytes(object_key)
+        parser_source_name = source_file or object_key
+        display_source_file = source_file or Path(object_key).name
 
-        result = self.ingest_local_file(
-            file_path=local_path,
+        result = self.ingest_bytes(
+            content=document_bytes,
+            file_name=parser_source_name,
             document_id=document_id,
             object_key=object_key,
-            source_file=source_file,
+            source_file=display_source_file,
             title=title,
         )
 
