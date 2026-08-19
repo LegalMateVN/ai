@@ -38,13 +38,13 @@ class ElasticsearchChunkStore:
             },
         )
 
-    def delete_by_document_id(self, document_id: int) -> None:
+    def delete_by_document_id(self, document_id: int) -> int:
         index_name = self.settings.elasticsearch_index
 
         if not self.client.indices.exists(index=index_name):
-            return
+            return 0
 
-        self.client.delete_by_query(
+        response = self.client.delete_by_query(
             index=index_name,
             query={
                 "term": {
@@ -54,6 +54,41 @@ class ElasticsearchChunkStore:
             conflicts="proceed",
             refresh=True,
         )
+
+        deleted_count = response.get("deleted", 0)
+        return int(deleted_count)
+
+    def update_van_ban_by_document_id(self, document_id: int, van_ban: str) -> int:
+        index_name = self.settings.elasticsearch_index
+
+        if not self.client.indices.exists(index=index_name):
+            return 0
+
+        response = self.client.update_by_query(
+            index=index_name,
+            query={
+                "term": {
+                    "document_id": document_id,
+                }
+            },
+            script={
+                "source": """
+                    if (ctx._source.metadata == null) {
+                        ctx._source.metadata = [:];
+                    }
+                    ctx._source.metadata.van_ban = params.van_ban;
+                """,
+                "lang": "painless",
+                "params": {
+                    "van_ban": van_ban,
+                },
+            },
+            conflicts="proceed",
+            refresh=True,
+        )
+
+        updated_count = response.get("updated", 0)
+        return int(updated_count)
 
     def save_chunk(
         self,

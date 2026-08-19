@@ -61,7 +61,7 @@ class PostgresChunkStore:
         cur.close()
         conn.close()
 
-    def delete_by_document_id(self, document_id: int) -> None:
+    def delete_by_document_id(self, document_id: int) -> int:
         conn = self._get_connection()
         cur = conn.cursor()
 
@@ -69,10 +69,34 @@ class PostgresChunkStore:
             "DELETE FROM document_chunks WHERE document_id = %s;",
             (document_id,),
         )
+        deleted_count = cur.rowcount
 
         conn.commit()
         cur.close()
         conn.close()
+
+        return deleted_count
+
+    def update_van_ban_by_document_id(self, document_id: int, van_ban: str) -> int:
+        conn = self._get_connection()
+        cur = conn.cursor()
+
+        cur.execute(
+            """
+            UPDATE document_chunks
+            SET metadata = jsonb_set(metadata, '{van_ban}', to_jsonb(%s::text), true),
+                updated_at = now()
+            WHERE document_id = %s;
+            """,
+            (van_ban, document_id),
+        )
+        updated_count = cur.rowcount
+
+        conn.commit()
+        cur.close()
+        conn.close()
+
+        return updated_count
 
     def save_chunk(
         self,

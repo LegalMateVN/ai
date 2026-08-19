@@ -30,3 +30,20 @@ class IngestDocumentResponse(BaseModel):
     postgres_saved: int
     elasticsearch_saved: int
     title: str | None = None
+
+
+class DeleteDocumentChunksResponse(BaseModel):
+    document_id: int
+    postgres_deleted: int
+    elasticsearch_deleted: int
+
+
+class UpdateDocumentMetadataRequest(BaseModel):
+    title: str
+
+
+class UpdateDocumentMetadataResponse(BaseModel):
+    document_id: int
+    title: str
+    postgres_updated: int
+    elasticsearch_updated: int
