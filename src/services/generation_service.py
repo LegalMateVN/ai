@@ -4,6 +4,7 @@ from google import genai
 from google.genai import types
 
 from src.core.config import get_settings
+from src.schemas.token_usage import TokenUsage, usage_from_response
 
 FALLBACK_ANSWER = (
     "Tôi không tìm thấy thông tin pháp lý liên quan trong cơ sở dữ liệu hiện tại."
@@ -63,8 +64,12 @@ class GenerationService:
     def __init__(self) -> None:
         self.settings = get_settings()
         self.client = genai.Client(api_key=self.settings.gemini_api_key)
+        # Usage của lệnh gọi Gemini gần nhất trên instance này — caller đọc
+        # ngay sau khi gọi method tương ứng (single-threaded, không có race).
+        self.last_usage = TokenUsage()
 
     def rewrite_query(self, question: str, history_text: str) -> str:
+        self.last_usage = TokenUsage()
         prompt = REWRITE_PROMPT_TEMPLATE.format(
             history_text=history_text,
             question=question,
@@ -75,6 +80,7 @@ class GenerationService:
                 model=self.settings.generation_model,
                 contents=prompt,
             )
+            self.last_usage = usage_from_response(response.usage_metadata)
             rewritten = response.text.strip()
             return rewritten or question
         except Exception as exc:
@@ -87,6 +93,7 @@ class GenerationService:
         history_text: str,
         reference_text: str,
     ) -> str:
+        self.last_usage = TokenUsage()
         prompt = ANSWER_PROMPT_TEMPLATE.format(
             history_text=history_text,
             reference_text=reference_text,
@@ -102,6 +109,7 @@ class GenerationService:
                     temperature=self.settings.generation_temperature,
                 ),
             )
+            self.last_usage = usage_from_response(response.usage_metadata)
             return response.text
         except Exception as exc:
             print(f"Lỗi generate answer: {exc}")
@@ -111,6 +119,7 @@ class GenerationService:
             )
 
     def generate_title(self, question: str, answer: str) -> str:
+        self.last_usage = TokenUsage()
         prompt = TITLE_PROMPT_TEMPLATE.format(question=question, answer=answer)
 
         try:
@@ -119,6 +128,7 @@ class GenerationService:
                 contents=prompt,
                 config=types.GenerateContentConfig(temperature=0.3),
             )
+            self.last_usage = usage_from_response(response.usage_metadata)
             title = response.text.strip().strip('"').strip("'").strip()
             return title or question[:60]
         except Exception as exc:
@@ -131,6 +141,7 @@ class GenerationService:
         history_text: str,
         reference_text: str,
     ) -> Iterator[str]:
+        self.last_usage = TokenUsage()
         prompt = ANSWER_PROMPT_TEMPLATE.format(
             history_text=history_text,
             reference_text=reference_text,
@@ -146,9 +157,15 @@ class GenerationService:
                     temperature=self.settings.generation_temperature,
                 ),
             )
+            # Gemini gửi usage_metadata TÍCH LŨY trên mỗi chunk (không phải
+            # delta) — chunk cuối cùng có usage_metadata là số liệu đầy đủ.
+            last_usage_metadata = None
             for chunk in stream:
+                if chunk.usage_metadata is not None:
+                    last_usage_metadata = chunk.usage_metadata
                 if chunk.text:
                     yield chunk.text
+            self.last_usage = usage_from_response(last_usage_metadata)
         except Exception as exc:
             print(f"Lỗi generate answer stream: {exc}")
             yield (
@@ -157,6 +174,7 @@ class GenerationService:
             )
 
     def generate_title_stream(self, question: str, answer: str) -> Iterator[str]:
+        self.last_usage = TokenUsage()
         prompt = TITLE_PROMPT_TEMPLATE.format(question=question, answer=answer)
 
         try:
@@ -166,10 +184,14 @@ class GenerationService:
                 config=types.GenerateContentConfig(temperature=0.3),
             )
             has_output = False
+            last_usage_metadata = None
             for chunk in stream:
+                if chunk.usage_metadata is not None:
+                    last_usage_metadata = chunk.usage_metadata
                 if chunk.text:
                     has_output = True
                     yield chunk.text
+            self.last_usage = usage_from_response(last_usage_metadata)
             if not has_output:
                 yield question[:60]
         except Exception as exc:

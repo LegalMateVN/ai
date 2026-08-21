@@ -2,6 +2,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel
 
+from src.schemas.token_usage import TokenUsage
+
 
 class ChatRole(StrEnum):
     USER = "user"
@@ -49,3 +51,4 @@ class AskResponse(BaseModel):
     answer: str
     citations: list[Citation] = []
     status: AskStatus
+    token_usage: TokenUsage = TokenUsage()

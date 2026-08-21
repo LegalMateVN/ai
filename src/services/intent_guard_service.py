@@ -6,6 +6,7 @@ from google.genai import types
 
 from src.core.config import get_settings
 from src.schemas.ask import AskIntent
+from src.schemas.token_usage import TokenUsage, usage_from_response
 
 INJECTION_KEYWORDS = [
     "ignore previous", "ignore all previous", "ignore prior",
@@ -85,8 +86,11 @@ class IntentGuardService:
     def __init__(self) -> None:
         self.settings = get_settings()
         self.client = genai.Client(api_key=self.settings.gemini_api_key)
+        self.last_usage = TokenUsage()
 
     def classify(self, question: str) -> AskIntent:
+        self.last_usage = TokenUsage()
+
         local_label = self._rule_based_label(question)
 
         if local_label is not None:
@@ -103,6 +107,7 @@ class IntentGuardService:
                     response_mime_type="application/json",
                 ),
             )
+            self.last_usage = usage_from_response(response.usage_metadata)
 
             data = json.loads(response.text)
             label = data.get("label", AskIntent.OUT_OF_SCOPE.value)

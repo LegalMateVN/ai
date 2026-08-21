@@ -4,6 +4,7 @@ from langgraph.graph import END, START, StateGraph
 
 from src.core.config import get_settings
 from src.schemas.ask import AskIntent, AskResponse, AskStatus, ChatTurn, Citation
+from src.schemas.token_usage import TokenUsage
 from src.services.citation_formatter import CitationFormatter
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
 from src.services.embedding_service import EmbeddingService
@@ -42,6 +43,7 @@ class RAGState(TypedDict, total=False):
     citations: list[Citation]
     answer: str
     status: str
+    token_usage: TokenUsage
 
 
 class AskService:
@@ -72,6 +74,7 @@ class AskService:
             answer=final_state["answer"],
             citations=final_state.get("citations", []),
             status=AskStatus(final_state["status"]),
+            token_usage=final_state.get("token_usage", TokenUsage()),
         )
 
     def ask_stream(
@@ -106,7 +109,11 @@ class AskService:
 
             yield {"type": "citations", "citations": []}
             yield {"type": "chunk", "text": result["answer"]}
-            yield {"type": "done", "status": result["status"]}
+            yield {
+                "type": "done",
+                "status": result["status"],
+                "token_usage": result["token_usage"].model_dump(),
+            }
             return
 
         state.update(self._retrieve_node(state))
@@ -117,7 +124,11 @@ class AskService:
 
             yield {"type": "citations", "citations": []}
             yield {"type": "chunk", "text": result["answer"]}
-            yield {"type": "done", "status": result["status"]}
+            yield {
+                "type": "done",
+                "status": result["status"],
+                "token_usage": result["token_usage"].model_dump(),
+            }
             return
 
         yield {
@@ -139,7 +150,12 @@ class AskService:
             if full_answer.strip() == FALLBACK_ANSWER
             else AskStatus.ANSWERED.value
         )
-        yield {"type": "done", "status": status}
+        total_usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
+        yield {
+            "type": "done",
+            "status": status,
+            "token_usage": total_usage.model_dump(),
+        }
 
     # --- Xây dựng graph ---------------------------------------------------
 
@@ -188,22 +204,29 @@ class AskService:
 
     def _intent_guard_node(self, state: RAGState) -> dict:
         intent = self.guard.classify(state["question"])
-        return {"intent_status": intent.value}
+        usage = state.get("token_usage", TokenUsage()) + self.guard.last_usage
+        return {"intent_status": intent.value, "token_usage": usage}
 
     def _retrieve_node(self, state: RAGState) -> dict:
         question = state["question"]
         history_text = state["history_text"]
 
-        retrieval_query = self._resolve_retrieval_query(question, history_text)
+        retrieval_query, rewrite_usage = self._resolve_retrieval_query(
+            question, history_text
+        )
         query_vector = self.embedder.embed_text(retrieval_query)
+        embed_usage = self.embedder.last_usage
         hits = self.es_store.hybrid_search(query_vector, retrieval_query)
 
         reference_text, citations = self._build_reference(hits)
+
+        usage = state.get("token_usage", TokenUsage()) + rewrite_usage + embed_usage
 
         return {
             "retrieval_query": retrieval_query,
             "reference_text": reference_text,
             "citations": citations,
+            "token_usage": usage,
         }
 
     def _generate_node(self, state: RAGState) -> dict:
@@ -212,21 +235,28 @@ class AskService:
             state["history_text"],
             state["reference_text"],
         )
+        usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
 
         # Dù retrieval có tài liệu vượt ngưỡng RRF, model vẫn có thể tự đánh giá
         # chúng không thực sự trả lời được câu hỏi (xem rule #1 trong
         # GENERATION_SYSTEM_PROMPT) — khi đó phải coi như no_context, không
         # gắn kèm các citation không liên quan vào một response "answered".
         if answer.strip() == FALLBACK_ANSWER:
-            return {"answer": answer, "citations": [], "status": AskStatus.NO_CONTEXT.value}
+            return {
+                "answer": answer,
+                "citations": [],
+                "status": AskStatus.NO_CONTEXT.value,
+                "token_usage": usage,
+            }
 
-        return {"answer": answer, "status": AskStatus.ANSWERED.value}
+        return {"answer": answer, "status": AskStatus.ANSWERED.value, "token_usage": usage}
 
     def _fallback_node(self, state: RAGState) -> dict:
         return {
             "answer": FALLBACK_ANSWER,
             "citations": [],
             "status": AskStatus.NO_CONTEXT.value,
+            "token_usage": state.get("token_usage", TokenUsage()),
         }
 
     def _safety_fallback_node(self, state: RAGState) -> dict:
@@ -234,6 +264,7 @@ class AskService:
             "answer": UNSAFE_ANSWER,
             "citations": [],
             "status": AskStatus.UNSAFE.value,
+            "token_usage": state.get("token_usage", TokenUsage()),
         }
 
     def _out_of_scope_fallback_node(self, state: RAGState) -> dict:
@@ -241,6 +272,7 @@ class AskService:
             "answer": OUT_OF_SCOPE_ANSWER,
             "citations": [],
             "status": AskStatus.OUT_OF_SCOPE.value,
+            "token_usage": state.get("token_usage", TokenUsage()),
         }
 
     def _security_fallback_node(self, state: RAGState) -> dict:
@@ -248,6 +280,7 @@ class AskService:
             "answer": SECURITY_ANSWER,
             "citations": [],
             "status": AskStatus.PROMPT_INJECTION.value,
+            "token_usage": state.get("token_usage", TokenUsage()),
         }
 
     # --- Routers (điều kiện rẽ nhánh) ---------------------------------------
@@ -278,15 +311,18 @@ class AskService:
 
         return "\n".join(lines)
 
-    def _resolve_retrieval_query(self, question: str, history_text: str) -> str:
+    def _resolve_retrieval_query(
+        self, question: str, history_text: str
+    ) -> tuple[str, TokenUsage]:
         needs_rewrite = history_text.strip() and any(
             word in question.lower() for word in CONTEXT_DEPENDENT_WORDS
         )
 
         if not needs_rewrite:
-            return question
+            return question, TokenUsage()
 
-        return self.generator.rewrite_query(question, history_text)
+        rewritten = self.generator.rewrite_query(question, history_text)
+        return rewritten, self.generator.last_usage
 
     def _build_reference(
         self,

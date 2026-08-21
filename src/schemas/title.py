@@ -1,5 +1,7 @@
 from pydantic import BaseModel
 
+from src.schemas.token_usage import TokenUsage
+
 
 class GenerateTitleRequest(BaseModel):
     question: str
@@ -8,3 +10,4 @@ class GenerateTitleRequest(BaseModel):
 
 class GenerateTitleResponse(BaseModel):
     title: str
+    token_usage: TokenUsage = TokenUsage()
