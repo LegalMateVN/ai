@@ -4,12 +4,14 @@ from google import genai
 from google.genai import types
 
 from src.core.config import get_settings
+from src.schemas.token_usage import TokenUsage
 
 
 class EmbeddingService:
     def __init__(self) -> None:
         self.settings = get_settings()
         self.client = genai.Client(api_key=self.settings.gemini_api_key)
+        self.last_usage = TokenUsage()
 
     def embed_text(self, text: str) -> list[float]:
         wait_seconds = self.settings.embedding_initial_retry_seconds
@@ -22,6 +24,15 @@ class EmbeddingService:
                     config=types.EmbedContentConfig(
                         output_dimensionality=self.settings.embedding_dimensions,
                     ),
+                )
+
+                billable_characters = (
+                    response.metadata.billable_character_count
+                    if response.metadata
+                    else None
+                )
+                self.last_usage = TokenUsage(
+                    embedding_characters=billable_characters or 0
                 )
 
                 return list(response.embeddings[0].values)
