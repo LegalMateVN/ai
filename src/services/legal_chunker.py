@@ -20,15 +20,15 @@ class LegalChunker:
         title: str | None = None,
     ) -> list[LegalChunk]:
         text = parsed_document.text
-        van_ban = title or Path(source_file).stem
+        document_title = title or Path(source_file).stem
 
         current = {
-            "phan": None,
-            "chuong": None,
-            "muc": None,
-            "tieu_muc": None,
-            "dieu": None,
-            "ten_dieu": None,
+            "part": None,
+            "chapter": None,
+            "section": None,
+            "sub_section": None,
+            "article": None,
+            "article_title": None,
         }
 
         parent_chunks: list[LegalChunk] = []
@@ -68,46 +68,46 @@ class LegalChunker:
 
             if heading and heading.type == LegalHeadingType.PART:
                 flush_current_article()
-                current["phan"] = line
-                current["chuong"] = None
-                current["muc"] = None
-                current["tieu_muc"] = None
+                current["part"] = line
+                current["chapter"] = None
+                current["section"] = None
+                current["sub_section"] = None
                 continue
 
             if heading and heading.type == LegalHeadingType.CHAPTER:
                 flush_current_article()
-                current["chuong"] = line
-                current["muc"] = None
-                current["tieu_muc"] = None
+                current["chapter"] = line
+                current["section"] = None
+                current["sub_section"] = None
                 continue
 
             if heading and heading.type == LegalHeadingType.SECTION:
                 flush_current_article()
-                current["muc"] = line
-                current["tieu_muc"] = None
+                current["section"] = line
+                current["sub_section"] = None
                 continue
 
             if heading and heading.type == LegalHeadingType.SUBSECTION:
                 flush_current_article()
-                current["tieu_muc"] = line
+                current["sub_section"] = line
                 continue
 
             if heading and heading.type == LegalHeadingType.ARTICLE:
                 flush_current_article()
 
-                current["dieu"] = f"Điều {heading.number}"
-                current["ten_dieu"] = heading.title
+                current["article"] = f"Điều {heading.number}"
+                current["article_title"] = heading.title
 
                 current_article_metadata = {
                     "document_id": document_id,
                     "object_key": object_key,
-                    "van_ban": van_ban,
-                    "phan": current["phan"],
-                    "chuong": current["chuong"],
-                    "muc": current["muc"],
-                    "tieu_muc": current["tieu_muc"],
-                    "dieu": current["dieu"],
-                    "ten_dieu": current["ten_dieu"],
+                    "document_title": document_title,
+                    "part": current["part"],
+                    "chapter": current["chapter"],
+                    "section": current["section"],
+                    "sub_section": current["sub_section"],
+                    "article": current["article"],
+                    "article_title": current["article_title"],
                     "chunk_level": "article",
                     "source_file": source_file,
                 }
@@ -137,14 +137,14 @@ class LegalChunker:
         max_article_chars = 1800
         max_clause_chars = 1200
 
-        parent_id = f"{parent_meta['source_file']}::{parent_meta['dieu']}"
+        parent_id = f"{parent_meta['source_file']}::{parent_meta['article']}"
 
         if len(parent_text) <= max_article_chars:
             child_meta = parent_meta.copy()
             child_meta["chunk_level"] = "article_child"
             child_meta["parent_id"] = parent_id
-            child_meta["khoan"] = None
-            child_meta["diem"] = None
+            child_meta["clause"] = None
+            child_meta["point"] = None
 
             return [
                 LegalChunk(
@@ -176,12 +176,12 @@ class LegalChunker:
             child_meta = parent_meta.copy()
             child_meta["chunk_level"] = "clause"
             child_meta["parent_id"] = parent_id
-            child_meta["khoan"] = (
+            child_meta["clause"] = (
                 f"Khoản {current_clause_number}"
                 if current_clause_number
                 else None
             )
-            child_meta["diem"] = None
+            child_meta["point"] = None
 
             clause_chunk = LegalChunk(
                 content=child_text,
@@ -223,8 +223,8 @@ class LegalChunker:
             child_meta = parent_meta.copy()
             child_meta["chunk_level"] = "article_child"
             child_meta["parent_id"] = parent_id
-            child_meta["khoan"] = None
-            child_meta["diem"] = None
+            child_meta["clause"] = None
+            child_meta["point"] = None
 
             child_chunks.append(
                 LegalChunk(
@@ -275,7 +275,7 @@ class LegalChunker:
 
             point_meta = clause_meta.copy()
             point_meta["chunk_level"] = "point"
-            point_meta["diem"] = (
+            point_meta["point"] = (
                 f"Điểm {current_point_number}"
                 if current_point_number
                 else None
