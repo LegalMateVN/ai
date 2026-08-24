@@ -33,10 +33,10 @@ class AskStatus(StrEnum):
 class Citation(BaseModel):
     text: str
     content: str
-    van_ban: str | None = None
-    dieu: str | None = None
-    khoan: str | None = None
-    diem: str | None = None
+    document_title: str | None = None
+    article: str | None = None
+    clause: str | None = None
+    point: str | None = None
     source_file: str | None = None
     document_id: int | None = None
     score: float
