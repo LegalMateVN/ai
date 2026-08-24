@@ -3,6 +3,7 @@ from typing import Any
 
 import psycopg2
 from pgvector.psycopg2 import register_vector
+from psycopg2.extras import execute_values
 
 from src.core.config import get_settings
 from src.schemas.ingestion import LegalChunk
@@ -77,18 +78,20 @@ class PostgresChunkStore:
 
         return deleted_count
 
-    def update_van_ban_by_document_id(self, document_id: int, van_ban: str) -> int:
+    def update_document_title_by_document_id(
+        self, document_id: int, document_title: str
+    ) -> int:
         conn = self._get_connection()
         cur = conn.cursor()
 
         cur.execute(
             """
             UPDATE document_chunks
-            SET metadata = jsonb_set(metadata, '{van_ban}', to_jsonb(%s::text), true),
+            SET metadata = jsonb_set(metadata, '{document_title}', to_jsonb(%s::text), true),
                 updated_at = now()
             WHERE document_id = %s;
             """,
-            (van_ban, document_id),
+            (document_title, document_id),
         )
         updated_count = cur.rowcount
 
@@ -98,30 +101,40 @@ class PostgresChunkStore:
 
         return updated_count
 
-    def save_chunk(
-        self,
-        chunk: LegalChunk,
-        embedding: list[float],
-    ) -> None:
-        document_id = chunk.metadata.get("document_id")
+    def set_ingestion_progress(self, document_id: int, total_chunks: int) -> None:
+        """Khởi tạo tiến trình ingest cho FE poll qua GET /documents/:id.
 
-        if document_id is None:
-            raise ValueError("Chunk metadata must contain document_id")
-
-        conn = self._get_connection()
+        Ghi trực tiếp vào bảng "documents" — bảng này do NestJS/TypeORM quản
+        lý (không phải document_chunks), nhưng dùng chung 1 Postgres instance
+        nên ghi thẳng bằng SQL thô là đủ, không cần gọi ngược qua NestJS.
+        """
+        conn = self._get_connection(register_pgvector=False)
         cur = conn.cursor()
 
         cur.execute(
             """
-            INSERT INTO document_chunks (document_id, content, metadata, embedding)
-            VALUES (%s, %s, %s, %s::vector);
+            UPDATE "documents"
+            SET "totalChunks" = %s, "processedChunks" = 0
+            WHERE id = %s;
             """,
-            (
-                document_id,
-                chunk.content,
-                json.dumps(chunk.metadata, ensure_ascii=False),
-                embedding,
-            ),
+            (total_chunks, document_id),
+        )
+
+        conn.commit()
+        cur.close()
+        conn.close()
+
+    def increment_processed_chunks(self, document_id: int) -> None:
+        conn = self._get_connection(register_pgvector=False)
+        cur = conn.cursor()
+
+        cur.execute(
+            """
+            UPDATE "documents"
+            SET "processedChunks" = "processedChunks" + 1
+            WHERE id = %s;
+            """,
+            (document_id,),
         )
 
         conn.commit()
@@ -132,10 +145,42 @@ class PostgresChunkStore:
         self,
         chunks_with_embeddings: list[tuple[LegalChunk, list[float]]],
     ) -> int:
-        saved_count = 0
+        """Insert theo batch, dùng 1 connection duy nhất — trước đây mở/đóng
+        1 connection Postgres riêng cho MỖI chunk, với tài liệu vài trăm Điều
+        thì phần này một mình cũng mất hàng chục giây, xảy ra sau khi
+        processedChunks đã báo 100% (embedding xong) nên nhìn như bị treo.
+        """
+        if not chunks_with_embeddings:
+            return 0
 
-        for chunk, embedding in chunks_with_embeddings:
-            self.save_chunk(chunk, embedding)
-            saved_count += 1
+        conn = self._get_connection()
+        cur = conn.cursor()
 
-        return saved_count
+        rows = [
+            (
+                chunk.metadata.get("document_id"),
+                chunk.content,
+                json.dumps(chunk.metadata, ensure_ascii=False),
+                embedding,
+            )
+            for chunk, embedding in chunks_with_embeddings
+        ]
+
+        if any(document_id is None for document_id, *_ in rows):
+            raise ValueError("Chunk metadata must contain document_id")
+
+        execute_values(
+            cur,
+            """
+            INSERT INTO document_chunks (document_id, content, metadata, embedding)
+            VALUES %s;
+            """,
+            rows,
+            template="(%s, %s, %s, %s::vector)",
+        )
+
+        conn.commit()
+        cur.close()
+        conn.close()
+
+        return len(rows)
