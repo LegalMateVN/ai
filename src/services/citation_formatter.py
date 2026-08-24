@@ -2,24 +2,24 @@ class CitationFormatter:
     def format_label(self, metadata: dict) -> str:
         parts: list[str] = []
 
-        for key in ("van_ban", "phan", "chuong", "muc", "tieu_muc"):
+        for key in ("document_title", "part", "chapter", "section", "sub_section"):
             value = metadata.get(key)
             if value:
                 parts.append(value)
 
-        dieu = metadata.get("dieu")
-        khoan = metadata.get("khoan")
-        diem = metadata.get("diem")
+        article = metadata.get("article")
+        clause = metadata.get("clause")
+        point = metadata.get("point")
 
-        if dieu and khoan and diem:
-            parts.append(f"{diem} {khoan} {dieu}")
-        elif dieu and khoan:
-            parts.append(f"{khoan} {dieu}")
-        elif dieu:
-            parts.append(dieu)
+        if article and clause and point:
+            parts.append(f"{point} {clause} {article}")
+        elif article and clause:
+            parts.append(f"{clause} {article}")
+        elif article:
+            parts.append(article)
 
-        ten_dieu = metadata.get("ten_dieu")
-        if ten_dieu:
-            parts.append(ten_dieu)
+        article_title = metadata.get("article_title")
+        if article_title:
+            parts.append(article_title)
 
         return " - ".join(parts)

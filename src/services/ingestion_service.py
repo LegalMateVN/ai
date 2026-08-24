@@ -88,6 +88,12 @@ class IngestionService:
         if not chunks:
             raise ValueError("No legal article headings found in document")
 
+        # Ghi tổng số chunk trước, rồi tăng dần processedChunks sau mỗi lần
+        # embed — đây là bước chậm nhất (1 lệnh gọi API embedding/chunk), nên
+        # ghi tiến trình ở đây cho FE poll GET /documents/:id ra % thật thay
+        # vì animation giả.
+        self.postgres_store.set_ingestion_progress(document_id, len(chunks))
+
         chunks_with_embeddings = []
 
         for index, chunk in enumerate(chunks):
@@ -95,6 +101,7 @@ class IngestionService:
 
             embedding = self.embedder.embed_text(chunk.content)
             chunks_with_embeddings.append((chunk, embedding))
+            self.postgres_store.increment_processed_chunks(document_id)
 
         self.postgres_store.init_store()
         self.elasticsearch_store.init_store()
@@ -158,14 +165,14 @@ class IngestionService:
         self.postgres_store.init_store()
         self.elasticsearch_store.init_store()
 
-        postgres_updated = self.postgres_store.update_van_ban_by_document_id(
+        postgres_updated = self.postgres_store.update_document_title_by_document_id(
             document_id=document_id,
-            van_ban=title,
+            document_title=title,
         )
         elasticsearch_updated = (
-            self.elasticsearch_store.update_van_ban_by_document_id(
+            self.elasticsearch_store.update_document_title_by_document_id(
                 document_id=document_id,
-                van_ban=title,
+                document_title=title,
             )
         )
 
