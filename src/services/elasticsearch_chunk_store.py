@@ -58,7 +58,9 @@ class ElasticsearchChunkStore:
         deleted_count = response.get("deleted", 0)
         return int(deleted_count)
 
-    def update_van_ban_by_document_id(self, document_id: int, van_ban: str) -> int:
+    def update_document_title_by_document_id(
+        self, document_id: int, document_title: str
+    ) -> int:
         index_name = self.settings.elasticsearch_index
 
         if not self.client.indices.exists(index=index_name):
@@ -76,11 +78,11 @@ class ElasticsearchChunkStore:
                     if (ctx._source.metadata == null) {
                         ctx._source.metadata = [:];
                     }
-                    ctx._source.metadata.van_ban = params.van_ban;
+                    ctx._source.metadata.document_title = params.document_title;
                 """,
                 "lang": "painless",
                 "params": {
-                    "van_ban": van_ban,
+                    "document_title": document_title,
                 },
             },
             conflicts="proceed",
