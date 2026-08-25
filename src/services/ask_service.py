@@ -1,3 +1,4 @@
+import time
 from typing import Iterator, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -10,6 +11,7 @@ from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
 from src.services.embedding_service import EmbeddingService
 from src.services.generation_service import FALLBACK_ANSWER, GenerationService
 from src.services.intent_guard_service import IntentGuardService
+from src.services.reranker_service import RerankerService
 
 UNSAFE_ANSWER = (
     "Tôi không thể hỗ trợ hướng dẫn gây hại người khác hoặc né tránh hậu quả. "
@@ -59,6 +61,7 @@ class AskService:
         self.embedder = EmbeddingService()
         self.generator = GenerationService()
         self.es_store = ElasticsearchChunkStore()
+        self.reranker = RerankerService()
         self.citation_formatter = CitationFormatter()
         self.app = self._build_graph()
 
@@ -216,7 +219,34 @@ class AskService:
         )
         query_vector = self.embedder.embed_text(retrieval_query)
         embed_usage = self.embedder.last_usage
-        hits = self.es_store.hybrid_search(query_vector, retrieval_query)
+
+        # Rerank tắt: lấy đúng retrieval_top_k như cũ, không đổi hành vi.
+        # Rerank bật: lấy pool rộng hơn rồi để Cohere chấm điểm ngữ nghĩa
+        # thật, cắt lại còn đúng retrieval_top_k trước khi vào prompt — kích
+        # thước context vào prompt không đổi dù bật/tắt.
+        rerank_enabled = self.settings.rerank_enabled
+        pool_size = (
+            self.settings.rerank_candidate_pool_size
+            if rerank_enabled
+            else self.settings.retrieval_top_k
+        )
+
+        search_started = time.perf_counter()
+        hits = self.es_store.hybrid_search(
+            query_vector, retrieval_query, pool_size=pool_size
+        )
+        search_elapsed_ms = (time.perf_counter() - search_started) * 1000
+
+        rerank_elapsed_ms = 0.0
+        if rerank_enabled:
+            rerank_started = time.perf_counter()
+            hits = self.reranker.rerank(retrieval_query, hits)
+            rerank_elapsed_ms = (time.perf_counter() - rerank_started) * 1000
+
+        print(
+            f"[latency] hybrid_search={search_elapsed_ms:.0f}ms "
+            f"rerank={rerank_elapsed_ms:.0f}ms (enabled={rerank_enabled})"
+        )
 
         reference_text, citations = self._build_reference(hits)
 
