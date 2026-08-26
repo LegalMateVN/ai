@@ -139,12 +139,14 @@ class IntentGuardService:
 
                 # Fail closed: guard mất khả năng phân loại (hết quota, mất
                 # mạng, Gemini lỗi...) nên không còn cách phân biệt câu hỏi
-                # hợp lệ với unsafe/prompt injection tinh vi — trả OUT_OF_SCOPE
-                # thay vì mặc định LEGAL để tránh mở cửa guard trong lúc lỗi.
+                # hợp lệ với unsafe/prompt injection tinh vi — chặn thay vì
+                # mặc định LEGAL. Dùng SERVICE_UNAVAILABLE (không phải
+                # OUT_OF_SCOPE) vì đây là lỗi hệ thống, không phải câu hỏi
+                # thật sự nằm ngoài phạm vi — để trả đúng thông báo cho người dùng.
                 print(
                     f"[intent_guard] Gemini classify unavailable after "
-                    f"{attempt} attempt(s), failing closed (OUT_OF_SCOPE): {exc}"
+                    f"{attempt} attempt(s), failing closed (SERVICE_UNAVAILABLE): {exc}"
                 )
-                return AskIntent.OUT_OF_SCOPE
+                return AskIntent.SERVICE_UNAVAILABLE
 
-        return AskIntent.OUT_OF_SCOPE
+        return AskIntent.SERVICE_UNAVAILABLE
