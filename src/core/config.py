@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     # retrieval_top_k để reranker có nhiều lựa chọn hơn RRF thô.
     rerank_candidate_pool_size: int = 20
     rerank_timeout_seconds: float = 4.0
+    # Ngưỡng relevance_score (thang 0-1 của Cohere) tối thiểu để giữ lại một
+    # chunk sau rerank — mặc định 0.0 (không lọc gì, giữ hành vi cũ). Chỉ có
+    # tác dụng khi rerank_enabled=true.
+    rerank_min_relevance_score: float = 0.0
 
     model_config = SettingsConfigDict(
         env_file=".env",
