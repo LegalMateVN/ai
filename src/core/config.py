@@ -46,6 +46,16 @@ class Settings(BaseSettings):
     retrieval_rrf_k: int = 60
     retrieval_min_rrf_score: float = 0.015
 
+    # Tắt mặc định (opt-in) — bật bằng RERANK_ENABLED=true sau khi có
+    # COHERE_API_KEY và đã test xong chất lượng/latency.
+    rerank_enabled: bool = False
+    cohere_api_key: str | None = None
+    rerank_model: str = "rerank-v3.5"
+    # Số chunk lấy thô từ hybrid_search trước khi rerank — rộng hơn
+    # retrieval_top_k để reranker có nhiều lựa chọn hơn RRF thô.
+    rerank_candidate_pool_size: int = 20
+    rerank_timeout_seconds: float = 4.0
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
