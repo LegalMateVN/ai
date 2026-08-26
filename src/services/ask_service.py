@@ -1,3 +1,4 @@
+import re
 import time
 from typing import Iterator, TypedDict
 
@@ -9,7 +10,11 @@ from src.schemas.token_usage import TokenUsage
 from src.services.citation_formatter import CitationFormatter
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
 from src.services.embedding_service import EmbeddingService
-from src.services.generation_service import FALLBACK_ANSWER, GenerationService
+from src.services.generation_service import (
+    FALLBACK_ANSWER,
+    GENERATION_ERROR_ANSWER,
+    GenerationService,
+)
 from src.services.intent_guard_service import IntentGuardService
 from src.services.reranker_service import RerankerService
 
@@ -39,6 +44,10 @@ CONTEXT_DEPENDENT_WORDS = [
     "nó", "điều đó", "vậy còn", "bao nhiêu", "mức phạt này",
     "trường hợp này", "khi đó", "thì sao", "như thế nào",
 ]
+
+# Khớp các dòng "Nguồn: ..." model viết cuối câu trả lời (xem rule #3 trong
+# GENERATION_SYSTEM_PROMPT) để xác định citation nào thực sự được dùng.
+NGUON_LINE_RE = re.compile(r"(?im)^[ \t]*Nguồn:\s*(.+)$")
 
 
 class RAGState(TypedDict, total=False):
@@ -95,8 +104,10 @@ class AskService:
         để có thể yield token trả lời ngay khi Gemini sinh ra.
 
         Yield các event dict:
-        - {"type": "citations", "citations": [...]}: gửi 1 lần, ngay khi biết.
         - {"type": "chunk", "text": "..."}: từng mảnh text của câu trả lời.
+        - {"type": "citations", "citations": [...]}: gửi 1 lần, SAU khi answer
+          đã stream xong — chỉ khi đó mới biết chính xác model dùng citation
+          nào qua (các) dòng "Nguồn:" trong answer.
         - {"type": "done", "status": "..."}: cuối cùng, kèm status.
         """
         state: RAGState = {
@@ -140,11 +151,6 @@ class AskService:
             }
             return
 
-        yield {
-            "type": "citations",
-            "citations": [c.model_dump() for c in state.get("citations", [])],
-        }
-
         full_answer = ""
         for text_chunk in self.generator.generate_answer_stream(
             state["question"],
@@ -154,12 +160,26 @@ class AskService:
             full_answer += text_chunk
             yield {"type": "chunk", "text": text_chunk}
 
-        status = (
-            AskStatus.NO_CONTEXT.value
-            if full_answer.strip() == FALLBACK_ANSWER
-            else AskStatus.ANSWERED.value
-        )
+        # Chỉ biết chính xác citation nào được dùng sau khi có full_answer —
+        # gửi sự kiện "citations" một lần duy nhất ở đây (không gửi sớm bằng
+        # top-K trước khi generate, vì lúc đó chưa biết model thực sự dựa vào
+        # tài liệu nào qua (các) dòng "Nguồn:").
+        if self._is_fallback_answer(full_answer):
+            status = AskStatus.NO_CONTEXT.value
+            used_citations: list[Citation] = []
+        elif self._is_generation_error(full_answer):
+            status = AskStatus.ERROR.value
+            used_citations = []
+        else:
+            status = AskStatus.ANSWERED.value
+            used_citations = self._filter_used_citations(
+                full_answer, state.get("citations", [])
+            )
         total_usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
+        yield {
+            "type": "citations",
+            "citations": [c.model_dump() for c in used_citations],
+        }
         yield {
             "type": "done",
             "status": status,
@@ -254,6 +274,13 @@ class AskService:
             hits = self.reranker.rerank(retrieval_query, hits)
             rerank_elapsed_ms = (time.perf_counter() - rerank_started) * 1000
 
+            # Lọc theo relevance_score CỦA COHERE (thang 0-1, khác thang RRF
+            # thô đã lọc ở hybrid_search) — phải lọc trước _build_reference để
+            # đánh số "TÀI LIỆU n" không lệch khỏi index trong citations.
+            min_score = self.settings.rerank_min_relevance_score
+            if min_score > 0:
+                hits = [(doc, score) for doc, score in hits if score >= min_score]
+
         print(
             f"[latency] hybrid_search={search_elapsed_ms:.0f}ms "
             f"rerank={rerank_elapsed_ms:.0f}ms (enabled={rerank_enabled})"
@@ -282,7 +309,7 @@ class AskService:
         # chúng không thực sự trả lời được câu hỏi (xem rule #1 trong
         # GENERATION_SYSTEM_PROMPT) — khi đó phải coi như no_context, không
         # gắn kèm các citation không liên quan vào một response "answered".
-        if answer.strip() == FALLBACK_ANSWER:
+        if self._is_fallback_answer(answer):
             return {
                 "answer": answer,
                 "citations": [],
@@ -290,7 +317,25 @@ class AskService:
                 "token_usage": usage,
             }
 
-        return {"answer": answer, "status": AskStatus.ANSWERED.value, "token_usage": usage}
+        if self._is_generation_error(answer):
+            return {
+                "answer": answer,
+                "citations": [],
+                "status": AskStatus.ERROR.value,
+                "token_usage": usage,
+            }
+
+        # Luôn ghi đè "citations" bằng tập đã lọc theo dòng "Nguồn:" model thực
+        # sự dùng — không được bỏ qua bước này, nếu không top-K gốc từ
+        # _retrieve_node vẫn còn nguyên trong state và lọt qua im lặng.
+        used_citations = self._filter_used_citations(answer, state.get("citations", []))
+
+        return {
+            "answer": answer,
+            "citations": used_citations,
+            "status": AskStatus.ANSWERED.value,
+            "token_usage": usage,
+        }
 
     def _fallback_node(self, state: RAGState) -> dict:
         return {
@@ -375,6 +420,64 @@ class AskService:
 
         rewritten = self.generator.rewrite_query(question, history_text)
         return rewritten, self.generator.last_usage
+
+    def _matches_sentinel(self, answer: str, sentinel: str) -> bool:
+        # So khớp sau khi chuẩn hoá whitespace (bỏ xuống dòng/khoảng trắng
+        # thừa model có thể thêm) thay vì so nguyên văn tuyệt đối — nhưng vẫn
+        # là so toàn bộ answer (không dùng startswith), vì answer có thể mở
+        # đầu bằng đúng câu sentinel rồi tiếp tục trả lời phần câu hỏi khác
+        # có căn cứ (câu hỏi nhiều phần, tài liệu chỉ đủ cho một phần).
+        return " ".join(answer.strip().split()) == sentinel
+
+    def _is_fallback_answer(self, answer: str) -> bool:
+        return self._matches_sentinel(answer, FALLBACK_ANSWER)
+
+    def _is_generation_error(self, answer: str) -> bool:
+        # GenerationService tự bắt exception (Gemini lỗi/hết quota/mất mạng)
+        # và trả câu này thay vì raise — cần nhận diện được để không báo
+        # nhầm status "answered" cho một lỗi hệ thống, và để FE có thể hiện
+        # nút "Gửi lại" đúng chỗ (xem AskStatus.ERROR).
+        return self._matches_sentinel(answer, GENERATION_ERROR_ANSWER)
+
+    def _extract_nguon_text(self, answer: str) -> str:
+        return "\n".join(NGUON_LINE_RE.findall(answer))
+
+    def _is_citation_referenced(self, nguon_text: str, citation: Citation) -> bool:
+        if citation.text and citation.text in nguon_text:
+            return True
+
+        # article là định danh cụ thể nhất nên ưu tiên tuyệt đối khi có — chỉ
+        # rơi về so tên văn bản (định danh chung chung hơn, dễ trùng giữa
+        # nhiều citation cùng văn bản) khi citation không có article để so.
+        value = citation.article or citation.document_title
+        if not value:
+            return False
+
+        # "Điều 1" không được coi là match trong "Điều 10"/"Điều 12" — chặn
+        # bằng cách đòi hỏi ký tự theo sau không phải là 1 chữ số nữa.
+        pattern = re.compile(re.escape(value) + r"(?!\d)")
+        return bool(pattern.search(nguon_text))
+
+    def _filter_used_citations(
+        self, answer: str, citations: list[Citation]
+    ) -> list[Citation]:
+        nguon_text = self._extract_nguon_text(answer)
+
+        if not nguon_text.strip():
+            if citations:
+                print("[citation] Không tìm thấy dòng 'Nguồn:' trong answer, giữ nguyên top-K citations")
+            return citations
+
+        used = [c for c in citations if self._is_citation_referenced(nguon_text, c)]
+
+        if not used:
+            # Có dòng "Nguồn:" nhưng không khớp citation nào đã biết (model
+            # diễn đạt lệch nhãn) — giữ nguyên top-K để không mất citation
+            # hoàn toàn, coi đây là trường hợp cần theo dõi/QA thêm.
+            print("[citation] Dòng 'Nguồn:' không khớp citation nào, giữ nguyên top-K citations")
+            return citations
+
+        return used
 
     def _build_reference(
         self,
