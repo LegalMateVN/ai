@@ -20,6 +20,10 @@ class AskIntent(StrEnum):
     UNSAFE = "UNSAFE"
     OUT_OF_SCOPE = "OUT_OF_SCOPE"
     PROMPT_INJECTION = "PROMPT_INJECTION"
+    # Guard không phân loại được do lỗi hệ thống (Gemini hết quota/mất mạng...),
+    # không phải do câu hỏi thật sự nằm ngoài phạm vi — tách riêng khỏi
+    # OUT_OF_SCOPE để trả đúng thông báo cho người dùng.
+    SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
 
 
 class AskStatus(StrEnum):
@@ -28,6 +32,7 @@ class AskStatus(StrEnum):
     UNSAFE = "unsafe"
     OUT_OF_SCOPE = "out_of_scope"
     PROMPT_INJECTION = "prompt_injection"
+    SERVICE_UNAVAILABLE = "service_unavailable"
 
 
 class Citation(BaseModel):
