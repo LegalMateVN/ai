@@ -32,6 +32,7 @@ class AskStatus(StrEnum):
     UNSAFE = "unsafe"
     OUT_OF_SCOPE = "out_of_scope"
     PROMPT_INJECTION = "prompt_injection"
+    ERROR = "error"
     SERVICE_UNAVAILABLE = "service_unavailable"
 
 
