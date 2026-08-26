@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     embedding_max_retries: int = 5
     embedding_initial_retry_seconds: int = 20
 
+    guard_max_retries: int = 3
+    guard_initial_retry_seconds: int = 5
+
     postgres_host: str = "localhost"
     postgres_port: int = 5432
     postgres_db: str
