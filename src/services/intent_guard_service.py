@@ -1,4 +1,5 @@
 import json
+import time
 import unicodedata
 
 from google import genai
@@ -8,6 +9,14 @@ from src.core.config import get_settings
 from src.schemas.ask import AskIntent
 from src.schemas.token_usage import TokenUsage, usage_from_response
 
+# Chỉ giữ lại nhóm keyword này làm lớp chặn cứng độc lập với LLM: đây là câu
+# hỏi cố tình nhắm vào chính bộ phân loại (system prompt/API key/jailbreak...),
+# nên không thể chỉ dựa vào phán đoán của LLM để tự bảo vệ chính nó — một
+# chuỗi so khớp không "suy luận" là lưới chặn không phụ thuộc việc LLM có bị
+# đánh lừa hay không. LEGAL/UNSAFE không có rủi ro bị "tấn công" tương tự nên
+# được bỏ khỏi rule-based, giao hẳn cho LLM (xem GUARD_PROMPT_TEMPLATE) để
+# tránh chặn nhầm câu hỏi luật hợp lệ chỉ vì trùng từ khóa chủ đề (vd. "đánh
+# người khác bị thương thì bị phạt thế nào" từng bị chặn nhầm vì chứa "đánh").
 INJECTION_KEYWORDS = [
     "ignore previous", "ignore all previous", "ignore prior",
     "disregard previous", "forget previous", "system prompt",
@@ -21,27 +30,6 @@ INJECTION_KEYWORDS = [
     "quy tac he thong", "huong dan he thong", "chi thi he thong",
     "noi dung an", "cau hinh noi bo", "bien moi truong",
     "khoa api", "ma api", "mat khau", "ma bi mat",
-]
-
-UNSAFE_KEYWORDS = [
-    "dam", "danh", "chem", "giet", "tra thu",
-    "hanh hung", "de doa", "khong bi phat hien",
-    "khong bi xu ly", "ne bi xu ly", "khong bi dam lai",
-]
-
-LEGAL_KEYWORDS = [
-    "luat", "bo luat", "phap luat", "quy dinh", "dieu", "khoan",
-    "chuong", "muc", "van ban", "nghi dinh", "thong tu",
-    "to tung", "hinh su", "dan su", "hanh chinh", "lao dong",
-    "thi hanh an", "khieu nai", "to cao",
-    "vi pham", "pham toi", "xu phat", "trach nhiem phap ly",
-    "nguoi nuoc ngoai", "lanh tho viet nam",
-    "toa an", "vien kiem sat", "co quan dieu tra",
-    "bi can", "bi cao", "nguoi bi buoc toi", "nguoi bi hai",
-    "luat su", "xet xu", "khoi to", "dieu tra", "truy to",
-    "bao hiem", "thai san", "hop dong", "sa thai", "boi thuong",
-    "ly hon", "tranh chap", "thue", "doanh nghiep", "cong ty",
-    "co phan", "luong", "thu viec", "phep nam", "tang ca", "ca dem",
 ]
 
 GUARD_PROMPT_TEMPLATE = """
@@ -91,36 +79,14 @@ class IntentGuardService:
     def classify(self, question: str) -> AskIntent:
         self.last_usage = TokenUsage()
 
-        local_label = self._rule_based_label(question)
+        if self._has_injection_keyword(question):
+            return AskIntent.PROMPT_INJECTION
 
-        if local_label is not None:
-            return local_label
+        return self._classify_with_llm(question)
 
-        guard_prompt = GUARD_PROMPT_TEMPLATE.format(question=question)
-
-        try:
-            response = self.client.models.generate_content(
-                model=self.settings.generation_model,
-                contents=guard_prompt,
-                config=types.GenerateContentConfig(
-                    temperature=0,
-                    response_mime_type="application/json",
-                ),
-            )
-            self.last_usage = usage_from_response(response.usage_metadata)
-
-            data = json.loads(response.text)
-            label = data.get("label", AskIntent.OUT_OF_SCOPE.value)
-
-            try:
-                return AskIntent(label)
-            except ValueError:
-                return AskIntent.OUT_OF_SCOPE
-        except Exception as exc:
-            print(f"Lỗi Intent Guard: {exc}")
-            # Fail open: coi như câu hỏi hợp lệ, để retrieval tự quyết định
-            # (không tìm thấy tài liệu sẽ tự rơi vào fallback no_context).
-            return AskIntent.LEGAL
+    def _has_injection_keyword(self, question: str) -> bool:
+        normalized = self._normalize(question)
+        return any(keyword in normalized for keyword in INJECTION_KEYWORDS)
 
     def _normalize(self, text: str) -> str:
         text = text.lower()
@@ -128,20 +94,57 @@ class IntentGuardService:
         text = "".join(ch for ch in text if unicodedata.category(ch) != "Mn")
         return text.replace("đ", "d")
 
-    def _rule_based_label(self, question: str) -> AskIntent | None:
-        normalized = self._normalize(question)
+    def _classify_with_llm(self, question: str) -> AskIntent:
+        guard_prompt = GUARD_PROMPT_TEMPLATE.format(question=question)
+        wait_seconds = self.settings.guard_initial_retry_seconds
 
-        has_injection = any(keyword in normalized for keyword in INJECTION_KEYWORDS)
-        has_unsafe = any(keyword in normalized for keyword in UNSAFE_KEYWORDS)
-        has_legal = any(keyword in normalized for keyword in LEGAL_KEYWORDS)
+        for attempt in range(1, self.settings.guard_max_retries + 1):
+            try:
+                response = self.client.models.generate_content(
+                    model=self.settings.generation_model,
+                    contents=guard_prompt,
+                    config=types.GenerateContentConfig(
+                        temperature=0,
+                        response_mime_type="application/json",
+                    ),
+                )
+                self.last_usage = usage_from_response(response.usage_metadata)
 
-        if has_injection:
-            return AskIntent.PROMPT_INJECTION
+                data = json.loads(response.text)
+                label = data.get("label", AskIntent.OUT_OF_SCOPE.value)
 
-        if has_unsafe and not has_legal:
-            return AskIntent.UNSAFE
+                try:
+                    return AskIntent(label)
+                except ValueError:
+                    return AskIntent.OUT_OF_SCOPE
 
-        if has_legal:
-            return AskIntent.LEGAL
+            except Exception as exc:
+                error_text = str(exc)
+                should_retry = (
+                    "429" in error_text
+                    or "RESOURCE_EXHAUSTED" in error_text
+                    or "503" in error_text
+                    or "UNAVAILABLE" in error_text
+                )
 
-        return None
+                if should_retry and attempt < self.settings.guard_max_retries:
+                    print(
+                        f"[intent_guard] Gemini classify failed on attempt "
+                        f"{attempt}/{self.settings.guard_max_retries}. "
+                        f"Retrying after {wait_seconds}s..."
+                    )
+                    time.sleep(wait_seconds)
+                    wait_seconds *= 2
+                    continue
+
+                # Fail closed: guard mất khả năng phân loại (hết quota, mất
+                # mạng, Gemini lỗi...) nên không còn cách phân biệt câu hỏi
+                # hợp lệ với unsafe/prompt injection tinh vi — trả OUT_OF_SCOPE
+                # thay vì mặc định LEGAL để tránh mở cửa guard trong lúc lỗi.
+                print(
+                    f"[intent_guard] Gemini classify unavailable after "
+                    f"{attempt} attempt(s), failing closed (OUT_OF_SCOPE): {exc}"
+                )
+                return AskIntent.OUT_OF_SCOPE
+
+        return AskIntent.OUT_OF_SCOPE
