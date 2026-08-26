@@ -30,6 +30,11 @@ SECURITY_ANSWER = (
     "câu hỏi liên quan đến pháp luật trong phạm vi dữ liệu hiện có."
 )
 
+SERVICE_UNAVAILABLE_ANSWER = (
+    "Hệ thống đang gặp sự cố tạm thời khi xử lý câu hỏi của bạn. "
+    "Vui lòng thử lại sau ít phút."
+)
+
 CONTEXT_DEPENDENT_WORDS = [
     "nó", "điều đó", "vậy còn", "bao nhiêu", "mức phạt này",
     "trường hợp này", "khi đó", "thì sao", "như thế nào",
@@ -107,6 +112,7 @@ class AskService:
                 "khong_an_toan": self._safety_fallback_node,
                 "ngoai_pham_vi": self._out_of_scope_fallback_node,
                 "tan_cong_he_thong": self._security_fallback_node,
+                "loi_he_thong": self._service_unavailable_fallback_node,
             }[intent_route]
             result = fallback_node(state)
 
@@ -172,6 +178,9 @@ class AskService:
         workflow.add_node("safety_fallback", self._safety_fallback_node)
         workflow.add_node("out_of_scope_fallback", self._out_of_scope_fallback_node)
         workflow.add_node("security_fallback", self._security_fallback_node)
+        workflow.add_node(
+            "service_unavailable_fallback", self._service_unavailable_fallback_node
+        )
 
         workflow.add_edge(START, "intent_guard")
 
@@ -183,6 +192,7 @@ class AskService:
                 "khong_an_toan": "safety_fallback",
                 "ngoai_pham_vi": "out_of_scope_fallback",
                 "tan_cong_he_thong": "security_fallback",
+                "loi_he_thong": "service_unavailable_fallback",
             },
         )
 
@@ -200,6 +210,7 @@ class AskService:
         workflow.add_edge("safety_fallback", END)
         workflow.add_edge("out_of_scope_fallback", END)
         workflow.add_edge("security_fallback", END)
+        workflow.add_edge("service_unavailable_fallback", END)
 
         return workflow.compile()
 
@@ -313,6 +324,14 @@ class AskService:
             "token_usage": state.get("token_usage", TokenUsage()),
         }
 
+    def _service_unavailable_fallback_node(self, state: RAGState) -> dict:
+        return {
+            "answer": SERVICE_UNAVAILABLE_ANSWER,
+            "citations": [],
+            "status": AskStatus.SERVICE_UNAVAILABLE.value,
+            "token_usage": state.get("token_usage", TokenUsage()),
+        }
+
     # --- Routers (điều kiện rẽ nhánh) ---------------------------------------
 
     def _route_intent(self, state: RAGState) -> str:
@@ -326,6 +345,9 @@ class AskService:
 
         if intent_status == AskIntent.OUT_OF_SCOPE.value:
             return "ngoai_pham_vi"
+
+        if intent_status == AskIntent.SERVICE_UNAVAILABLE.value:
+            return "loi_he_thong"
 
         return "hop_le"
 
