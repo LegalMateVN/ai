@@ -130,31 +130,38 @@ class ElasticsearchChunkStore:
         self,
         query_vector: list[float],
         query_text: str,
+        pool_size: int | None = None,
     ) -> list[tuple[dict, float]]:
         """Kết hợp KNN (vector) và BM25 (từ khóa) bằng Reciprocal Rank Fusion.
 
-        Trả về top_k tài liệu (source dict kèm điểm RRF), đã lọc dưới
-        min_rrf_score, sắp xếp điểm cao xuống thấp.
+        Trả về top `pool_size` tài liệu (source dict kèm điểm RRF), đã lọc
+        dưới min_rrf_score, sắp xếp điểm cao xuống thấp. `pool_size` mặc định
+        bằng retrieval_top_k (hành vi cũ) — truyền lớn hơn khi caller định
+        rerank lại kết quả (cần nhiều ứng viên hơn để reranker chọn).
         """
         index_name = self.settings.elasticsearch_index
+        pool_size = pool_size or self.settings.retrieval_top_k
+        # KNN/BM25 phải trả về ít nhất pool_size hit mỗi bên, nếu không RRF
+        # không có đủ ứng viên riêng biệt để lấp đầy pool_size sau khi fusion.
+        fetch_size = max(self.settings.retrieval_knn_k, pool_size)
 
         knn_response = self.client.search(
             index=index_name,
             knn={
                 "field": "embedding",
                 "query_vector": query_vector,
-                "k": self.settings.retrieval_knn_k,
-                "num_candidates": self.settings.retrieval_num_candidates,
+                "k": fetch_size,
+                "num_candidates": max(self.settings.retrieval_num_candidates, fetch_size),
             },
             source=["content", "metadata"],
-            size=self.settings.retrieval_knn_k,
+            size=fetch_size,
         )
 
         bm25_response = self.client.search(
             index=index_name,
             query={"match": {"content": query_text}},
             source=["content", "metadata"],
-            size=self.settings.retrieval_knn_k,
+            size=fetch_size,
         )
 
         rrf_k = self.settings.retrieval_rrf_k
@@ -175,7 +182,7 @@ class ElasticsearchChunkStore:
 
         sorted_ids = sorted(
             rrf_scores.items(), key=lambda item: item[1], reverse=True
-        )[: self.settings.retrieval_top_k]
+        )[:pool_size]
 
         return [
             (docs_by_id[doc_id], score)
