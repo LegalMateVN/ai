@@ -84,6 +84,23 @@ Câu hỏi: {question}
 Câu trả lời: {answer}
 """
 
+# Dùng khi người dùng chỉ yêu cầu trình bày lại câu trả lời pháp lý NGAY
+# TRƯỚC ĐÓ (đổi độ dài/ngôn ngữ/văn phong/có trích nguồn hay không) — không
+# tra cứu tài liệu mới, chỉ biến đổi đúng nội dung đã có sẵn trong lịch sử.
+REFORMAT_PROMPT_TEMPLATE = """
+Đây là câu trả lời pháp lý bạn (trợ lý) vừa đưa ra ngay trước đó:
+[CÂU TRẢ LỜI TRƯỚC]
+{previous_answer}
+
+Yêu cầu hiện tại của người dùng: {question}
+
+Hãy viết lại ĐÚNG câu trả lời trên theo yêu cầu định dạng của người dùng
+(độ dài, ngôn ngữ, có/không trích nguồn, văn phong...). TUYỆT ĐỐI KHÔNG suy
+diễn hay bổ sung nội dung pháp lý mới không có trong câu trả lời gốc, không
+bịa thêm điều/khoản/điểm. Nếu câu trả lời gốc có (các) dòng "Nguồn:", giữ
+nguyên các dòng đó trừ khi người dùng yêu cầu bỏ trích dẫn.
+"""
+
 
 class GenerationService:
     def __init__(self) -> None:
@@ -216,3 +233,50 @@ class GenerationService:
         except Exception as exc:
             print(f"Lỗi generate title stream: {exc}")
             yield question[:60]
+
+    def reformat_answer(self, question: str, previous_answer: str) -> str:
+        self.last_usage = TokenUsage()
+        prompt = REFORMAT_PROMPT_TEMPLATE.format(
+            question=question, previous_answer=previous_answer
+        )
+
+        try:
+            response = self.client.models.generate_content(
+                model=self.settings.generation_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    temperature=self.settings.generation_temperature,
+                ),
+            )
+            self.last_usage = usage_from_response(response.usage_metadata)
+            return response.text
+        except Exception as exc:
+            print(f"Lỗi reformat answer: {exc}")
+            return GENERATION_ERROR_ANSWER
+
+    def reformat_answer_stream(
+        self, question: str, previous_answer: str
+    ) -> Iterator[str]:
+        self.last_usage = TokenUsage()
+        prompt = REFORMAT_PROMPT_TEMPLATE.format(
+            question=question, previous_answer=previous_answer
+        )
+
+        try:
+            stream = self.client.models.generate_content_stream(
+                model=self.settings.generation_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    temperature=self.settings.generation_temperature,
+                ),
+            )
+            last_usage_metadata = None
+            for chunk in stream:
+                if chunk.usage_metadata is not None:
+                    last_usage_metadata = chunk.usage_metadata
+                if chunk.text:
+                    yield chunk.text
+            self.last_usage = usage_from_response(last_usage_metadata)
+        except Exception as exc:
+            print(f"Lỗi reformat answer stream: {exc}")
+            yield GENERATION_ERROR_ANSWER
