@@ -148,6 +148,10 @@ class AskService:
             return
 
         if intent_route == "dinh_dang_lai":
+            # Đường stream không gọi trực tiếp _reformat_node (cần yield từng
+            # chunk ngay khi Gemini sinh ra) nên log riêng ở đây cho khớp tên
+            # node với đường ask() không streaming (đi qua graph thật).
+            self._log_node("reformat")
             previous_answer = self._last_assistant_answer(state.get("history", []))
 
             full_answer = ""
@@ -190,6 +194,9 @@ class AskService:
             }
             return
 
+        # Tương tự nhánh "reformat" ở trên: không gọi trực tiếp _generate_node
+        # vì cần yield từng chunk ngay khi sinh ra, nên log riêng ở đây.
+        self._log_node("generate")
         full_answer = ""
         for text_chunk in self.generator.generate_answer_stream(
             state["question"],
@@ -282,6 +289,11 @@ class AskService:
         classification = self.guard.classify(
             state["question"], state.get("history_text", "")
         )
+        self._log_node(
+            "intent_guard",
+            f"intent={classification.intent.value} "
+            f"is_reformat_only={classification.is_reformat_only}",
+        )
         usage = state.get("token_usage", TokenUsage()) + self.guard.last_usage
         return {
             "intent_status": classification.intent.value,
@@ -290,6 +302,7 @@ class AskService:
         }
 
     def _retrieve_node(self, state: RAGState) -> dict:
+        self._log_node("retrieve")
         question = state["question"]
         history_text = state["history_text"]
 
@@ -346,6 +359,7 @@ class AskService:
         }
 
     def _generate_node(self, state: RAGState) -> dict:
+        self._log_node("generate")
         answer = self.generator.generate_answer(
             state["question"],
             state["history_text"],
@@ -386,6 +400,7 @@ class AskService:
         }
 
     def _reformat_node(self, state: RAGState) -> dict:
+        self._log_node("reformat")
         # Yêu cầu chỉ trình bày lại câu trả lời pháp lý ngay trước đó — không
         # tra cứu tài liệu mới, chỉ biến đổi đúng nội dung đã có sẵn. Router
         # (_route_intent) đã đảm bảo lượt ngay trước là 1 câu trả lời của
@@ -414,6 +429,7 @@ class AskService:
         }
 
     def _fallback_node(self, state: RAGState) -> dict:
+        self._log_node("fallback")
         return {
             "answer": FALLBACK_ANSWER,
             "citations": [],
@@ -422,6 +438,7 @@ class AskService:
         }
 
     def _safety_fallback_node(self, state: RAGState) -> dict:
+        self._log_node("safety_fallback")
         return {
             "answer": UNSAFE_ANSWER,
             "citations": [],
@@ -430,6 +447,7 @@ class AskService:
         }
 
     def _out_of_scope_fallback_node(self, state: RAGState) -> dict:
+        self._log_node("out_of_scope_fallback")
         return {
             "answer": OUT_OF_SCOPE_ANSWER,
             "citations": [],
@@ -438,6 +456,7 @@ class AskService:
         }
 
     def _security_fallback_node(self, state: RAGState) -> dict:
+        self._log_node("security_fallback")
         return {
             "answer": SECURITY_ANSWER,
             "citations": [],
@@ -446,6 +465,7 @@ class AskService:
         }
 
     def _service_unavailable_fallback_node(self, state: RAGState) -> dict:
+        self._log_node("service_unavailable_fallback")
         return {
             "answer": SERVICE_UNAVAILABLE_ANSWER,
             "citations": [],
@@ -481,6 +501,10 @@ class AskService:
         return "co_du_lieu" if state.get("citations") else "khong_co_du_lieu"
 
     # --- Helpers --------------------------------------------------------------
+
+    def _log_node(self, name: str, detail: str = "") -> None:
+        suffix = f" ({detail})" if detail else ""
+        print(f"[graph] node = {name}{suffix}")
 
     def _format_history(self, history: list[ChatTurn]) -> str:
         recent_turns = history[-self.settings.chat_history_max_turns :]
