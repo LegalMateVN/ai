@@ -5,7 +5,14 @@ from typing import Iterator, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from src.core.config import get_settings
-from src.schemas.ask import AskIntent, AskResponse, AskStatus, ChatTurn, Citation
+from src.schemas.ask import (
+    AskIntent,
+    AskResponse,
+    AskStatus,
+    ChatRole,
+    ChatTurn,
+    Citation,
+)
 from src.schemas.token_usage import TokenUsage
 from src.services.citation_formatter import CitationFormatter
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
@@ -52,8 +59,10 @@ NGUON_LINE_RE = re.compile(r"(?im)^[ \t]*Nguồn:\s*(.+)$")
 
 class RAGState(TypedDict, total=False):
     question: str
+    history: list[ChatTurn]
     history_text: str
     intent_status: str
+    is_reformat_only: bool
     retrieval_query: str
     reference_text: str
     citations: list[Citation]
@@ -82,6 +91,7 @@ class AskService:
     def ask(self, question: str, history: list[ChatTurn]) -> AskResponse:
         initial_state: RAGState = {
             "question": question,
+            "history": history,
             "history_text": self._format_history(history),
         }
 
@@ -112,13 +122,14 @@ class AskService:
         """
         state: RAGState = {
             "question": question,
+            "history": history,
             "history_text": self._format_history(history),
         }
 
         state.update(self._intent_guard_node(state))
         intent_route = self._route_intent(state)
 
-        if intent_route != "hop_le":
+        if intent_route not in ("hop_le", "dinh_dang_lai"):
             fallback_node = {
                 "khong_an_toan": self._safety_fallback_node,
                 "ngoai_pham_vi": self._out_of_scope_fallback_node,
@@ -133,6 +144,34 @@ class AskService:
                 "type": "done",
                 "status": result["status"],
                 "token_usage": result["token_usage"].model_dump(),
+            }
+            return
+
+        if intent_route == "dinh_dang_lai":
+            previous_answer = self._last_assistant_answer(state.get("history", []))
+
+            full_answer = ""
+            for text_chunk in self.generator.reformat_answer_stream(
+                state["question"], previous_answer
+            ):
+                full_answer += text_chunk
+                yield {"type": "chunk", "text": text_chunk}
+
+            status = (
+                AskStatus.ERROR.value
+                if self._is_generation_error(full_answer)
+                else AskStatus.ANSWERED.value
+            )
+            total_usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
+            # Không tra cứu lại tài liệu -> không có danh sách citation object
+            # mới để gắn kèm (câu trả lời viết lại vẫn có thể tự chứa dòng
+            # "Nguồn:" sao chép từ câu trả lời gốc, chỉ là không có metadata
+            # citation có cấu trúc cho riêng lượt này).
+            yield {"type": "citations", "citations": []}
+            yield {
+                "type": "done",
+                "status": status,
+                "token_usage": total_usage.model_dump(),
             }
             return
 
@@ -194,6 +233,7 @@ class AskService:
         workflow.add_node("intent_guard", self._intent_guard_node)
         workflow.add_node("retrieve", self._retrieve_node)
         workflow.add_node("generate", self._generate_node)
+        workflow.add_node("reformat", self._reformat_node)
         workflow.add_node("fallback", self._fallback_node)
         workflow.add_node("safety_fallback", self._safety_fallback_node)
         workflow.add_node("out_of_scope_fallback", self._out_of_scope_fallback_node)
@@ -209,6 +249,7 @@ class AskService:
             self._route_intent,
             {
                 "hop_le": "retrieve",
+                "dinh_dang_lai": "reformat",
                 "khong_an_toan": "safety_fallback",
                 "ngoai_pham_vi": "out_of_scope_fallback",
                 "tan_cong_he_thong": "security_fallback",
@@ -226,6 +267,7 @@ class AskService:
         )
 
         workflow.add_edge("generate", END)
+        workflow.add_edge("reformat", END)
         workflow.add_edge("fallback", END)
         workflow.add_edge("safety_fallback", END)
         workflow.add_edge("out_of_scope_fallback", END)
@@ -237,9 +279,15 @@ class AskService:
     # --- Nodes --------------------------------------------------------------
 
     def _intent_guard_node(self, state: RAGState) -> dict:
-        intent = self.guard.classify(state["question"])
+        classification = self.guard.classify(
+            state["question"], state.get("history_text", "")
+        )
         usage = state.get("token_usage", TokenUsage()) + self.guard.last_usage
-        return {"intent_status": intent.value, "token_usage": usage}
+        return {
+            "intent_status": classification.intent.value,
+            "is_reformat_only": classification.is_reformat_only,
+            "token_usage": usage,
+        }
 
     def _retrieve_node(self, state: RAGState) -> dict:
         question = state["question"]
@@ -337,6 +385,34 @@ class AskService:
             "token_usage": usage,
         }
 
+    def _reformat_node(self, state: RAGState) -> dict:
+        # Yêu cầu chỉ trình bày lại câu trả lời pháp lý ngay trước đó — không
+        # tra cứu tài liệu mới, chỉ biến đổi đúng nội dung đã có sẵn. Router
+        # (_route_intent) đã đảm bảo lượt ngay trước là 1 câu trả lời của
+        # assistant trước khi rẽ vào node này.
+        previous_answer = self._last_assistant_answer(state.get("history", []))
+        answer = self.generator.reformat_answer(state["question"], previous_answer)
+        usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
+
+        if self._is_generation_error(answer):
+            return {
+                "answer": answer,
+                "citations": [],
+                "status": AskStatus.ERROR.value,
+                "token_usage": usage,
+            }
+
+        # Không có retrieval mới ở lượt này nên không có danh sách citation
+        # object để lọc/gắn kèm (câu trả lời viết lại có thể vẫn tự chứa dòng
+        # "Nguồn:" sao chép từ câu trả lời gốc, chỉ là không có metadata có
+        # cấu trúc cho riêng lượt này).
+        return {
+            "answer": answer,
+            "citations": [],
+            "status": AskStatus.ANSWERED.value,
+            "token_usage": usage,
+        }
+
     def _fallback_node(self, state: RAGState) -> dict:
         return {
             "answer": FALLBACK_ANSWER,
@@ -394,6 +470,11 @@ class AskService:
         if intent_status == AskIntent.SERVICE_UNAVAILABLE.value:
             return "loi_he_thong"
 
+        if state.get("is_reformat_only") and self._last_assistant_answer(
+            state.get("history", [])
+        ):
+            return "dinh_dang_lai"
+
         return "hop_le"
 
     def _route_retrieval(self, state: RAGState) -> str:
@@ -407,6 +488,14 @@ class AskService:
         lines = [f"{turn.role.value}: {turn.content}" for turn in recent_turns]
 
         return "\n".join(lines)
+
+    def _last_assistant_answer(self, history: list[ChatTurn]) -> str | None:
+        if not history:
+            return None
+        last = history[-1]
+        if last.role != ChatRole.ASSISTANT:
+            return None
+        return last.content
 
     def _resolve_retrieval_query(
         self, question: str, history_text: str
