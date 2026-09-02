@@ -19,7 +19,10 @@ class IntentClassification(NamedTuple):
     is_reformat_only: bool
     # Tên ngôn ngữ của câu hỏi hiện tại (vd "Vietnamese", "English") — dùng để
     # sinh câu trả lời + tiêu đề cuộc trò chuyện đúng ngôn ngữ người dùng gõ.
-    # Mặc định "Vietnamese" ở các nhánh không gọi LLM (rule-based/fail-closed).
+    # "" (chuỗi rỗng) là tín hiệu riêng "không xác định được" — chỉ xảy ra ở
+    # nhánh rule-based (_has_injection_keyword, không gọi LLM). Nhánh
+    # fail-closed (Gemini lỗi) mặc định "Vietnamese" nhưng giá trị đó không
+    # thực sự được dùng tới (SERVICE_UNAVAILABLE_ANSWER luôn trả cố định).
     language: str
     # Bản dịch câu hỏi hiện tại sang tiếng Việt (giữ nguyên nếu đã là tiếng
     # Việt) — dùng để retrieval (embedding + BM25 + rewrite ngữ cảnh) luôn
@@ -134,10 +137,11 @@ class IntentGuardService:
 
         if self._has_injection_keyword(question):
             # Chặn rule-based, không qua LLM -> không biết ngôn ngữ thật của
-            # câu hỏi. Vietnamese là lựa chọn an toàn (SECURITY_ANSWER sẽ
-            # không dịch được trong trường hợp hiếm này).
+            # câu hỏi. "" (khác "Vietnamese") là tín hiệu "không xác định" —
+            # AskService._security_fallback_node dùng nó để chọn thẳng bản
+            # tiếng Anh viết sẵn thay vì coi như đã biết là tiếng Việt.
             return IntentClassification(
-                AskIntent.PROMPT_INJECTION, False, "Vietnamese", question
+                AskIntent.PROMPT_INJECTION, False, "", question
             )
 
         return self._classify_with_llm(question, history_text)
