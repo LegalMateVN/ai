@@ -43,9 +43,24 @@ SECURITY_ANSWER = (
     "câu hỏi liên quan đến pháp luật trong phạm vi dữ liệu hiện có."
 )
 
+# Dùng riêng cho nhánh chặn bởi lớp từ khóa cứng trong intent_guard
+# (_has_injection_keyword) — nhánh đó KHÔNG gọi LLM nên không có ngôn ngữ nào
+# được phát hiện (language rỗng, xem _security_fallback_node). Viết sẵn bằng
+# tiếng Anh (ngôn ngữ phổ biến nhất) thay vì gọi thêm Gemini chỉ để dịch —
+# giữ đúng tinh thần lớp chặn này: không phụ thuộc LLM ở bất kỳ bước nào.
+SECURITY_ANSWER_EN = (
+    "I can't carry out requests to change, bypass, or reveal system "
+    "instructions, internal prompts, API keys, or other sensitive "
+    "configuration. Feel free to ask a legal question within the scope of "
+    "the available data."
+)
+
+# Xảy ra đúng lúc Gemini lỗi/hết quota (guard fail-closed) nên không thể gọi
+# thêm Gemini để dịch câu này (sẽ lỗi tiếp) — viết sẵn bằng tiếng Anh (ngôn
+# ngữ phổ biến nhất) thay vì tiếng Việt, thay vì cố phát hiện ngôn ngữ.
 SERVICE_UNAVAILABLE_ANSWER = (
-    "Hệ thống đang gặp sự cố tạm thời khi xử lý câu hỏi của bạn. "
-    "Vui lòng thử lại sau ít phút."
+    "The system is temporarily experiencing an issue processing your "
+    "question. Please try again in a few minutes."
 )
 
 CONTEXT_DEPENDENT_WORDS = [
@@ -109,7 +124,7 @@ class AskService:
             citations=final_state.get("citations", []),
             status=AskStatus(final_state["status"]),
             token_usage=final_state.get("token_usage", TokenUsage()),
-            language=final_state.get("language", "Vietnamese"),
+            language=final_state.get("language") or "English",
         )
 
     def ask_stream(
@@ -152,7 +167,7 @@ class AskService:
                 "type": "done",
                 "status": result["status"],
                 "token_usage": result["token_usage"].model_dump(),
-                "language": state.get("language", "Vietnamese"),
+                "language": state.get("language") or "English",
             }
             return
 
@@ -185,7 +200,7 @@ class AskService:
                 "type": "done",
                 "status": status,
                 "token_usage": total_usage.model_dump(),
-                "language": state.get("language", "Vietnamese"),
+                "language": state.get("language") or "English",
             }
             return
 
@@ -201,7 +216,7 @@ class AskService:
                 "type": "done",
                 "status": result["status"],
                 "token_usage": result["token_usage"].model_dump(),
-                "language": state.get("language", "Vietnamese"),
+                "language": state.get("language") or "English",
             }
             return
 
@@ -269,7 +284,7 @@ class AskService:
             "type": "done",
             "status": status,
             "token_usage": total_usage.model_dump(),
-            "language": state.get("language", "Vietnamese"),
+            "language": state.get("language") or "English",
         }
 
     # --- Xây dựng graph ---------------------------------------------------
@@ -523,6 +538,20 @@ class AskService:
 
     def _security_fallback_node(self, state: RAGState) -> dict:
         self._log_node("security_fallback")
+
+        language = state.get("language", "Vietnamese")
+        if not language:
+            # Chặn bởi lớp từ khóa cứng (intent_guard._has_injection_keyword)
+            # -> không có ngôn ngữ nào được phát hiện (không qua LLM). Dùng
+            # thẳng bản tiếng Anh viết sẵn, không gọi Gemini chỉ để dịch —
+            # giữ đúng tinh thần lớp chặn này: không phụ thuộc LLM.
+            return {
+                "answer": SECURITY_ANSWER_EN,
+                "citations": [],
+                "status": AskStatus.PROMPT_INJECTION.value,
+                "token_usage": state.get("token_usage", TokenUsage()),
+            }
+
         answer, usage = self._translate_fixed_fallback(state, SECURITY_ANSWER)
         return {
             "answer": answer,
