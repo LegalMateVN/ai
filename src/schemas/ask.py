@@ -58,3 +58,7 @@ class AskResponse(BaseModel):
     citations: list[Citation] = []
     status: AskStatus
     token_usage: TokenUsage = TokenUsage()
+    # Ngôn ngữ phát hiện được từ câu hỏi (vd "Vietnamese", "English") — NestJS
+    # truyền lại đúng giá trị này khi gọi /titles để tiêu đề cuộc trò chuyện
+    # cũng theo ngôn ngữ đó, khỏi phải phát hiện lại lần nữa.
+    language: str = "Vietnamese"
