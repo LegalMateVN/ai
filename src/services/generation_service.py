@@ -202,6 +202,11 @@ class GenerationService:
         cho phần lớn lưu lượng thực tế (đa số câu hỏi vẫn bằng tiếng Việt).
         """
         if language.strip().lower() in ("vietnamese", "tiếng việt", "vi"):
+            # Phải reset last_usage dù không gọi Gemini — nếu không, caller
+            # đọc last_usage ngay sau lời gọi này sẽ nhặt nhầm usage của lần
+            # gọi Gemini TRƯỚC ĐÓ (không liên quan) trên cùng instance, cộng
+            # hai lần vào tổng token_usage của request.
+            self.last_usage = TokenUsage()
             return text
 
         self.last_usage = TokenUsage()
