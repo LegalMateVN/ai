@@ -97,6 +97,23 @@ class IngestionService:
         chunks_with_embeddings = []
 
         for index, chunk in enumerate(chunks):
+            # Kiểm tra trước mỗi chunk (thay vì 1 lần đầu) để việc hủy có
+            # hiệu lực gần như ngay lập tức thay vì phải chờ hết toàn bộ
+            # vòng lặp. An toàn để dừng ở đây: chunk cũ (nếu có, trường hợp
+            # restore) đã bị xóa từ lúc soft-delete, còn chunk mới thì chỉ
+            # được ghi 1 lần ở cuối (sau vòng lặp) nên chưa có gì để dọn dẹp.
+            if self.postgres_store.is_cancel_requested(document_id):
+                return {
+                    "document_id": document_id,
+                    "source_file": source_file,
+                    "title": title,
+                    "object_key": object_key,
+                    "total_chunks": len(chunks),
+                    "postgres_saved": 0,
+                    "elasticsearch_saved": 0,
+                    "cancelled": True,
+                }
+
             chunk.metadata["chunk_index"] = index
 
             embedding = self.embedder.embed_text(chunk.content)
