@@ -20,6 +20,7 @@ from src.services.embedding_service import EmbeddingService
 from src.services.generation_service import (
     FALLBACK_ANSWER,
     GENERATION_ERROR_ANSWER,
+    NO_CONTEXT_MARKER,
     GenerationService,
 )
 from src.services.intent_guard_service import IntentGuardService
@@ -42,9 +43,24 @@ SECURITY_ANSWER = (
     "câu hỏi liên quan đến pháp luật trong phạm vi dữ liệu hiện có."
 )
 
+# Dùng riêng cho nhánh chặn bởi lớp từ khóa cứng trong intent_guard
+# (_has_injection_keyword) — nhánh đó KHÔNG gọi LLM nên không có ngôn ngữ nào
+# được phát hiện (language rỗng, xem _security_fallback_node). Viết sẵn bằng
+# tiếng Anh (ngôn ngữ phổ biến nhất) thay vì gọi thêm Gemini chỉ để dịch —
+# giữ đúng tinh thần lớp chặn này: không phụ thuộc LLM ở bất kỳ bước nào.
+SECURITY_ANSWER_EN = (
+    "I can't carry out requests to change, bypass, or reveal system "
+    "instructions, internal prompts, API keys, or other sensitive "
+    "configuration. Feel free to ask a legal question within the scope of "
+    "the available data."
+)
+
+# Xảy ra đúng lúc Gemini lỗi/hết quota (guard fail-closed) nên không thể gọi
+# thêm Gemini để dịch câu này (sẽ lỗi tiếp) — viết sẵn bằng tiếng Anh (ngôn
+# ngữ phổ biến nhất) thay vì tiếng Việt, thay vì cố phát hiện ngôn ngữ.
 SERVICE_UNAVAILABLE_ANSWER = (
-    "Hệ thống đang gặp sự cố tạm thời khi xử lý câu hỏi của bạn. "
-    "Vui lòng thử lại sau ít phút."
+    "The system is temporarily experiencing an issue processing your "
+    "question. Please try again in a few minutes."
 )
 
 CONTEXT_DEPENDENT_WORDS = [
@@ -56,6 +72,13 @@ CONTEXT_DEPENDENT_WORDS = [
 # GENERATION_SYSTEM_PROMPT) để xác định citation nào thực sự được dùng.
 NGUON_LINE_RE = re.compile(r"(?im)^[ \t]*Nguồn:\s*(.+)$")
 
+# Model luôn viết y hệt "Nguồn:" (không dịch — xem rule #3), dùng để lọc
+# citation ở trên. Dùng RIÊNG pattern này (không phải NGUON_LINE_RE, vốn bắt
+# cả dòng) để thay mỗi chữ "Nguồn:" bằng nhãn đã dịch khi hiển thị cho người
+# dùng — phải chạy SAU khi đã lọc citation xong (_filter_used_citations cần
+# "Nguồn:" nguyên bản để so khớp).
+NGUON_LABEL_RE = re.compile(r"(?i)Nguồn:")
+
 
 class RAGState(TypedDict, total=False):
     question: str
@@ -63,6 +86,12 @@ class RAGState(TypedDict, total=False):
     history_text: str
     intent_status: str
     is_reformat_only: bool
+    # Tên ngôn ngữ của question, phát hiện ở intent_guard — dùng để sinh câu
+    # trả lời + tiêu đề bằng đúng ngôn ngữ người dùng gõ.
+    language: str
+    # Bản dịch tiếng Việt của question — dùng cho retrieval (embedding/BM25/
+    # rewrite ngữ cảnh) vì kho tài liệu luật toàn bộ là tiếng Việt.
+    question_vi: str
     retrieval_query: str
     reference_text: str
     citations: list[Citation]
@@ -102,6 +131,7 @@ class AskService:
             citations=final_state.get("citations", []),
             status=AskStatus(final_state["status"]),
             token_usage=final_state.get("token_usage", TokenUsage()),
+            language=final_state.get("language") or "English",
         )
 
     def ask_stream(
@@ -144,6 +174,7 @@ class AskService:
                 "type": "done",
                 "status": result["status"],
                 "token_usage": result["token_usage"].model_dump(),
+                "language": state.get("language") or "English",
             }
             return
 
@@ -176,6 +207,7 @@ class AskService:
                 "type": "done",
                 "status": status,
                 "token_usage": total_usage.model_dump(),
+                "language": state.get("language") or "English",
             }
             return
 
@@ -191,26 +223,74 @@ class AskService:
                 "type": "done",
                 "status": result["status"],
                 "token_usage": result["token_usage"].model_dump(),
+                "language": state.get("language") or "English",
             }
             return
 
         # Tương tự nhánh "reformat" ở trên: không gọi trực tiếp _generate_node
         # vì cần yield từng chunk ngay khi sinh ra, nên log riêng ở đây.
         self._log_node("generate")
-        full_answer = ""
+        language = state.get("language", "Vietnamese")
+        # Dịch nhãn "Nguồn" TRƯỚC khi bắt đầu stream — cần biết ngay để thay
+        # thế trực tiếp trong lúc chunk đang chảy, không đợi có full answer
+        # (translate_fixed_answer tự bỏ qua, không gọi Gemini, nếu language
+        # đã là tiếng Việt).
+        nguon_label, translate_label_usage = self._translate_nguon_label(language)
+
+        full_answer = ""  # bản GỐC model viết ra — dùng để phát hiện marker/
+        # lọc citation, phải nguyên "Nguồn:" tiếng Việt, không qua thay thế.
+        # Phải "nhìn trước" đủ len(NO_CONTEXT_MARKER) ký tự đầu tiên trước khi
+        # quyết định forward cho client — nếu forward luôn từng chunk thô,
+        # gặp answer dạng "không có dữ liệu" thì mã đánh dấu (và có thể vài
+        # ký tự đầu của câu dịch) đã lỡ hiện lên màn hình trước khi ta kịp
+        # nhận ra và bóc mã đi. Cùng lúc đó, thay "Nguồn:" -> nhãn đã dịch
+        # cũng cần đệm trước vài ký tự để không cắt ngang từ ở ranh giới 2
+        # chunk liên tiếp từ Gemini — dùng chung 1 buffer cho cả 2 việc.
+        checked_marker = False
+        is_no_context = False
+        display_buffer = ""
+        hold_back = max(len(NO_CONTEXT_MARKER), len("Nguồn:")) + 4
+
         for text_chunk in self.generator.generate_answer_stream(
             state["question"],
             state["history_text"],
             state["reference_text"],
+            language,
         ):
             full_answer += text_chunk
-            yield {"type": "chunk", "text": text_chunk}
+            display_buffer += text_chunk
+
+            if not checked_marker:
+                if len(display_buffer) < len(NO_CONTEXT_MARKER):
+                    continue
+                checked_marker = True
+                if display_buffer.startswith(NO_CONTEXT_MARKER):
+                    is_no_context = True
+                    display_buffer = display_buffer[len(NO_CONTEXT_MARKER) :].lstrip()
+
+            # Answer "không có dữ liệu" đã tự viết bằng đúng ngôn ngữ đích rồi
+            # (rule #1) và không có dòng "Nguồn:" nào — khỏi cần thay thế gì
+            # thêm cho phần còn lại.
+            if not is_no_context:
+                display_buffer = NGUON_LABEL_RE.sub(f"{nguon_label}:", display_buffer)
+
+            release_len = len(display_buffer) - hold_back
+            if release_len > 0:
+                yield {"type": "chunk", "text": display_buffer[:release_len]}
+                display_buffer = display_buffer[release_len:]
+
+        # Flush phần còn giữ lại trong buffer sau khi Gemini đã sinh xong.
+        if display_buffer:
+            if not is_no_context:
+                display_buffer = NGUON_LABEL_RE.sub(f"{nguon_label}:", display_buffer)
+            yield {"type": "chunk", "text": display_buffer}
 
         # Chỉ biết chính xác citation nào được dùng sau khi có full_answer —
         # gửi sự kiện "citations" một lần duy nhất ở đây (không gửi sớm bằng
         # top-K trước khi generate, vì lúc đó chưa biết model thực sự dựa vào
-        # tài liệu nào qua (các) dòng "Nguồn:").
-        if self._is_fallback_answer(full_answer):
+        # tài liệu nào qua (các) dòng "Nguồn:"). Lọc trên full_answer GỐC
+        # (chưa thay nhãn) vì _filter_used_citations cần "Nguồn:" nguyên văn.
+        if self._extract_no_context_text(full_answer) is not None:
             status = AskStatus.NO_CONTEXT.value
             used_citations: list[Citation] = []
         elif self._is_generation_error(full_answer):
@@ -221,7 +301,11 @@ class AskService:
             used_citations = self._filter_used_citations(
                 full_answer, state.get("citations", [])
             )
-        total_usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
+        total_usage = (
+            state.get("token_usage", TokenUsage())
+            + translate_label_usage
+            + self.generator.last_usage
+        )
         yield {
             "type": "citations",
             "citations": [c.model_dump() for c in used_citations],
@@ -230,6 +314,7 @@ class AskService:
             "type": "done",
             "status": status,
             "token_usage": total_usage.model_dump(),
+            "language": state.get("language") or "English",
         }
 
     # --- Xây dựng graph ---------------------------------------------------
@@ -292,18 +377,25 @@ class AskService:
         self._log_node(
             "intent_guard",
             f"intent={classification.intent.value} "
-            f"is_reformat_only={classification.is_reformat_only}",
+            f"is_reformat_only={classification.is_reformat_only} "
+            f"language={classification.language}",
         )
         usage = state.get("token_usage", TokenUsage()) + self.guard.last_usage
         return {
             "intent_status": classification.intent.value,
             "is_reformat_only": classification.is_reformat_only,
+            "language": classification.language,
+            "question_vi": classification.question_vi,
             "token_usage": usage,
         }
 
     def _retrieve_node(self, state: RAGState) -> dict:
         self._log_node("retrieve")
-        question = state["question"]
+        # Luôn tìm kiếm trên bản tiếng Việt (question_vi), bất kể câu hỏi gốc
+        # viết bằng ngôn ngữ nào — kho tài liệu luật toàn bộ là tiếng Việt,
+        # và phần BM25 (so khớp từ khóa) trong hybrid_search gần như vô dụng
+        # nếu câu tìm kiếm khác ngôn ngữ với nội dung tài liệu.
+        question = state.get("question_vi") or state["question"]
         history_text = state["history_text"]
 
         retrieval_query, rewrite_usage = self._resolve_retrieval_query(
@@ -364,6 +456,7 @@ class AskService:
             state["question"],
             state["history_text"],
             state["reference_text"],
+            state.get("language", "Vietnamese"),
         )
         usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
 
@@ -371,9 +464,12 @@ class AskService:
         # chúng không thực sự trả lời được câu hỏi (xem rule #1 trong
         # GENERATION_SYSTEM_PROMPT) — khi đó phải coi như no_context, không
         # gắn kèm các citation không liên quan vào một response "answered".
-        if self._is_fallback_answer(answer):
+        # Model tự viết câu này bằng đúng ngôn ngữ đã yêu cầu (sau mã đánh
+        # dấu), nên chỉ cần bỏ mã đi, không cần dịch lại lần nữa.
+        no_context_text = self._extract_no_context_text(answer)
+        if no_context_text is not None:
             return {
-                "answer": answer,
+                "answer": no_context_text,
                 "citations": [],
                 "status": AskStatus.NO_CONTEXT.value,
                 "token_usage": usage,
@@ -392,11 +488,19 @@ class AskService:
         # _retrieve_node vẫn còn nguyên trong state và lọt qua im lặng.
         used_citations = self._filter_used_citations(answer, state.get("citations", []))
 
+        # Chỉ thay "Nguồn:" bằng nhãn đã dịch SAU khi đã lọc citation xong ở
+        # trên — _filter_used_citations cần "Nguồn:" nguyên bản (tiếng Việt)
+        # để so khớp đúng.
+        nguon_label, translate_usage = self._translate_nguon_label(
+            state.get("language", "Vietnamese")
+        )
+        display_answer = self._localize_nguon_label(answer, nguon_label)
+
         return {
-            "answer": answer,
+            "answer": display_answer,
             "citations": used_citations,
             "status": AskStatus.ANSWERED.value,
-            "token_usage": usage,
+            "token_usage": usage + translate_usage,
         }
 
     def _reformat_node(self, state: RAGState) -> dict:
@@ -428,40 +532,87 @@ class AskService:
             "token_usage": usage,
         }
 
+    def _translate_fixed_fallback(
+        self, state: RAGState, fixed_text: str
+    ) -> tuple[str, TokenUsage]:
+        # 4 fallback này (khác no_context sinh giữa lúc generate — xem
+        # _extract_no_context_text) là hằng số Python trả thẳng, KHÔNG đi qua
+        # Gemini nên GENERATION_SYSTEM_PROMPT không có tác dụng gì với chúng
+        # — phải tự dịch riêng bằng ngôn ngữ đã phát hiện ở intent_guard.
+        language = state.get("language", "Vietnamese")
+        answer = self.generator.translate_fixed_answer(fixed_text, language)
+        usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
+        return answer, usage
+
+    def _translate_nguon_label(self, language: str) -> tuple[str, TokenUsage]:
+        """Dịch riêng từ "Nguồn" (không kèm dấu hai chấm) sang ngôn ngữ đích —
+        dùng translate_fixed_answer() sẵn có nên tự động bỏ qua (trả nguyên
+        "Nguồn", không gọi Gemini) khi ngôn ngữ đích đã là tiếng Việt.
+        """
+        label = self.generator.translate_fixed_answer("Nguồn", language)
+        return label, self.generator.last_usage
+
+    def _localize_nguon_label(self, text: str, nguon_label: str) -> str:
+        """Thay mọi "Nguồn:" trong text bằng "{nguon_label}:" — gọi SAU khi
+        _filter_used_citations đã chạy xong trên bản gốc (cần "Nguồn:"
+        nguyên văn tiếng Việt để so khớp).
+        """
+        if nguon_label.strip().lower() == "nguồn":
+            return text
+        return NGUON_LABEL_RE.sub(f"{nguon_label}:", text)
+
     def _fallback_node(self, state: RAGState) -> dict:
         self._log_node("fallback")
+        answer, usage = self._translate_fixed_fallback(state, FALLBACK_ANSWER)
         return {
-            "answer": FALLBACK_ANSWER,
+            "answer": answer,
             "citations": [],
             "status": AskStatus.NO_CONTEXT.value,
-            "token_usage": state.get("token_usage", TokenUsage()),
+            "token_usage": usage,
         }
 
     def _safety_fallback_node(self, state: RAGState) -> dict:
         self._log_node("safety_fallback")
+        answer, usage = self._translate_fixed_fallback(state, UNSAFE_ANSWER)
         return {
-            "answer": UNSAFE_ANSWER,
+            "answer": answer,
             "citations": [],
             "status": AskStatus.UNSAFE.value,
-            "token_usage": state.get("token_usage", TokenUsage()),
+            "token_usage": usage,
         }
 
     def _out_of_scope_fallback_node(self, state: RAGState) -> dict:
         self._log_node("out_of_scope_fallback")
+        answer, usage = self._translate_fixed_fallback(state, OUT_OF_SCOPE_ANSWER)
         return {
-            "answer": OUT_OF_SCOPE_ANSWER,
+            "answer": answer,
             "citations": [],
             "status": AskStatus.OUT_OF_SCOPE.value,
-            "token_usage": state.get("token_usage", TokenUsage()),
+            "token_usage": usage,
         }
 
     def _security_fallback_node(self, state: RAGState) -> dict:
         self._log_node("security_fallback")
+
+        language = state.get("language", "Vietnamese")
+        if not language:
+            # Chặn bởi lớp từ khóa cứng (intent_guard._has_injection_keyword)
+            # -> không có ngôn ngữ nào được phát hiện (không qua LLM). Dùng
+            # thẳng bản tiếng Anh viết sẵn, không gọi Gemini chỉ để dịch —
+            # giữ đúng tinh thần lớp chặn này: không phụ thuộc LLM.
+            return {
+                "answer": SECURITY_ANSWER_EN,
+                "citations": [],
+                "status": AskStatus.PROMPT_INJECTION.value,
+                "token_usage": state.get("token_usage", TokenUsage()),
+            }
+
+        answer, usage = self._translate_fixed_fallback(state, SECURITY_ANSWER)
         return {
-            "answer": SECURITY_ANSWER,
+            "answer": answer,
             "citations": [],
             "status": AskStatus.PROMPT_INJECTION.value,
-            "token_usage": state.get("token_usage", TokenUsage()),
+            "token_usage": usage,
         }
 
     def _service_unavailable_fallback_node(self, state: RAGState) -> dict:
@@ -542,8 +693,18 @@ class AskService:
         # có căn cứ (câu hỏi nhiều phần, tài liệu chỉ đủ cho một phần).
         return " ".join(answer.strip().split()) == sentinel
 
-    def _is_fallback_answer(self, answer: str) -> bool:
-        return self._matches_sentinel(answer, FALLBACK_ANSWER)
+    def _extract_no_context_text(self, answer: str) -> str | None:
+        """None nếu answer không phải case "không có dữ liệu liên quan",
+        ngược lại trả về phần nội dung sau NO_CONTEXT_MARKER (đã là câu dịch
+        sẵn theo đúng ngôn ngữ answer, do chính model viết ra — xem rule #1
+        trong GENERATION_SYSTEM_PROMPT). Thay cho cách so khớp NGUYÊN VĂN 1
+        câu tiếng Việt cố định trước đây — cách cũ hỏng ngay khi answer cần
+        viết bằng ngôn ngữ khác vì model dịch luôn cả câu đó.
+        """
+        stripped = answer.strip()
+        if not stripped.startswith(NO_CONTEXT_MARKER):
+            return None
+        return stripped[len(NO_CONTEXT_MARKER) :].strip()
 
     def _is_generation_error(self, answer: str) -> bool:
         # GenerationService tự bắt exception (Gemini lỗi/hết quota/mất mạng)

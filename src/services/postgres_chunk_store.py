@@ -141,6 +141,31 @@ class PostgresChunkStore:
         cur.close()
         conn.close()
 
+    def is_cancel_requested(self, document_id: int) -> bool:
+        """Cờ hủy do NestJS đặt qua PATCH /documents/:id/cancel-ingestion.
+
+        Đọc trực tiếp bảng "documents" (cùng cơ chế với các hàm ghi tiến
+        trình ở trên) — kiểm tra mỗi vòng lặp embed 1 chunk để việc hủy có
+        hiệu lực gần như ngay lập tức, không cần cơ chế IPC riêng.
+        """
+        conn = self._get_connection(register_pgvector=False)
+        cur = conn.cursor()
+
+        cur.execute(
+            """
+            SELECT "cancelRequested"
+            FROM "documents"
+            WHERE id = %s;
+            """,
+            (document_id,),
+        )
+        row = cur.fetchone()
+
+        cur.close()
+        conn.close()
+
+        return bool(row[0]) if row else False
+
     def save_chunks(
         self,
         chunks_with_embeddings: list[tuple[LegalChunk, list[float]]],

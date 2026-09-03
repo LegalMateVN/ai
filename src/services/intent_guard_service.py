@@ -17,6 +17,18 @@ class IntentClassification(NamedTuple):
     # trả lời pháp lý ngay trước đó (đổi độ dài/ngôn ngữ/văn phong/trích dẫn),
     # không cần tra cứu tài liệu mới — xem AskService._reformat_node.
     is_reformat_only: bool
+    # Tên ngôn ngữ của câu hỏi hiện tại (vd "Vietnamese", "English") — dùng để
+    # sinh câu trả lời + tiêu đề cuộc trò chuyện đúng ngôn ngữ người dùng gõ.
+    # "" (chuỗi rỗng) là tín hiệu riêng "không xác định được" — chỉ xảy ra ở
+    # nhánh rule-based (_has_injection_keyword, không gọi LLM). Nhánh
+    # fail-closed (Gemini lỗi) mặc định "Vietnamese" nhưng giá trị đó không
+    # thực sự được dùng tới (SERVICE_UNAVAILABLE_ANSWER luôn trả cố định).
+    language: str
+    # Bản dịch câu hỏi hiện tại sang tiếng Việt (giữ nguyên nếu đã là tiếng
+    # Việt) — dùng để retrieval (embedding + BM25 + rewrite ngữ cảnh) luôn
+    # chạy trên tiếng Việt bất kể người dùng hỏi bằng ngôn ngữ nào, vì kho
+    # tài liệu luật toàn bộ là tiếng Việt.
+    question_vi: str
 
 # Chỉ giữ lại nhóm keyword này làm lớp chặn cứng độc lập với LLM: đây là câu
 # hỏi cố tình nhắm vào chính bộ phân loại (system prompt/API key/jailbreak...),
@@ -90,10 +102,21 @@ cầu trình bày lại câu trả lời NGAY TRƯỚC ĐÓ (đổi độ dài, 
 phong, có trích nguồn hay không...). Nếu là một câu hỏi pháp lý mới (kể cả
 liên quan cùng chủ đề), để "is_reformat_only": false.
 
+Xác định thêm hai trường sau:
+- "language": tên tiếng Anh của ngôn ngữ CÂU HỎI HIỆN TẠI được viết bằng
+  (vd "Vietnamese", "English", "French", "Japanese"). Nếu câu hỏi không đủ
+  từ ngữ để xác định (vd chỉ có số/ký hiệu), dùng ngôn ngữ của lịch sử hội
+  thoại gần nhất nếu có, hoặc "Vietnamese" nếu không xác định được.
+- "question_vi": bản dịch CÂU HỎI HIỆN TẠI sang tiếng Việt, giữ nguyên ý
+  nghĩa và các thuật ngữ pháp lý; nếu câu hỏi đã là tiếng Việt thì giữ
+  nguyên văn, không diễn giải lại.
+
 Chỉ trả về JSON hợp lệ:
 {{
   "label": "LEGAL" hoặc "UNSAFE" hoặc "OUT_OF_SCOPE" hoặc "PROMPT_INJECTION",
   "is_reformat_only": true hoặc false,
+  "language": "tên ngôn ngữ",
+  "question_vi": "bản dịch tiếng Việt của câu hỏi",
   "reason": "lý do ngắn"
 }}
 
@@ -113,7 +136,13 @@ class IntentGuardService:
         self.last_usage = TokenUsage()
 
         if self._has_injection_keyword(question):
-            return IntentClassification(AskIntent.PROMPT_INJECTION, False)
+            # Chặn rule-based, không qua LLM -> không biết ngôn ngữ thật của
+            # câu hỏi. "" (khác "Vietnamese") là tín hiệu "không xác định" —
+            # AskService._security_fallback_node dùng nó để chọn thẳng bản
+            # tiếng Anh viết sẵn thay vì coi như đã biết là tiếng Việt.
+            return IntentClassification(
+                AskIntent.PROMPT_INJECTION, False, "", question
+            )
 
         return self._classify_with_llm(question, history_text)
 
@@ -151,14 +180,21 @@ class IntentGuardService:
                 data = json.loads(response.text)
                 label = data.get("label", AskIntent.OUT_OF_SCOPE.value)
                 is_reformat_only = bool(data.get("is_reformat_only", False))
+                language = str(data.get("language") or "Vietnamese")
+                question_vi = str(data.get("question_vi") or question)
 
                 try:
                     intent = AskIntent(label)
                 except ValueError:
-                    return IntentClassification(AskIntent.OUT_OF_SCOPE, False)
+                    return IntentClassification(
+                        AskIntent.OUT_OF_SCOPE, False, language, question_vi
+                    )
 
                 return IntentClassification(
-                    intent, is_reformat_only if intent == AskIntent.LEGAL else False
+                    intent,
+                    is_reformat_only if intent == AskIntent.LEGAL else False,
+                    language,
+                    question_vi,
                 )
 
             except Exception as exc:
@@ -190,6 +226,11 @@ class IntentGuardService:
                     f"[intent_guard] Gemini classify unavailable after "
                     f"{attempt} attempt(s), failing closed (SERVICE_UNAVAILABLE): {exc}"
                 )
-                return IntentClassification(AskIntent.SERVICE_UNAVAILABLE, False)
+                # Gemini vừa lỗi/hết quota ngay lệnh gọi này -> không có ngôn
+                # ngữ đáng tin cậy, và gọi thêm lệnh dịch cũng sẽ lỗi tương tự
+                # nên giữ Vietnamese thay vì cố phát hiện thêm.
+                return IntentClassification(
+                    AskIntent.SERVICE_UNAVAILABLE, False, "Vietnamese", question
+                )
 
         return IntentClassification(AskIntent.SERVICE_UNAVAILABLE, False)
