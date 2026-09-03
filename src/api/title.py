@@ -11,7 +11,7 @@ router = APIRouter(prefix="/titles", tags=["Titles"])
 @router.post("", response_model=GenerateTitleResponse)
 def generate_title(payload: GenerateTitleRequest) -> GenerateTitleResponse:
     service = GenerationService()
-    title = service.generate_title(payload.question, payload.answer)
+    title = service.generate_title(payload.question, payload.answer, payload.language)
     return GenerateTitleResponse(title=title, token_usage=service.last_usage)
 
 
@@ -21,7 +21,7 @@ def generate_title_stream(payload: GenerateTitleRequest) -> StreamingResponse:
 
     def event_source():
         for text_chunk in service.generate_title_stream(
-            payload.question, payload.answer
+            payload.question, payload.answer, payload.language
         ):
             yield format_sse_event({"type": "chunk", "text": text_chunk})
         yield format_sse_event(
