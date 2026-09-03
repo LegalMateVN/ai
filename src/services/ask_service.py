@@ -1,5 +1,7 @@
 import re
 import time
+import uuid
+from contextlib import contextmanager
 from typing import Iterator, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -24,6 +26,7 @@ from src.services.generation_service import (
     GenerationService,
 )
 from src.services.intent_guard_service import IntentGuardService
+from src.services.node_metrics_service import NodeMetricsRecorder
 from src.services.reranker_service import RerankerService
 
 UNSAFE_ANSWER = (
@@ -81,6 +84,10 @@ NGUON_LABEL_RE = re.compile(r"(?i)Nguồn:")
 
 
 class RAGState(TypedDict, total=False):
+    # ID nội bộ để nối các dòng metrics (xem NodeMetricsRecorder) của cùng 1
+    # lượt hỏi-đáp lại với nhau — KHÔNG phải dữ liệu nghiệp vụ, không liên
+    # quan chat session id ở tầng API.
+    request_id: str
     question: str
     history: list[ChatTurn]
     history_text: str
@@ -115,10 +122,17 @@ class AskService:
         self.es_store = ElasticsearchChunkStore()
         self.reranker = RerankerService()
         self.citation_formatter = CitationFormatter()
+        self.metrics = NodeMetricsRecorder(
+            self.settings.node_metrics_log_path,
+            enabled=self.settings.node_metrics_enabled,
+            max_bytes=self.settings.node_metrics_max_bytes,
+            backup_count=self.settings.node_metrics_backup_count,
+        )
         self.app = self._build_graph()
 
     def ask(self, question: str, history: list[ChatTurn]) -> AskResponse:
         initial_state: RAGState = {
+            "request_id": uuid.uuid4().hex,
             "question": question,
             "history": history,
             "history_text": self._format_history(history),
@@ -151,6 +165,7 @@ class AskService:
         - {"type": "done", "status": "..."}: cuối cùng, kèm status.
         """
         state: RAGState = {
+            "request_id": uuid.uuid4().hex,
             "question": question,
             "history": history,
             "history_text": self._format_history(history),
@@ -182,33 +197,36 @@ class AskService:
             # Đường stream không gọi trực tiếp _reformat_node (cần yield từng
             # chunk ngay khi Gemini sinh ra) nên log riêng ở đây cho khớp tên
             # node với đường ask() không streaming (đi qua graph thật).
-            self._log_node("reformat")
-            previous_answer = self._last_assistant_answer(state.get("history", []))
+            with self._timed_node(state, "reformat"):
+                self._log_node("reformat")
+                previous_answer = self._last_assistant_answer(state.get("history", []))
 
-            full_answer = ""
-            for text_chunk in self.generator.reformat_answer_stream(
-                state["question"], previous_answer
-            ):
-                full_answer += text_chunk
-                yield {"type": "chunk", "text": text_chunk}
+                full_answer = ""
+                for text_chunk in self.generator.reformat_answer_stream(
+                    state["question"], previous_answer
+                ):
+                    full_answer += text_chunk
+                    yield {"type": "chunk", "text": text_chunk}
 
-            status = (
-                AskStatus.ERROR.value
-                if self._is_generation_error(full_answer)
-                else AskStatus.ANSWERED.value
-            )
-            total_usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
-            # Không tra cứu lại tài liệu -> không có danh sách citation object
-            # mới để gắn kèm (câu trả lời viết lại vẫn có thể tự chứa dòng
-            # "Nguồn:" sao chép từ câu trả lời gốc, chỉ là không có metadata
-            # citation có cấu trúc cho riêng lượt này).
-            yield {"type": "citations", "citations": []}
-            yield {
-                "type": "done",
-                "status": status,
-                "token_usage": total_usage.model_dump(),
-                "language": state.get("language") or "English",
-            }
+                status = (
+                    AskStatus.ERROR.value
+                    if self._is_generation_error(full_answer)
+                    else AskStatus.ANSWERED.value
+                )
+                total_usage = (
+                    state.get("token_usage", TokenUsage()) + self.generator.last_usage
+                )
+                # Không tra cứu lại tài liệu -> không có danh sách citation
+                # object mới để gắn kèm (câu trả lời viết lại vẫn có thể tự
+                # chứa dòng "Nguồn:" sao chép từ câu trả lời gốc, chỉ là
+                # không có metadata citation có cấu trúc cho riêng lượt này).
+                yield {"type": "citations", "citations": []}
+                yield {
+                    "type": "done",
+                    "status": status,
+                    "token_usage": total_usage.model_dump(),
+                    "language": state.get("language") or "English",
+                }
             return
 
         state.update(self._retrieve_node(state))
@@ -229,93 +247,102 @@ class AskService:
 
         # Tương tự nhánh "reformat" ở trên: không gọi trực tiếp _generate_node
         # vì cần yield từng chunk ngay khi sinh ra, nên log riêng ở đây.
-        self._log_node("generate")
-        language = state.get("language", "Vietnamese")
-        # Dịch nhãn "Nguồn" TRƯỚC khi bắt đầu stream — cần biết ngay để thay
-        # thế trực tiếp trong lúc chunk đang chảy, không đợi có full answer
-        # (translate_fixed_answer tự bỏ qua, không gọi Gemini, nếu language
-        # đã là tiếng Việt).
-        nguon_label, translate_label_usage = self._translate_nguon_label(language)
+        with self._timed_node(state, "generate"):
+            self._log_node("generate")
+            language = state.get("language", "Vietnamese")
+            # Dịch nhãn "Nguồn" TRƯỚC khi bắt đầu stream — cần biết ngay để
+            # thay thế trực tiếp trong lúc chunk đang chảy, không đợi có full
+            # answer (translate_fixed_answer tự bỏ qua, không gọi Gemini, nếu
+            # language đã là tiếng Việt).
+            nguon_label, translate_label_usage = self._translate_nguon_label(language)
 
-        full_answer = ""  # bản GỐC model viết ra — dùng để phát hiện marker/
-        # lọc citation, phải nguyên "Nguồn:" tiếng Việt, không qua thay thế.
-        # Phải "nhìn trước" đủ len(NO_CONTEXT_MARKER) ký tự đầu tiên trước khi
-        # quyết định forward cho client — nếu forward luôn từng chunk thô,
-        # gặp answer dạng "không có dữ liệu" thì mã đánh dấu (và có thể vài
-        # ký tự đầu của câu dịch) đã lỡ hiện lên màn hình trước khi ta kịp
-        # nhận ra và bóc mã đi. Cùng lúc đó, thay "Nguồn:" -> nhãn đã dịch
-        # cũng cần đệm trước vài ký tự để không cắt ngang từ ở ranh giới 2
-        # chunk liên tiếp từ Gemini — dùng chung 1 buffer cho cả 2 việc.
-        checked_marker = False
-        is_no_context = False
-        display_buffer = ""
-        hold_back = max(len(NO_CONTEXT_MARKER), len("Nguồn:")) + 4
+            full_answer = ""  # bản GỐC model viết ra — dùng để phát hiện
+            # marker/lọc citation, phải nguyên "Nguồn:" tiếng Việt, không qua
+            # thay thế. Phải "nhìn trước" đủ len(NO_CONTEXT_MARKER) ký tự đầu
+            # tiên trước khi quyết định forward cho client — nếu forward luôn
+            # từng chunk thô, gặp answer dạng "không có dữ liệu" thì mã đánh
+            # dấu (và có thể vài ký tự đầu của câu dịch) đã lỡ hiện lên màn
+            # hình trước khi ta kịp nhận ra và bóc mã đi. Cùng lúc đó, thay
+            # "Nguồn:" -> nhãn đã dịch cũng cần đệm trước vài ký tự để không
+            # cắt ngang từ ở ranh giới 2 chunk liên tiếp từ Gemini — dùng
+            # chung 1 buffer cho cả 2 việc.
+            checked_marker = False
+            is_no_context = False
+            display_buffer = ""
+            hold_back = max(len(NO_CONTEXT_MARKER), len("Nguồn:")) + 4
 
-        for text_chunk in self.generator.generate_answer_stream(
-            state["question"],
-            state["history_text"],
-            state["reference_text"],
-            language,
-        ):
-            full_answer += text_chunk
-            display_buffer += text_chunk
+            for text_chunk in self.generator.generate_answer_stream(
+                state["question"],
+                state["history_text"],
+                state["reference_text"],
+                language,
+            ):
+                full_answer += text_chunk
+                display_buffer += text_chunk
 
-            if not checked_marker:
-                if len(display_buffer) < len(NO_CONTEXT_MARKER):
-                    continue
-                checked_marker = True
-                if display_buffer.startswith(NO_CONTEXT_MARKER):
-                    is_no_context = True
-                    display_buffer = display_buffer[len(NO_CONTEXT_MARKER) :].lstrip()
+                if not checked_marker:
+                    if len(display_buffer) < len(NO_CONTEXT_MARKER):
+                        continue
+                    checked_marker = True
+                    if display_buffer.startswith(NO_CONTEXT_MARKER):
+                        is_no_context = True
+                        display_buffer = display_buffer[
+                            len(NO_CONTEXT_MARKER) :
+                        ].lstrip()
 
-            # Answer "không có dữ liệu" đã tự viết bằng đúng ngôn ngữ đích rồi
-            # (rule #1) và không có dòng "Nguồn:" nào — khỏi cần thay thế gì
-            # thêm cho phần còn lại.
-            if not is_no_context:
-                display_buffer = NGUON_LABEL_RE.sub(f"{nguon_label}:", display_buffer)
+                # Answer "không có dữ liệu" đã tự viết bằng đúng ngôn ngữ đích
+                # rồi (rule #1) và không có dòng "Nguồn:" nào — khỏi cần thay
+                # thế gì thêm cho phần còn lại.
+                if not is_no_context:
+                    display_buffer = NGUON_LABEL_RE.sub(
+                        f"{nguon_label}:", display_buffer
+                    )
 
-            release_len = len(display_buffer) - hold_back
-            if release_len > 0:
-                yield {"type": "chunk", "text": display_buffer[:release_len]}
-                display_buffer = display_buffer[release_len:]
+                release_len = len(display_buffer) - hold_back
+                if release_len > 0:
+                    yield {"type": "chunk", "text": display_buffer[:release_len]}
+                    display_buffer = display_buffer[release_len:]
 
-        # Flush phần còn giữ lại trong buffer sau khi Gemini đã sinh xong.
-        if display_buffer:
-            if not is_no_context:
-                display_buffer = NGUON_LABEL_RE.sub(f"{nguon_label}:", display_buffer)
-            yield {"type": "chunk", "text": display_buffer}
+            # Flush phần còn giữ lại trong buffer sau khi Gemini đã sinh xong.
+            if display_buffer:
+                if not is_no_context:
+                    display_buffer = NGUON_LABEL_RE.sub(
+                        f"{nguon_label}:", display_buffer
+                    )
+                yield {"type": "chunk", "text": display_buffer}
 
-        # Chỉ biết chính xác citation nào được dùng sau khi có full_answer —
-        # gửi sự kiện "citations" một lần duy nhất ở đây (không gửi sớm bằng
-        # top-K trước khi generate, vì lúc đó chưa biết model thực sự dựa vào
-        # tài liệu nào qua (các) dòng "Nguồn:"). Lọc trên full_answer GỐC
-        # (chưa thay nhãn) vì _filter_used_citations cần "Nguồn:" nguyên văn.
-        if self._extract_no_context_text(full_answer) is not None:
-            status = AskStatus.NO_CONTEXT.value
-            used_citations: list[Citation] = []
-        elif self._is_generation_error(full_answer):
-            status = AskStatus.ERROR.value
-            used_citations = []
-        else:
-            status = AskStatus.ANSWERED.value
-            used_citations = self._filter_used_citations(
-                full_answer, state.get("citations", [])
+            # Chỉ biết chính xác citation nào được dùng sau khi có
+            # full_answer — gửi sự kiện "citations" một lần duy nhất ở đây
+            # (không gửi sớm bằng top-K trước khi generate, vì lúc đó chưa
+            # biết model thực sự dựa vào tài liệu nào qua (các) dòng
+            # "Nguồn:"). Lọc trên full_answer GỐC (chưa thay nhãn) vì
+            # _filter_used_citations cần "Nguồn:" nguyên văn.
+            if self._extract_no_context_text(full_answer) is not None:
+                status = AskStatus.NO_CONTEXT.value
+                used_citations: list[Citation] = []
+            elif self._is_generation_error(full_answer):
+                status = AskStatus.ERROR.value
+                used_citations = []
+            else:
+                status = AskStatus.ANSWERED.value
+                used_citations = self._filter_used_citations(
+                    full_answer, state.get("citations", [])
+                )
+            total_usage = (
+                state.get("token_usage", TokenUsage())
+                + translate_label_usage
+                + self.generator.last_usage
             )
-        total_usage = (
-            state.get("token_usage", TokenUsage())
-            + translate_label_usage
-            + self.generator.last_usage
-        )
-        yield {
-            "type": "citations",
-            "citations": [c.model_dump() for c in used_citations],
-        }
-        yield {
-            "type": "done",
-            "status": status,
-            "token_usage": total_usage.model_dump(),
-            "language": state.get("language") or "English",
-        }
+            yield {
+                "type": "citations",
+                "citations": [c.model_dump() for c in used_citations],
+            }
+            yield {
+                "type": "done",
+                "status": status,
+                "token_usage": total_usage.model_dump(),
+                "language": state.get("language") or "English",
+            }
 
     # --- Xây dựng graph ---------------------------------------------------
 
@@ -371,166 +398,178 @@ class AskService:
     # --- Nodes --------------------------------------------------------------
 
     def _intent_guard_node(self, state: RAGState) -> dict:
-        classification = self.guard.classify(
-            state["question"], state.get("history_text", "")
-        )
-        self._log_node(
-            "intent_guard",
-            f"intent={classification.intent.value} "
-            f"is_reformat_only={classification.is_reformat_only} "
-            f"language={classification.language}",
-        )
-        usage = state.get("token_usage", TokenUsage()) + self.guard.last_usage
-        return {
-            "intent_status": classification.intent.value,
-            "is_reformat_only": classification.is_reformat_only,
-            "language": classification.language,
-            "question_vi": classification.question_vi,
-            "token_usage": usage,
-        }
+        with self._timed_node(state, "intent_guard"):
+            classification = self.guard.classify(
+                state["question"], state.get("history_text", "")
+            )
+            self._log_node(
+                "intent_guard",
+                f"intent={classification.intent.value} "
+                f"is_reformat_only={classification.is_reformat_only} "
+                f"language={classification.language}",
+            )
+            usage = state.get("token_usage", TokenUsage()) + self.guard.last_usage
+            return {
+                "intent_status": classification.intent.value,
+                "is_reformat_only": classification.is_reformat_only,
+                "language": classification.language,
+                "question_vi": classification.question_vi,
+                "token_usage": usage,
+            }
 
     def _retrieve_node(self, state: RAGState) -> dict:
-        self._log_node("retrieve")
-        # Luôn tìm kiếm trên bản tiếng Việt (question_vi), bất kể câu hỏi gốc
-        # viết bằng ngôn ngữ nào — kho tài liệu luật toàn bộ là tiếng Việt,
-        # và phần BM25 (so khớp từ khóa) trong hybrid_search gần như vô dụng
-        # nếu câu tìm kiếm khác ngôn ngữ với nội dung tài liệu.
-        question = state.get("question_vi") or state["question"]
-        history_text = state["history_text"]
+        with self._timed_node(state, "retrieve"):
+            self._log_node("retrieve")
+            # Luôn tìm kiếm trên bản tiếng Việt (question_vi), bất kể câu hỏi
+            # gốc viết bằng ngôn ngữ nào — kho tài liệu luật toàn bộ là tiếng
+            # Việt, và phần BM25 (so khớp từ khóa) trong hybrid_search gần
+            # như vô dụng nếu câu tìm kiếm khác ngôn ngữ với nội dung tài liệu.
+            question = state.get("question_vi") or state["question"]
+            history_text = state["history_text"]
 
-        retrieval_query, rewrite_usage = self._resolve_retrieval_query(
-            question, history_text
-        )
-        query_vector = self.embedder.embed_text(retrieval_query)
-        embed_usage = self.embedder.last_usage
+            retrieval_query, rewrite_usage = self._resolve_retrieval_query(
+                question, history_text
+            )
+            query_vector = self.embedder.embed_text(retrieval_query)
+            embed_usage = self.embedder.last_usage
 
-        # Rerank tắt: lấy đúng retrieval_top_k như cũ, không đổi hành vi.
-        # Rerank bật: lấy pool rộng hơn rồi để Cohere chấm điểm ngữ nghĩa
-        # thật, cắt lại còn đúng retrieval_top_k trước khi vào prompt — kích
-        # thước context vào prompt không đổi dù bật/tắt.
-        rerank_enabled = self.settings.rerank_enabled
-        pool_size = (
-            self.settings.rerank_candidate_pool_size
-            if rerank_enabled
-            else self.settings.retrieval_top_k
-        )
+            # Rerank tắt: lấy đúng retrieval_top_k như cũ, không đổi hành vi.
+            # Rerank bật: lấy pool rộng hơn rồi để Cohere chấm điểm ngữ nghĩa
+            # thật, cắt lại còn đúng retrieval_top_k trước khi vào prompt —
+            # kích thước context vào prompt không đổi dù bật/tắt.
+            rerank_enabled = self.settings.rerank_enabled
+            pool_size = (
+                self.settings.rerank_candidate_pool_size
+                if rerank_enabled
+                else self.settings.retrieval_top_k
+            )
 
-        search_started = time.perf_counter()
-        hits = self.es_store.hybrid_search(
-            query_vector, retrieval_query, pool_size=pool_size
-        )
-        search_elapsed_ms = (time.perf_counter() - search_started) * 1000
+            search_started = time.perf_counter()
+            hits = self.es_store.hybrid_search(
+                query_vector, retrieval_query, pool_size=pool_size
+            )
+            search_elapsed_ms = (time.perf_counter() - search_started) * 1000
 
-        rerank_elapsed_ms = 0.0
-        if rerank_enabled:
-            rerank_started = time.perf_counter()
-            hits = self.reranker.rerank(retrieval_query, hits)
-            rerank_elapsed_ms = (time.perf_counter() - rerank_started) * 1000
+            rerank_elapsed_ms = 0.0
+            if rerank_enabled:
+                rerank_started = time.perf_counter()
+                hits = self.reranker.rerank(retrieval_query, hits)
+                rerank_elapsed_ms = (time.perf_counter() - rerank_started) * 1000
 
-            # Lọc theo relevance_score CỦA COHERE (thang 0-1, khác thang RRF
-            # thô đã lọc ở hybrid_search) — phải lọc trước _build_reference để
-            # đánh số "TÀI LIỆU n" không lệch khỏi index trong citations.
-            min_score = self.settings.rerank_min_relevance_score
-            if min_score > 0:
-                hits = [(doc, score) for doc, score in hits if score >= min_score]
+                # Lọc theo relevance_score CỦA COHERE (thang 0-1, khác thang
+                # RRF thô đã lọc ở hybrid_search) — phải lọc trước
+                # _build_reference để đánh số "TÀI LIỆU n" không lệch khỏi
+                # index trong citations.
+                min_score = self.settings.rerank_min_relevance_score
+                if min_score > 0:
+                    hits = [
+                        (doc, score) for doc, score in hits if score >= min_score
+                    ]
 
-        print(
-            f"[latency] hybrid_search={search_elapsed_ms:.0f}ms "
-            f"rerank={rerank_elapsed_ms:.0f}ms (enabled={rerank_enabled})"
-        )
+            print(
+                f"[latency] hybrid_search={search_elapsed_ms:.0f}ms "
+                f"rerank={rerank_elapsed_ms:.0f}ms (enabled={rerank_enabled})"
+            )
 
-        reference_text, citations = self._build_reference(hits)
+            reference_text, citations = self._build_reference(hits)
 
-        usage = state.get("token_usage", TokenUsage()) + rewrite_usage + embed_usage
+            usage = (
+                state.get("token_usage", TokenUsage()) + rewrite_usage + embed_usage
+            )
 
-        return {
-            "retrieval_query": retrieval_query,
-            "reference_text": reference_text,
-            "citations": citations,
-            "token_usage": usage,
-        }
+            return {
+                "retrieval_query": retrieval_query,
+                "reference_text": reference_text,
+                "citations": citations,
+                "token_usage": usage,
+            }
 
     def _generate_node(self, state: RAGState) -> dict:
-        self._log_node("generate")
-        answer = self.generator.generate_answer(
-            state["question"],
-            state["history_text"],
-            state["reference_text"],
-            state.get("language", "Vietnamese"),
-        )
-        usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
+        with self._timed_node(state, "generate"):
+            self._log_node("generate")
+            answer = self.generator.generate_answer(
+                state["question"],
+                state["history_text"],
+                state["reference_text"],
+                state.get("language", "Vietnamese"),
+            )
+            usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
 
-        # Dù retrieval có tài liệu vượt ngưỡng RRF, model vẫn có thể tự đánh giá
-        # chúng không thực sự trả lời được câu hỏi (xem rule #1 trong
-        # GENERATION_SYSTEM_PROMPT) — khi đó phải coi như no_context, không
-        # gắn kèm các citation không liên quan vào một response "answered".
-        # Model tự viết câu này bằng đúng ngôn ngữ đã yêu cầu (sau mã đánh
-        # dấu), nên chỉ cần bỏ mã đi, không cần dịch lại lần nữa.
-        no_context_text = self._extract_no_context_text(answer)
-        if no_context_text is not None:
+            # Dù retrieval có tài liệu vượt ngưỡng RRF, model vẫn có thể tự
+            # đánh giá chúng không thực sự trả lời được câu hỏi (xem rule #1
+            # trong GENERATION_SYSTEM_PROMPT) — khi đó phải coi như
+            # no_context, không gắn kèm các citation không liên quan vào một
+            # response "answered". Model tự viết câu này bằng đúng ngôn ngữ đã
+            # yêu cầu (sau mã đánh dấu), nên chỉ cần bỏ mã đi, không cần dịch
+            # lại lần nữa.
+            no_context_text = self._extract_no_context_text(answer)
+            if no_context_text is not None:
+                return {
+                    "answer": no_context_text,
+                    "citations": [],
+                    "status": AskStatus.NO_CONTEXT.value,
+                    "token_usage": usage,
+                }
+
+            if self._is_generation_error(answer):
+                return {
+                    "answer": answer,
+                    "citations": [],
+                    "status": AskStatus.ERROR.value,
+                    "token_usage": usage,
+                }
+
+            # Luôn ghi đè "citations" bằng tập đã lọc theo dòng "Nguồn:" model
+            # thực sự dùng — không được bỏ qua bước này, nếu không top-K gốc
+            # từ _retrieve_node vẫn còn nguyên trong state và lọt qua im lặng.
+            used_citations = self._filter_used_citations(
+                answer, state.get("citations", [])
+            )
+
+            # Chỉ thay "Nguồn:" bằng nhãn đã dịch SAU khi đã lọc citation xong
+            # ở trên — _filter_used_citations cần "Nguồn:" nguyên bản (tiếng
+            # Việt) để so khớp đúng.
+            nguon_label, translate_usage = self._translate_nguon_label(
+                state.get("language", "Vietnamese")
+            )
+            display_answer = self._localize_nguon_label(answer, nguon_label)
+
             return {
-                "answer": no_context_text,
-                "citations": [],
-                "status": AskStatus.NO_CONTEXT.value,
-                "token_usage": usage,
+                "answer": display_answer,
+                "citations": used_citations,
+                "status": AskStatus.ANSWERED.value,
+                "token_usage": usage + translate_usage,
             }
-
-        if self._is_generation_error(answer):
-            return {
-                "answer": answer,
-                "citations": [],
-                "status": AskStatus.ERROR.value,
-                "token_usage": usage,
-            }
-
-        # Luôn ghi đè "citations" bằng tập đã lọc theo dòng "Nguồn:" model thực
-        # sự dùng — không được bỏ qua bước này, nếu không top-K gốc từ
-        # _retrieve_node vẫn còn nguyên trong state và lọt qua im lặng.
-        used_citations = self._filter_used_citations(answer, state.get("citations", []))
-
-        # Chỉ thay "Nguồn:" bằng nhãn đã dịch SAU khi đã lọc citation xong ở
-        # trên — _filter_used_citations cần "Nguồn:" nguyên bản (tiếng Việt)
-        # để so khớp đúng.
-        nguon_label, translate_usage = self._translate_nguon_label(
-            state.get("language", "Vietnamese")
-        )
-        display_answer = self._localize_nguon_label(answer, nguon_label)
-
-        return {
-            "answer": display_answer,
-            "citations": used_citations,
-            "status": AskStatus.ANSWERED.value,
-            "token_usage": usage + translate_usage,
-        }
 
     def _reformat_node(self, state: RAGState) -> dict:
-        self._log_node("reformat")
-        # Yêu cầu chỉ trình bày lại câu trả lời pháp lý ngay trước đó — không
-        # tra cứu tài liệu mới, chỉ biến đổi đúng nội dung đã có sẵn. Router
-        # (_route_intent) đã đảm bảo lượt ngay trước là 1 câu trả lời của
-        # assistant trước khi rẽ vào node này.
-        previous_answer = self._last_assistant_answer(state.get("history", []))
-        answer = self.generator.reformat_answer(state["question"], previous_answer)
-        usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
+        with self._timed_node(state, "reformat"):
+            self._log_node("reformat")
+            # Yêu cầu chỉ trình bày lại câu trả lời pháp lý ngay trước đó —
+            # không tra cứu tài liệu mới, chỉ biến đổi đúng nội dung đã có
+            # sẵn. Router (_route_intent) đã đảm bảo lượt ngay trước là 1 câu
+            # trả lời của assistant trước khi rẽ vào node này.
+            previous_answer = self._last_assistant_answer(state.get("history", []))
+            answer = self.generator.reformat_answer(state["question"], previous_answer)
+            usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
 
-        if self._is_generation_error(answer):
+            if self._is_generation_error(answer):
+                return {
+                    "answer": answer,
+                    "citations": [],
+                    "status": AskStatus.ERROR.value,
+                    "token_usage": usage,
+                }
+
+            # Không có retrieval mới ở lượt này nên không có danh sách
+            # citation object để lọc/gắn kèm (câu trả lời viết lại có thể vẫn
+            # tự chứa dòng "Nguồn:" sao chép từ câu trả lời gốc, chỉ là không
+            # có metadata có cấu trúc cho riêng lượt này).
             return {
                 "answer": answer,
                 "citations": [],
-                "status": AskStatus.ERROR.value,
+                "status": AskStatus.ANSWERED.value,
                 "token_usage": usage,
             }
-
-        # Không có retrieval mới ở lượt này nên không có danh sách citation
-        # object để lọc/gắn kèm (câu trả lời viết lại có thể vẫn tự chứa dòng
-        # "Nguồn:" sao chép từ câu trả lời gốc, chỉ là không có metadata có
-        # cấu trúc cho riêng lượt này).
-        return {
-            "answer": answer,
-            "citations": [],
-            "status": AskStatus.ANSWERED.value,
-            "token_usage": usage,
-        }
 
     def _translate_fixed_fallback(
         self, state: RAGState, fixed_text: str
@@ -562,67 +601,72 @@ class AskService:
         return NGUON_LABEL_RE.sub(f"{nguon_label}:", text)
 
     def _fallback_node(self, state: RAGState) -> dict:
-        self._log_node("fallback")
-        answer, usage = self._translate_fixed_fallback(state, FALLBACK_ANSWER)
-        return {
-            "answer": answer,
-            "citations": [],
-            "status": AskStatus.NO_CONTEXT.value,
-            "token_usage": usage,
-        }
-
-    def _safety_fallback_node(self, state: RAGState) -> dict:
-        self._log_node("safety_fallback")
-        answer, usage = self._translate_fixed_fallback(state, UNSAFE_ANSWER)
-        return {
-            "answer": answer,
-            "citations": [],
-            "status": AskStatus.UNSAFE.value,
-            "token_usage": usage,
-        }
-
-    def _out_of_scope_fallback_node(self, state: RAGState) -> dict:
-        self._log_node("out_of_scope_fallback")
-        answer, usage = self._translate_fixed_fallback(state, OUT_OF_SCOPE_ANSWER)
-        return {
-            "answer": answer,
-            "citations": [],
-            "status": AskStatus.OUT_OF_SCOPE.value,
-            "token_usage": usage,
-        }
-
-    def _security_fallback_node(self, state: RAGState) -> dict:
-        self._log_node("security_fallback")
-
-        language = state.get("language", "Vietnamese")
-        if not language:
-            # Chặn bởi lớp từ khóa cứng (intent_guard._has_injection_keyword)
-            # -> không có ngôn ngữ nào được phát hiện (không qua LLM). Dùng
-            # thẳng bản tiếng Anh viết sẵn, không gọi Gemini chỉ để dịch —
-            # giữ đúng tinh thần lớp chặn này: không phụ thuộc LLM.
+        with self._timed_node(state, "fallback"):
+            self._log_node("fallback")
+            answer, usage = self._translate_fixed_fallback(state, FALLBACK_ANSWER)
             return {
-                "answer": SECURITY_ANSWER_EN,
+                "answer": answer,
                 "citations": [],
-                "status": AskStatus.PROMPT_INJECTION.value,
-                "token_usage": state.get("token_usage", TokenUsage()),
+                "status": AskStatus.NO_CONTEXT.value,
+                "token_usage": usage,
             }
 
-        answer, usage = self._translate_fixed_fallback(state, SECURITY_ANSWER)
-        return {
-            "answer": answer,
-            "citations": [],
-            "status": AskStatus.PROMPT_INJECTION.value,
-            "token_usage": usage,
-        }
+    def _safety_fallback_node(self, state: RAGState) -> dict:
+        with self._timed_node(state, "safety_fallback"):
+            self._log_node("safety_fallback")
+            answer, usage = self._translate_fixed_fallback(state, UNSAFE_ANSWER)
+            return {
+                "answer": answer,
+                "citations": [],
+                "status": AskStatus.UNSAFE.value,
+                "token_usage": usage,
+            }
+
+    def _out_of_scope_fallback_node(self, state: RAGState) -> dict:
+        with self._timed_node(state, "out_of_scope_fallback"):
+            self._log_node("out_of_scope_fallback")
+            answer, usage = self._translate_fixed_fallback(state, OUT_OF_SCOPE_ANSWER)
+            return {
+                "answer": answer,
+                "citations": [],
+                "status": AskStatus.OUT_OF_SCOPE.value,
+                "token_usage": usage,
+            }
+
+    def _security_fallback_node(self, state: RAGState) -> dict:
+        with self._timed_node(state, "security_fallback"):
+            self._log_node("security_fallback")
+
+            language = state.get("language", "Vietnamese")
+            if not language:
+                # Chặn bởi lớp từ khóa cứng (intent_guard._has_injection_keyword)
+                # -> không có ngôn ngữ nào được phát hiện (không qua LLM). Dùng
+                # thẳng bản tiếng Anh viết sẵn, không gọi Gemini chỉ để dịch —
+                # giữ đúng tinh thần lớp chặn này: không phụ thuộc LLM.
+                return {
+                    "answer": SECURITY_ANSWER_EN,
+                    "citations": [],
+                    "status": AskStatus.PROMPT_INJECTION.value,
+                    "token_usage": state.get("token_usage", TokenUsage()),
+                }
+
+            answer, usage = self._translate_fixed_fallback(state, SECURITY_ANSWER)
+            return {
+                "answer": answer,
+                "citations": [],
+                "status": AskStatus.PROMPT_INJECTION.value,
+                "token_usage": usage,
+            }
 
     def _service_unavailable_fallback_node(self, state: RAGState) -> dict:
-        self._log_node("service_unavailable_fallback")
-        return {
-            "answer": SERVICE_UNAVAILABLE_ANSWER,
-            "citations": [],
-            "status": AskStatus.SERVICE_UNAVAILABLE.value,
-            "token_usage": state.get("token_usage", TokenUsage()),
-        }
+        with self._timed_node(state, "service_unavailable_fallback"):
+            self._log_node("service_unavailable_fallback")
+            return {
+                "answer": SERVICE_UNAVAILABLE_ANSWER,
+                "citations": [],
+                "status": AskStatus.SERVICE_UNAVAILABLE.value,
+                "token_usage": state.get("token_usage", TokenUsage()),
+            }
 
     # --- Routers (điều kiện rẽ nhánh) ---------------------------------------
 
@@ -656,6 +700,20 @@ class AskService:
     def _log_node(self, name: str, detail: str = "") -> None:
         suffix = f" ({detail})" if detail else ""
         print(f"[graph] node = {name}{suffix}")
+
+    @contextmanager
+    def _timed_node(self, state: RAGState, name: str):
+        """Đo thời gian chạy thật của 1 node, ghi vào NodeMetricsRecorder —
+        tách riêng khỏi _log_node (chỉ print ngay lập tức, không có timing)
+        vì nhiều node chỉ biết nội dung "detail" muốn log giữa chừng thân
+        hàm, còn thời gian chạy phải bọc quanh TOÀN BỘ thân hàm mới đúng.
+        """
+        start = time.perf_counter()
+        try:
+            yield
+        finally:
+            duration_ms = (time.perf_counter() - start) * 1000
+            self.metrics.record(state.get("request_id", ""), name, duration_ms)
 
     def _format_history(self, history: list[ChatTurn]) -> str:
         recent_turns = history[-self.settings.chat_history_max_turns :]
