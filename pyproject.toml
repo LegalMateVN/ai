@@ -30,6 +30,18 @@ dependencies = [
 [tool.poetry]
 package-mode = false
 
+[tool.pytest.ini_options]
+# "src.xxx" import kiểu absolute (giống cách main.py/uvicorn chạy) chỉ resolve
+# được nếu thư mục gốc "ai/" nằm trong sys.path — pytest mặc định không thêm
+# nó nếu chạy test bằng entry point "pytest" thay vì "python -m pytest".
+pythonpath = ["."]
+testpaths = ["tests"]
+
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
+
+[dependency-groups]
+dev = [
+    "pytest (>=9.1.1,<10.0.0)"
+]

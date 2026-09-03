@@ -63,6 +63,18 @@ class Settings(BaseSettings):
     # tác dụng khi rerank_enabled=true.
     rerank_min_relevance_score: float = 0.0
 
+    # Ghi thời gian chạy thật của từng node trong graph LangGraph ra file
+    # JSONL cục bộ (KHÔNG chứa nội dung câu hỏi/câu trả lời) để tổng hợp số
+    # liệu vận hành thật cho báo cáo — xem scripts/print_node_metrics.py.
+    # Không gọi dịch vụ ngoài nào (không LangSmith), tắt được nếu cần.
+    node_metrics_enabled: bool = True
+    node_metrics_log_path: str = "logs/node_metrics.jsonl"
+    # Tự xoay vòng khi vượt dung lượng này — tránh phình to vô hạn theo thời
+    # gian (xem NodeMetricsRecorder._rotate). Tổng dung lượng tối đa trên đĩa
+    # ~ node_metrics_max_bytes * (node_metrics_backup_count + 1).
+    node_metrics_max_bytes: int = 5 * 1024 * 1024
+    node_metrics_backup_count: int = 5
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
