@@ -30,6 +30,7 @@ class IngestDocumentResponse(BaseModel):
     postgres_saved: int
     elasticsearch_saved: int
     title: str | None = None
+    cancelled: bool = False
 
 
 class DeleteDocumentChunksResponse(BaseModel):
