@@ -72,15 +72,11 @@ CONTEXT_DEPENDENT_WORDS = [
 ]
 
 # Khớp các dòng "Nguồn: ..." model viết cuối câu trả lời (xem rule #3 trong
-# GENERATION_SYSTEM_PROMPT) để xác định citation nào thực sự được dùng.
+# GENERATION_SYSTEM_PROMPT) để xác định citation nào thực sự được dùng. Các
+# dòng này KHÔNG được hiển thị cho người dùng (xem _strip_nguon_lines) — nguồn
+# trích dẫn giờ hiển thị qua danh sách `citations` có cấu trúc (nút bấm mở
+# tài liệu), tránh lặp lại 2 lần dưới 2 dạng khác nhau.
 NGUON_LINE_RE = re.compile(r"(?im)^[ \t]*Nguồn:\s*(.+)$")
-
-# Model luôn viết y hệt "Nguồn:" (không dịch — xem rule #3), dùng để lọc
-# citation ở trên. Dùng RIÊNG pattern này (không phải NGUON_LINE_RE, vốn bắt
-# cả dòng) để thay mỗi chữ "Nguồn:" bằng nhãn đã dịch khi hiển thị cho người
-# dùng — phải chạy SAU khi đã lọc citation xong (_filter_used_citations cần
-# "Nguồn:" nguyên bản để so khớp).
-NGUON_LABEL_RE = re.compile(r"(?i)Nguồn:")
 
 
 class RAGState(TypedDict, total=False):
@@ -250,26 +246,21 @@ class AskService:
         with self._timed_node(state, "generate"):
             self._log_node("generate")
             language = state.get("language", "Vietnamese")
-            # Dịch nhãn "Nguồn" TRƯỚC khi bắt đầu stream — cần biết ngay để
-            # thay thế trực tiếp trong lúc chunk đang chảy, không đợi có full
-            # answer (translate_fixed_answer tự bỏ qua, không gọi Gemini, nếu
-            # language đã là tiếng Việt).
-            nguon_label, translate_label_usage = self._translate_nguon_label(language)
 
             full_answer = ""  # bản GỐC model viết ra — dùng để phát hiện
             # marker/lọc citation, phải nguyên "Nguồn:" tiếng Việt, không qua
             # thay thế. Phải "nhìn trước" đủ len(NO_CONTEXT_MARKER) ký tự đầu
             # tiên trước khi quyết định forward cho client — nếu forward luôn
             # từng chunk thô, gặp answer dạng "không có dữ liệu" thì mã đánh
-            # dấu (và có thể vài ký tự đầu của câu dịch) đã lỡ hiện lên màn
-            # hình trước khi ta kịp nhận ra và bóc mã đi. Cùng lúc đó, thay
-            # "Nguồn:" -> nhãn đã dịch cũng cần đệm trước vài ký tự để không
-            # cắt ngang từ ở ranh giới 2 chunk liên tiếp từ Gemini — dùng
-            # chung 1 buffer cho cả 2 việc.
+            # dấu đã lỡ hiện lên màn hình trước khi ta kịp nhận ra và bóc mã
+            # đi. Cùng lúc đó, cần đệm đủ để nhận ra trọn vẹn "Nguồn:" dù nó
+            # bị chia cắt ở ranh giới 2 chunk liên tiếp từ Gemini — dùng chung
+            # 1 buffer cho cả 2 việc.
             checked_marker = False
             is_no_context = False
+            citations_started = False
             display_buffer = ""
-            hold_back = max(len(NO_CONTEXT_MARKER), len("Nguồn:")) + 4
+            hold_back = len("Nguồn:") + 4
 
             for text_chunk in self.generator.generate_answer_stream(
                 state["question"],
@@ -278,6 +269,13 @@ class AskService:
                 language,
             ):
                 full_answer += text_chunk
+
+                # Từ dòng "Nguồn:" đầu tiên trở đi là khối trích dẫn dạng
+                # text — không forward cho client nữa (xem NGUON_LINE_RE ở
+                # trên), chỉ tiếp tục gom full_answer để lọc citation.
+                if citations_started:
+                    continue
+
                 display_buffer += text_chunk
 
                 if not checked_marker:
@@ -291,32 +289,34 @@ class AskService:
                         ].lstrip()
 
                 # Answer "không có dữ liệu" đã tự viết bằng đúng ngôn ngữ đích
-                # rồi (rule #1) và không có dòng "Nguồn:" nào — khỏi cần thay
-                # thế gì thêm cho phần còn lại.
+                # rồi (rule #1) và không có dòng "Nguồn:" nào — khỏi cần tìm
+                # thêm gì cho phần còn lại.
                 if not is_no_context:
-                    display_buffer = NGUON_LABEL_RE.sub(
-                        f"{nguon_label}:", display_buffer
-                    )
+                    match = NGUON_LINE_RE.search(display_buffer)
+                    if match:
+                        visible = display_buffer[: match.start()].rstrip("\n")
+                        if visible:
+                            yield {"type": "chunk", "text": visible}
+                        citations_started = True
+                        display_buffer = ""
+                        continue
 
                 release_len = len(display_buffer) - hold_back
                 if release_len > 0:
                     yield {"type": "chunk", "text": display_buffer[:release_len]}
                     display_buffer = display_buffer[release_len:]
 
-            # Flush phần còn giữ lại trong buffer sau khi Gemini đã sinh xong.
+            # Flush phần còn giữ lại trong buffer sau khi Gemini đã sinh xong
+            # (không có dòng "Nguồn:" nào xuất hiện, nên chưa từng bị cắt).
             if display_buffer:
-                if not is_no_context:
-                    display_buffer = NGUON_LABEL_RE.sub(
-                        f"{nguon_label}:", display_buffer
-                    )
                 yield {"type": "chunk", "text": display_buffer}
 
             # Chỉ biết chính xác citation nào được dùng sau khi có
             # full_answer — gửi sự kiện "citations" một lần duy nhất ở đây
             # (không gửi sớm bằng top-K trước khi generate, vì lúc đó chưa
             # biết model thực sự dựa vào tài liệu nào qua (các) dòng
-            # "Nguồn:"). Lọc trên full_answer GỐC (chưa thay nhãn) vì
-            # _filter_used_citations cần "Nguồn:" nguyên văn.
+            # "Nguồn:"). Lọc trên full_answer GỐC (chưa bị cắt phần hiển thị)
+            # vì _filter_used_citations cần "Nguồn:" nguyên văn.
             if self._extract_no_context_text(full_answer) is not None:
                 status = AskStatus.NO_CONTEXT.value
                 used_citations: list[Citation] = []
@@ -329,9 +329,7 @@ class AskService:
                     full_answer, state.get("citations", [])
                 )
             total_usage = (
-                state.get("token_usage", TokenUsage())
-                + translate_label_usage
-                + self.generator.last_usage
+                state.get("token_usage", TokenUsage()) + self.generator.last_usage
             )
             yield {
                 "type": "citations",
@@ -526,19 +524,16 @@ class AskService:
                 answer, state.get("citations", [])
             )
 
-            # Chỉ thay "Nguồn:" bằng nhãn đã dịch SAU khi đã lọc citation xong
-            # ở trên — _filter_used_citations cần "Nguồn:" nguyên bản (tiếng
-            # Việt) để so khớp đúng.
-            nguon_label, translate_usage = self._translate_nguon_label(
-                state.get("language", "Vietnamese")
-            )
-            display_answer = self._localize_nguon_label(answer, nguon_label)
+            # Bỏ (các) dòng "Nguồn:" khỏi phần hiển thị SAU khi đã lọc
+            # citation xong ở trên — _filter_used_citations cần "Nguồn:"
+            # nguyên bản để so khớp đúng.
+            display_answer = self._strip_nguon_lines(answer)
 
             return {
                 "answer": display_answer,
                 "citations": used_citations,
                 "status": AskStatus.ANSWERED.value,
-                "token_usage": usage + translate_usage,
+                "token_usage": usage,
             }
 
     def _reformat_node(self, state: RAGState) -> dict:
@@ -583,22 +578,14 @@ class AskService:
         usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
         return answer, usage
 
-    def _translate_nguon_label(self, language: str) -> tuple[str, TokenUsage]:
-        """Dịch riêng từ "Nguồn" (không kèm dấu hai chấm) sang ngôn ngữ đích —
-        dùng translate_fixed_answer() sẵn có nên tự động bỏ qua (trả nguyên
-        "Nguồn", không gọi Gemini) khi ngôn ngữ đích đã là tiếng Việt.
+    def _strip_nguon_lines(self, text: str) -> str:
+        """Bỏ (các) dòng "Nguồn: ..." khỏi answer hiển thị cho người dùng —
+        nguồn trích dẫn giờ hiển thị qua danh sách `citations` có cấu trúc
+        (nút bấm mở tài liệu), không cần lặp lại dạng text nữa. Gọi SAU khi
+        _filter_used_citations đã dùng bản gốc (còn nguyên "Nguồn:") để lọc.
         """
-        label = self.generator.translate_fixed_answer("Nguồn", language)
-        return label, self.generator.last_usage
-
-    def _localize_nguon_label(self, text: str, nguon_label: str) -> str:
-        """Thay mọi "Nguồn:" trong text bằng "{nguon_label}:" — gọi SAU khi
-        _filter_used_citations đã chạy xong trên bản gốc (cần "Nguồn:"
-        nguyên văn tiếng Việt để so khớp).
-        """
-        if nguon_label.strip().lower() == "nguồn":
-            return text
-        return NGUON_LABEL_RE.sub(f"{nguon_label}:", text)
+        lines = [line for line in text.split("\n") if not NGUON_LINE_RE.match(line)]
+        return "\n".join(lines).rstrip()
 
     def _fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "fallback"):
