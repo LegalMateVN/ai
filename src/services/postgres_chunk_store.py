@@ -124,6 +124,67 @@ class PostgresChunkStore:
         cur.close()
         conn.close()
 
+    def set_ocr_progress(self, document_id: int, total_pages: int) -> None:
+        """Khởi tạo tiến trình parse/OCR theo trang cho FE poll — cùng cơ
+        chế với set_ingestion_progress() nhưng cho pha parse (trước chunk),
+        chủ yếu có ý nghĩa với PDF scan cần OCR nhiều trang.
+        """
+        conn = self._get_connection(register_pgvector=False)
+        cur = conn.cursor()
+
+        cur.execute(
+            """
+            UPDATE "documents"
+            SET "totalPages" = %s, "processedPages" = 0
+            WHERE id = %s;
+            """,
+            (total_pages, document_id),
+        )
+
+        conn.commit()
+        cur.close()
+        conn.close()
+
+    def increment_processed_pages(self, document_id: int) -> None:
+        conn = self._get_connection(register_pgvector=False)
+        cur = conn.cursor()
+
+        cur.execute(
+            """
+            UPDATE "documents"
+            SET "processedPages" = "processedPages" + 1
+            WHERE id = %s;
+            """,
+            (document_id,),
+        )
+
+        conn.commit()
+        cur.close()
+        conn.close()
+
+    def set_normalized_object_key(self, document_id: int, object_key: str) -> None:
+        """Lưu vị trí MinIO của bản text đã chuẩn hóa (trước khi chunk/embed).
+
+        Ghi trực tiếp vào bảng "documents" do NestJS/TypeORM quản lý — cùng
+        cơ chế với set_ingestion_progress() ở trên, dùng chung 1 Postgres
+        instance nên không cần gọi ngược qua NestJS.
+        """
+        conn = self._get_connection(register_pgvector=False)
+        cur = conn.cursor()
+
+        cur.execute(
+            """
+            UPDATE "documents"
+            SET "normalizedObjectKey" = %s
+            WHERE id = %s;
+            """,
+            (object_key, document_id),
+        )
+
+        conn.commit()
+        cur.close()
+        conn.close()
+
     def increment_processed_chunks(self, document_id: int) -> None:
         conn = self._get_connection(register_pgvector=False)
         cur = conn.cursor()
