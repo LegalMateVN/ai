@@ -1,5 +1,6 @@
 from io import BytesIO
 from pathlib import Path
+from typing import Callable
 
 import pytesseract
 from pdf2image import convert_from_bytes
@@ -16,13 +17,23 @@ class PdfParser:
         if self.settings.tesseract_cmd:
             pytesseract.pytesseract.tesseract_cmd = self.settings.tesseract_cmd
 
-    def parse(self, source: str | Path | bytes) -> ParsedDocument:
+    def parse(
+        self,
+        source: str | Path | bytes,
+        progress_callback: Callable[[int, int], None] | None = None,
+    ) -> ParsedDocument:
         document_bytes = source if isinstance(source, bytes) else Path(source).read_bytes()
         reader = PdfReader(BytesIO(document_bytes))
+        total_pages = len(reader.pages)
 
         pages: list[ParsedPage] = []
 
         for index, page in enumerate(reader.pages, start=1):
+            # Gọi trước khi xử lý trang (không phải sau) để việc hủy dừng
+            # ngay, không tốn thêm 1 lượt OCR nữa trước khi dừng hẳn.
+            if progress_callback:
+                progress_callback(index, total_pages)
+
             text = page.extract_text() or ""
 
             if len(text.strip()) < self.settings.pdf_text_min_chars:
