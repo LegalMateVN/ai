@@ -3,6 +3,12 @@ từng node LLM PHỤ (rewrite, translate, title, reformat) — khác với node
 generate_answer chính, vốn nhận max_output_tokens qua tham số runtime do
 ThinkingLevel (admin CRUD) quyết định, không phải trần tĩnh ở đây.
 
+Cũng assert thinking_config.thinking_budget == 0 cho các node này — bug thật
+đã xảy ra khi thêm max_output_tokens mà QUÊN tắt thinking: model bật thinking
+mặc định khi thiếu thinking_config, token suy luận ẩn ăn vào cùng ngân sách
+max_output_tokens, cắt cụt phần chữ hiển thị (title từng bị cắt còn 1 từ
+"Nhiệm" trong thực tế). Test này khoá lại để không tái diễn.
+
 Dùng dummy_settings_env (xem conftest.py) nên KHÔNG cần key Gemini thật —
 genai.Client(api_key=...) không gọi mạng lúc khởi tạo. Thay self.client bằng
 fake client ghi lại kwargs được truyền vào generate_content/
@@ -61,6 +67,7 @@ def test_rewrite_query_uses_rewrite_max_output_tokens(dummy_settings_env):
     assert result == "câu hỏi viết lại"
     config = service.client.models.last_kwargs["config"]
     assert config.max_output_tokens == service.settings.rewrite_max_output_tokens
+    assert config.thinking_config.thinking_budget == 0
 
 
 def test_translate_fixed_answer_uses_translate_max_output_tokens(dummy_settings_env):
@@ -77,6 +84,7 @@ def test_translate_fixed_answer_uses_translate_max_output_tokens(dummy_settings_
         config.max_output_tokens
         == service.settings.translate_fixed_answer_max_output_tokens
     )
+    assert config.thinking_config.thinking_budget == 0
 
 
 def test_generate_title_uses_title_max_output_tokens(dummy_settings_env):
@@ -88,6 +96,7 @@ def test_generate_title_uses_title_max_output_tokens(dummy_settings_env):
     assert result == "Tiêu đề ngắn gọn"
     config = service.client.models.last_kwargs["config"]
     assert config.max_output_tokens == service.settings.title_max_output_tokens
+    assert config.thinking_config.thinking_budget == 0
 
 
 def test_generate_title_stream_uses_title_max_output_tokens(dummy_settings_env):
@@ -98,6 +107,7 @@ def test_generate_title_stream_uses_title_max_output_tokens(dummy_settings_env):
 
     config = service.client.models.last_kwargs["config"]
     assert config.max_output_tokens == service.settings.title_max_output_tokens
+    assert config.thinking_config.thinking_budget == 0
 
 
 def test_reformat_answer_uses_reformat_max_output_tokens(dummy_settings_env):
@@ -109,6 +119,7 @@ def test_reformat_answer_uses_reformat_max_output_tokens(dummy_settings_env):
     assert result == "câu trả lời đã viết lại"
     config = service.client.models.last_kwargs["config"]
     assert config.max_output_tokens == service.settings.reformat_max_output_tokens
+    assert config.thinking_config.thinking_budget == 0
 
 
 def test_reformat_answer_stream_uses_reformat_max_output_tokens(dummy_settings_env):
@@ -119,3 +130,4 @@ def test_reformat_answer_stream_uses_reformat_max_output_tokens(dummy_settings_e
 
     config = service.client.models.last_kwargs["config"]
     assert config.max_output_tokens == service.settings.reformat_max_output_tokens
+    assert config.thinking_config.thinking_budget == 0

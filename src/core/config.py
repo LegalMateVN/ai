@@ -55,6 +55,15 @@ class Settings(BaseSettings):
     # câu) không bị cắt giữa JSON. Cắt giữa chừng -> json.loads() lỗi -> rơi
     # vào nhánh fail-closed (SERVICE_UNAVAILABLE) ngay cả khi câu hỏi hợp lệ.
     intent_guard_max_output_tokens: int = 2048
+    # intent_guard là node duy nhất trong nhóm này KHÔNG tắt hẳn thinking
+    # (thinking_budget=0) — trước đây (khi chưa giới hạn max_output_tokens)
+    # node luôn ngầm dùng thinking mặc định của Gemini, có thể đã góp phần
+    # vào độ chính xác phân loại các câu hỏi mập mờ (vd câu hỏi luật lao động
+    # hỏi kiểu thân mật — xem commit fix(intent_guard) cũ). Đặt một ngân sách
+    # NHỎ thay vì 0 để vẫn giữ được phần đó, nhưng đủ nhỏ so với
+    # intent_guard_max_output_tokens để không tái diễn bug JSON bị cắt giữa
+    # chừng (thinking ăn hết trần) từng gây fail-closed nhầm câu hỏi hợp lệ.
+    intent_guard_thinking_budget: int = 256
     # Tương tự: câu hỏi viết lại có thể dài nếu gộp nhiều ngữ cảnh lịch sử
     # hội thoại, không chỉ là 1 câu ngắn.
     rewrite_max_output_tokens: int = 1024
