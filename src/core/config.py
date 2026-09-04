@@ -75,6 +75,13 @@ class Settings(BaseSettings):
     node_metrics_max_bytes: int = 5 * 1024 * 1024
     node_metrics_backup_count: int = 5
 
+    # Chỉ dùng cho eval offline bằng dataset TỰ SOẠN (evals/run_eval.py) —
+    # khác hẳn quyết định KHÔNG bật LangSmith tracing trên traffic thật vì lý
+    # do bảo mật dữ liệu khách hàng (xem evals/dataset.py). Không set thì
+    # evals/run_eval.py tự báo lỗi rõ ràng thay vì chạy rồi lỗi giữa chừng.
+    langsmith_api_key: str | None = None
+    langsmith_project: str | None = None
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

@@ -12,6 +12,7 @@ from pathlib import Path
 # Console mặc định trên Windows dùng codepage cp1252, không encode được tiếng
 # Việt có dấu -> ép UTF-8 để print() không crash khi chạy ngoài terminal.
 sys.stdout.reconfigure(encoding="utf-8")
+sys.stderr.reconfigure(encoding="utf-8")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.core.config import get_settings  # noqa: E402
