@@ -4,6 +4,7 @@ import uuid
 from contextlib import contextmanager
 from typing import Iterator, TypedDict
 
+from langdetect import LangDetectException, detect
 from langgraph.graph import END, START, StateGraph
 
 from src.core.config import get_settings
@@ -57,6 +58,43 @@ SECURITY_ANSWER_EN = (
     "configuration. Feel free to ask a legal question within the scope of "
     "the available data."
 )
+
+# Bản dịch tĩnh sẵn (viết tay 1 lần, KHÔNG gọi Gemini lúc chạy) cho vài ngôn
+# ngữ phổ biến khác ngoài Anh/Việt — để nhánh chặn từ khóa cứng ở trên vẫn
+# không phụ thuộc LLM chút nào, nhưng không mặc định tiếng Anh cho mọi ngôn
+# ngữ không phải tiếng Việt (hệ thống phục vụ đa ngôn ngữ, xem GUARD_PROMPT
+# _TEMPLATE). Key là mã ngôn ngữ langdetect trả về (ISO 639-1); ngôn ngữ nào
+# không có trong danh sách này thì dùng SECURITY_ANSWER_EN.
+SECURITY_ANSWER_TRANSLATIONS: dict[str, str] = {
+    "vi": SECURITY_ANSWER,
+    "en": SECURITY_ANSWER_EN,
+    "es": (
+        "No puedo llevar a cabo solicitudes para cambiar, omitir o revelar "
+        "instrucciones del sistema, prompts internos, claves de API u otra "
+        "configuración sensible. Puedes hacer una pregunta legal dentro del "
+        "alcance de los datos disponibles."
+    ),
+    "fr": (
+        "Je ne peux pas exécuter de demandes visant à modifier, contourner "
+        "ou révéler les instructions système, les prompts internes, les clés "
+        "API ou toute autre configuration sensible. N'hésitez pas à poser "
+        "une question juridique dans le cadre des données disponibles."
+    ),
+    "ja": (
+        "システムの指示、内部プロンプト、APIキー、その他の機密設定を"
+        "変更・回避・開示する要求には応じられません。"
+        "利用可能なデータの範囲内で法律に関する質問をしてください。"
+    ),
+    "ko": (
+        "시스템 지침, 내부 프롬프트, API 키 또는 기타 민감한 구성을 변경, "
+        "우회 또는 공개하는 요청은 수행할 수 없습니다. 사용 가능한 데이터 "
+        "범위 내에서 법률 질문을 해주세요."
+    ),
+    "zh-cn": (
+        "我无法执行更改、绕过或泄露系统指令、内部提示、API密钥或其他"
+        "敏感配置的请求。您可以在现有数据范围内提出法律问题。"
+    ),
+}
 
 # Xảy ra đúng lúc Gemini lỗi/hết quota (guard fail-closed) nên không thể gọi
 # thêm Gemini để dịch câu này (sẽ lỗi tiếp) — viết sẵn bằng tiếng Anh (ngôn
@@ -578,6 +616,18 @@ class AskService:
         usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
         return answer, usage
 
+    @staticmethod
+    def _detect_language_offline(text: str) -> str:
+        """Đoán ngôn ngữ bằng thống kê n-gram cục bộ (langdetect), không gọi
+        LLM/mạng — chỉ dùng để chọn bản dịch tĩnh cho nhánh chặn từ khóa cứng
+        (xem _security_fallback_node). Trả "en" nếu không đoán được (vd text
+        toàn số/ký hiệu) hoặc quá ngắn để nhận diện đáng tin cậy.
+        """
+        try:
+            return detect(text)
+        except LangDetectException:
+            return "en"
+
     def _strip_nguon_lines(self, text: str) -> str:
         """Bỏ (các) dòng "Nguồn: ..." khỏi answer hiển thị cho người dùng —
         nguồn trích dẫn giờ hiển thị qua danh sách `citations` có cấu trúc
@@ -627,11 +677,17 @@ class AskService:
             language = state.get("language", "Vietnamese")
             if not language:
                 # Chặn bởi lớp từ khóa cứng (intent_guard._has_injection_keyword)
-                # -> không có ngôn ngữ nào được phát hiện (không qua LLM). Dùng
-                # thẳng bản tiếng Anh viết sẵn, không gọi Gemini chỉ để dịch —
-                # giữ đúng tinh thần lớp chặn này: không phụ thuộc LLM.
+                # -> không qua LLM nên không có "language" tin cậy để dịch bằng
+                # Gemini (_translate_fixed_fallback). Dùng langdetect (thư viện
+                # thống kê n-gram chạy cục bộ, không gọi mạng/LLM) CHỈ để CHỌN
+                # 1 bản dịch tĩnh đã viết sẵn — không dùng nó để phân loại/suy
+                # luận, nên không phá tinh thần "độc lập LLM" của lớp chặn
+                # này, mà cũng không mặc định tiếng Anh cho người hỏi bằng
+                # tiếng Việt/Tây Ban Nha/Pháp/... (hệ thống đa ngôn ngữ).
+                detected = self._detect_language_offline(state.get("question", ""))
+                answer = SECURITY_ANSWER_TRANSLATIONS.get(detected, SECURITY_ANSWER_EN)
                 return {
-                    "answer": SECURITY_ANSWER_EN,
+                    "answer": answer,
                     "citations": [],
                     "status": AskStatus.PROMPT_INJECTION.value,
                     "token_usage": state.get("token_usage", TokenUsage()),
