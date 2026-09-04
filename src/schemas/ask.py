@@ -51,6 +51,17 @@ class Citation(BaseModel):
 class AskRequest(BaseModel):
     question: str
     history: list[ChatTurn] = []
+    # Trần token cho bước "suy nghĩ" nội bộ của Gemini (thinking_config.
+    # thinking_budget) — NestJS tự resolve số này từ bảng ThinkingLevels
+    # (admin CRUD được) rồi gửi thẳng xuống đây; AI service không còn biết
+    # khái niệm "level" nào cả, chỉ nhận đúng 1 số nguyên. 0 = tắt thinking.
+    thinking_budget: int = 1024
+    # Trần token cho CÂU TRẢ LỜI hiển thị (max_output_tokens) — tách riêng
+    # khỏi thinking_budget vì đó là 2 tham số độc lập của Gemini. Cộng 2 số
+    # này lại = tổng token AI được phép tự sinh ra cho 1 lượt (KHÔNG tính
+    # prompt_tokens — phần đó chỉ do nội dung tài liệu/lịch sử quyết định,
+    # không có cách nào "giới hạn" nó qua tham số API).
+    max_output_tokens: int = 2048
 
 
 class AskResponse(BaseModel):
