@@ -181,6 +181,7 @@ class IntentGuardService:
                     config=types.GenerateContentConfig(
                         temperature=0,
                         response_mime_type="application/json",
+                        max_output_tokens=self.settings.intent_guard_max_output_tokens,
                     ),
                 )
                 self.last_usage = usage_from_response(response.usage_metadata)

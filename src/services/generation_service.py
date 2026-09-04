@@ -153,6 +153,9 @@ class GenerationService:
             response = self.client.models.generate_content(
                 model=self.settings.generation_model,
                 contents=prompt,
+                config=types.GenerateContentConfig(
+                    max_output_tokens=self.settings.rewrite_max_output_tokens,
+                ),
             )
             self.last_usage = usage_from_response(response.usage_metadata)
             rewritten = response.text.strip()
@@ -224,7 +227,10 @@ class GenerationService:
             response = self.client.models.generate_content(
                 model=self.settings.generation_model,
                 contents=prompt,
-                config=types.GenerateContentConfig(temperature=0),
+                config=types.GenerateContentConfig(
+                    temperature=0,
+                    max_output_tokens=self.settings.translate_fixed_answer_max_output_tokens,
+                ),
             )
             self.last_usage = usage_from_response(response.usage_metadata)
             translated = response.text.strip()
@@ -245,7 +251,10 @@ class GenerationService:
             response = self.client.models.generate_content(
                 model=self.settings.generation_model,
                 contents=prompt,
-                config=types.GenerateContentConfig(temperature=0.3),
+                config=types.GenerateContentConfig(
+                    temperature=0.3,
+                    max_output_tokens=self.settings.title_max_output_tokens,
+                ),
             )
             self.last_usage = usage_from_response(response.usage_metadata)
             title = response.text.strip().strip('"').strip("'").strip()
@@ -308,7 +317,10 @@ class GenerationService:
             stream = self.client.models.generate_content_stream(
                 model=self.settings.generation_model,
                 contents=prompt,
-                config=types.GenerateContentConfig(temperature=0.3),
+                config=types.GenerateContentConfig(
+                    temperature=0.3,
+                    max_output_tokens=self.settings.title_max_output_tokens,
+                ),
             )
             has_output = False
             last_usage_metadata = None
@@ -337,6 +349,7 @@ class GenerationService:
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     temperature=self.settings.generation_temperature,
+                    max_output_tokens=self.settings.reformat_max_output_tokens,
                 ),
             )
             self.last_usage = usage_from_response(response.usage_metadata)
@@ -359,6 +372,7 @@ class GenerationService:
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     temperature=self.settings.generation_temperature,
+                    max_output_tokens=self.settings.reformat_max_output_tokens,
                 ),
             )
             last_usage_metadata = None
