@@ -172,6 +172,8 @@ class GenerationService:
         history_text: str,
         reference_text: str,
         language: str = "Vietnamese",
+        thinking_budget: int = 1024,
+        max_output_tokens: int = 2048,
     ) -> str:
         self.last_usage = TokenUsage()
         prompt = ANSWER_PROMPT_TEMPLATE.format(
@@ -187,6 +189,10 @@ class GenerationService:
                 config=types.GenerateContentConfig(
                     system_instruction=self._build_generation_system_prompt(language),
                     temperature=self.settings.generation_temperature,
+                    thinking_config=types.ThinkingConfig(
+                        thinking_budget=thinking_budget
+                    ),
+                    max_output_tokens=max_output_tokens,
                 ),
             )
             self.last_usage = usage_from_response(response.usage_metadata)
@@ -254,6 +260,8 @@ class GenerationService:
         history_text: str,
         reference_text: str,
         language: str = "Vietnamese",
+        thinking_budget: int = 1024,
+        max_output_tokens: int = 2048,
     ) -> Iterator[str]:
         self.last_usage = TokenUsage()
         prompt = ANSWER_PROMPT_TEMPLATE.format(
@@ -269,6 +277,10 @@ class GenerationService:
                 config=types.GenerateContentConfig(
                     system_instruction=self._build_generation_system_prompt(language),
                     temperature=self.settings.generation_temperature,
+                    thinking_config=types.ThinkingConfig(
+                        thinking_budget=thinking_budget
+                    ),
+                    max_output_tokens=max_output_tokens,
                 ),
             )
             # Gemini gửi usage_metadata TÍCH LŨY trên mỗi chunk (không phải
