@@ -10,13 +10,23 @@ router = APIRouter(prefix="/ask", tags=["Ask"])
 
 @router.post("", response_model=AskResponse)
 def ask(payload: AskRequest) -> AskResponse:
-    return AskService().ask(question=payload.question, history=payload.history)
+    return AskService().ask(
+        question=payload.question,
+        history=payload.history,
+        thinking_budget=payload.thinking_budget,
+        max_output_tokens=payload.max_output_tokens,
+    )
 
 
 @router.post("/stream")
 def ask_stream(payload: AskRequest) -> StreamingResponse:
     def event_source():
-        for event in AskService().ask_stream(payload.question, payload.history):
+        for event in AskService().ask_stream(
+            payload.question,
+            payload.history,
+            payload.thinking_budget,
+            payload.max_output_tokens,
+        ):
             yield format_sse_event(event)
 
     return StreamingResponse(event_source(), media_type="text/event-stream")

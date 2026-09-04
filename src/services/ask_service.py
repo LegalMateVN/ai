@@ -125,6 +125,13 @@ class RAGState(TypedDict, total=False):
     question: str
     history: list[ChatTurn]
     history_text: str
+    # Trần token cho bước "suy nghĩ" nội bộ + trần token cho câu trả lời hiển
+    # thị của Gemini ở _generate_node — NestJS tự resolve 2 số này từ bảng
+    # ThinkingLevels (admin CRUD được) rồi gửi thẳng xuống, AI service không
+    # còn biết khái niệm "level" nào cả. Không ảnh hưởng các lệnh gọi Gemini
+    # phụ khác (intent_guard, rewrite, title...).
+    thinking_budget: int
+    max_output_tokens: int
     intent_status: str
     is_reformat_only: bool
     # Tên ngôn ngữ của question, phát hiện ở intent_guard — dùng để sinh câu
@@ -164,12 +171,20 @@ class AskService:
         )
         self.app = self._build_graph()
 
-    def ask(self, question: str, history: list[ChatTurn]) -> AskResponse:
+    def ask(
+        self,
+        question: str,
+        history: list[ChatTurn],
+        thinking_budget: int = 1024,
+        max_output_tokens: int = 2048,
+    ) -> AskResponse:
         initial_state: RAGState = {
             "request_id": uuid.uuid4().hex,
             "question": question,
             "history": history,
             "history_text": self._format_history(history),
+            "thinking_budget": thinking_budget,
+            "max_output_tokens": max_output_tokens,
         }
 
         final_state = self.app.invoke(initial_state)
@@ -186,6 +201,8 @@ class AskService:
         self,
         question: str,
         history: list[ChatTurn],
+        thinking_budget: int = 1024,
+        max_output_tokens: int = 2048,
     ) -> Iterator[dict]:
         """Biến thể streaming của ask(): tái dùng đúng các node method của
         graph (không đi qua StateGraph.invoke, vốn chặn tới khi xong toàn bộ)
@@ -203,6 +220,8 @@ class AskService:
             "question": question,
             "history": history,
             "history_text": self._format_history(history),
+            "thinking_budget": thinking_budget,
+            "max_output_tokens": max_output_tokens,
         }
 
         state.update(self._intent_guard_node(state))
@@ -305,6 +324,8 @@ class AskService:
                 state["history_text"],
                 state["reference_text"],
                 language,
+                state["thinking_budget"],
+                state["max_output_tokens"],
             ):
                 full_answer += text_chunk
 
@@ -528,6 +549,8 @@ class AskService:
                 state["history_text"],
                 state["reference_text"],
                 state.get("language", "Vietnamese"),
+                state["thinking_budget"],
+                state["max_output_tokens"],
             )
             usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
 
