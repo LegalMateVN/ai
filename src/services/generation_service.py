@@ -154,6 +154,14 @@ class GenerationService:
                 model=self.settings.generation_model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
+                    # Tắt hẳn thinking (không phải chỉ giới hạn ngân sách) —
+                    # model có "thinking" BẬT MẶC ĐỊNH nếu bỏ trống
+                    # thinking_config, và token suy luận ẩn cũng tính vào
+                    # max_output_tokens. Việc viết lại câu hỏi không cần suy
+                    # luận nhiều bước, để mặc định sẽ ăn hết trần vừa thêm ở
+                    # trên trước khi kịp sinh chữ hiển thị (từng gây bug thật:
+                    # title bị cắt còn đúng 1 từ, xem generate_title).
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
                     max_output_tokens=self.settings.rewrite_max_output_tokens,
                 ),
             )
@@ -229,6 +237,9 @@ class GenerationService:
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     temperature=0,
+                    # Tắt thinking — xem comment ở rewrite_query, dịch 1 câu
+                    # cố định không cần suy luận, để mặc định sẽ ăn hết trần.
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
                     max_output_tokens=self.settings.translate_fixed_answer_max_output_tokens,
                 ),
             )
@@ -253,6 +264,11 @@ class GenerationService:
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     temperature=0.3,
+                    # Tắt thinking — xem comment ở rewrite_query. Đặt tiêu đề
+                    # 6 từ không cần suy luận; đây chính là node từng bị bug
+                    # thật: "Nhiệm" (cắt còn 1 từ) vì thinking ăn hết 64 token
+                    # trần trước khi tắt thinking.
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
                     max_output_tokens=self.settings.title_max_output_tokens,
                 ),
             )
@@ -319,6 +335,8 @@ class GenerationService:
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     temperature=0.3,
+                    # Tắt thinking — xem comment ở rewrite_query/generate_title.
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
                     max_output_tokens=self.settings.title_max_output_tokens,
                 ),
             )
@@ -349,6 +367,10 @@ class GenerationService:
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     temperature=self.settings.generation_temperature,
+                    # Tắt thinking — xem comment ở rewrite_query. Reformat chỉ
+                    # biến đổi câu trả lời có sẵn (đổi độ dài/ngôn ngữ/văn
+                    # phong), không cần suy luận pháp lý mới.
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
                     max_output_tokens=self.settings.reformat_max_output_tokens,
                 ),
             )
@@ -372,6 +394,8 @@ class GenerationService:
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     temperature=self.settings.generation_temperature,
+                    # Tắt thinking — xem comment ở reformat_answer.
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
                     max_output_tokens=self.settings.reformat_max_output_tokens,
                 ),
             )
