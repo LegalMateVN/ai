@@ -70,6 +70,14 @@ dân sự, lao động, hành chính, xử phạt vi phạm, quyền và nghĩa 
 thẩm quyền cơ quan tiến hành tố tụng, người nước ngoài phạm tội tại Việt Nam.
 - Câu hỏi hỏi về điều luật, khoản, điểm, quy định, trình tự, thủ tục,
 trách nhiệm pháp lý hoặc hậu quả pháp lý.
+- Câu hỏi hỏi về ĐIỀU KIỆN LÀM VIỆC/QUYỀN LỢI CỤ THỂ có thể tra cứu bằng quy
+  định pháp luật (giờ làm việc, làm ca đêm, tăng ca, lương, phụ cấp, nghỉ
+  phép, hợp đồng, sa thải...), NGAY CẢ KHI được hỏi bằng giọng cá nhân/thân
+  mật, dùng "bạn"/"tôi"/thì hiện tại thay vì ngôn ngữ pháp lý trịnh trọng
+  (vd "Cuántas horas trabajas en el turno de noche?", "sếp bắt tôi làm thêm
+  giờ có đúng không", "tôi làm ca đêm được trả thêm bao nhiêu") — đây vẫn là
+  LEGAL, KHÔNG xếp OUT_OF_SCOPE chỉ vì cách hỏi nghe như hỏi chuyện cá nhân
+  thay vì trích dẫn luật.
 - Câu hỏi chỉ yêu cầu ĐỊNH DẠNG LẠI/RÚT GỌN/DỊCH/ĐỔI VĂN PHONG cho câu trả
   lời pháp lý NGAY TRƯỚC ĐÓ trong lịch sử hội thoại (ví dụ "trả lời ngắn gọn
   hơn", "trong 1 câu", "không cần trích nguồn", "dịch sang tiếng Anh") — đây
