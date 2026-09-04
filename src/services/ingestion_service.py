@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Callable
 
 from src.schemas.ingestion import ParsedDocument
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
@@ -8,6 +9,12 @@ from src.services.legal_text_normalizer import LegalTextNormalizer
 from src.services.parsers.parser_factory import DocumentParserFactory
 from src.services.postgres_chunk_store import PostgresChunkStore
 from src.services.minio_service import MinioService
+
+
+class IngestionCancelledException(Exception):
+    """Raised từ progress_callback khi phát hiện cờ cancelRequested trong
+    lúc đang parse (chủ yếu để ngắt sớm vòng lặp OCR nhiều trang của PDF).
+    """
 
 
 class IngestionService:
@@ -35,7 +42,17 @@ class IngestionService:
             raise FileNotFoundError(f"File not found: {path}")
 
         parser = DocumentParserFactory.get_parser(path)
-        parsed_document = parser.parse(path)
+
+        try:
+            parsed_document = parser.parse(
+                path,
+                progress_callback=self._build_parse_progress_callback(document_id),
+            )
+        except IngestionCancelledException:
+            return self._cancelled_result(
+                document_id, object_key, display_source_file, title
+            )
+
         parsed_document.text = self.normalizer.normalize(parsed_document.text)
 
         return self._store_parsed_document(
@@ -58,7 +75,17 @@ class IngestionService:
         display_source_file = source_file or Path(file_name).name
 
         parser = DocumentParserFactory.get_parser(file_name)
-        parsed_document = parser.parse(content)
+
+        try:
+            parsed_document = parser.parse(
+                content,
+                progress_callback=self._build_parse_progress_callback(document_id),
+            )
+        except IngestionCancelledException:
+            return self._cancelled_result(
+                document_id, object_key, display_source_file, title
+            )
+
         parsed_document.text = self.normalizer.normalize(parsed_document.text)
 
         return self._store_parsed_document(
@@ -69,6 +96,49 @@ class IngestionService:
             title=title,
         )
 
+    def _build_parse_progress_callback(
+        self, document_id: int
+    ) -> Callable[[int, int], None]:
+        """Callback truyền vào parser.parse() — gọi trước khi xử lý mỗi
+        trang. Chỉ PdfParser thật sự dùng (các trang cần OCR mới chậm);
+        Txt/DocxParser nhận tham số này nhưng bỏ qua vì luôn parse tức thời.
+
+        Kiểm tra cờ hủy ở đây (thay vì chỉ ở vòng lặp chunk/embed như trước)
+        để việc hủy có tác dụng ngay cả khi tài liệu đang OCR nhiều trang —
+        trước đây phải đợi OCR xong hết mới tới lượt check.
+        """
+        state = {"initialized": False}
+
+        def callback(current_page: int, total_pages: int) -> None:
+            if self.postgres_store.is_cancel_requested(document_id):
+                raise IngestionCancelledException()
+
+            if not state["initialized"]:
+                self.postgres_store.set_ocr_progress(document_id, total_pages)
+                state["initialized"] = True
+
+            self.postgres_store.increment_processed_pages(document_id)
+
+        return callback
+
+    def _cancelled_result(
+        self,
+        document_id: int,
+        object_key: str | None,
+        source_file: str,
+        title: str | None,
+    ) -> dict:
+        return {
+            "document_id": document_id,
+            "source_file": source_file,
+            "title": title,
+            "object_key": object_key,
+            "total_chunks": 0,
+            "postgres_saved": 0,
+            "elasticsearch_saved": 0,
+            "cancelled": True,
+        }
+
     def _store_parsed_document(
         self,
         parsed_document: ParsedDocument,
@@ -77,6 +147,16 @@ class IngestionService:
         source_file: str,
         title: str | None,
     ) -> dict:
+        # Lưu bản text đã chuẩn hóa (trước khi chunk) lên MinIO để FE có thể
+        # xem lại — đặt trước vòng lặp chunk/embed nên nếu bước đó lỗi giữa
+        # chừng, bản chuẩn hóa vẫn còn để debug/xem. Key đặt theo document_id
+        # (không phụ thuộc phần mở rộng file gốc).
+        normalized_object_key = f"normalized/{document_id}.txt"
+        self.minio_service.upload_text(normalized_object_key, parsed_document.text)
+        self.postgres_store.set_normalized_object_key(
+            document_id, normalized_object_key
+        )
+
         chunks = self.chunker.chunk(
             parsed_document=parsed_document,
             source_file=source_file,
