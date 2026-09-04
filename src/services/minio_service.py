@@ -1,3 +1,5 @@
+import io
+
 from minio import Minio
 
 from src.core.config import get_settings
@@ -24,3 +26,13 @@ class MinioService:
         finally:
             response.close()
             response.release_conn()
+
+    def upload_text(self, object_key: str, text: str) -> None:
+        data = text.encode("utf-8")
+        self.client.put_object(
+            bucket_name=self.settings.minio_bucket,
+            object_name=object_key,
+            data=io.BytesIO(data),
+            length=len(data),
+            content_type="text/plain; charset=utf-8",
+        )
