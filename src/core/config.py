@@ -43,6 +43,28 @@ class Settings(BaseSettings):
     generation_temperature: float = 0.3
     chat_history_max_turns: int = 5
 
+    # Trần max_output_tokens cho các node LLM PHỤ (không phải node sinh câu
+    # trả lời chính — node đó dùng ThinkingLevel.maxOutputTokens do admin cấu
+    # hình runtime, xem GenerationService.generate_answer). Chỉ cần một trần
+    # tĩnh để chặn Gemini sinh output vượt kỳ vọng (tốn token/tiền/latency)
+    # khi model đi lệch hướng — không cần admin tune runtime như node chính.
+    #
+    # intent_guard trả JSON có field question_vi CHỨA NGUYÊN VĂN bản dịch câu
+    # hỏi người dùng (không phải output ngắn cố định) — FE không giới hạn độ
+    # dài câu hỏi, nên cần trần rộng để câu hỏi dài (mô tả tình huống nhiều
+    # câu) không bị cắt giữa JSON. Cắt giữa chừng -> json.loads() lỗi -> rơi
+    # vào nhánh fail-closed (SERVICE_UNAVAILABLE) ngay cả khi câu hỏi hợp lệ.
+    intent_guard_max_output_tokens: int = 2048
+    # Tương tự: câu hỏi viết lại có thể dài nếu gộp nhiều ngữ cảnh lịch sử
+    # hội thoại, không chỉ là 1 câu ngắn.
+    rewrite_max_output_tokens: int = 1024
+    title_max_output_tokens: int = 64
+    # Reformat có thể dài tương đương câu trả lời gốc (người dùng chỉ đổi
+    # định dạng/ngôn ngữ, không đổi độ dài nội dung) nên dùng chung mức trần
+    # với default của generate_answer thay vì giới hạn ngắn như các node khác.
+    reformat_max_output_tokens: int = 2048
+    translate_fixed_answer_max_output_tokens: int = 512
+
     retrieval_top_k: int = 5
     retrieval_knn_k: int = 10
     retrieval_num_candidates: int = 50
