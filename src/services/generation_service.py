@@ -25,6 +25,50 @@ GENERATION_ERROR_ANSWER = (
 # ra cho người dùng — xem AskService.ask_stream).
 NO_CONTEXT_MARKER = "<<NO_CONTEXT>>"
 
+# Hệ số quy đổi TOKEN -> TỪ cho tiếng Việt — dùng để dặn model trong prompt
+# nên viết dài cỡ nào, vì model không có cách nào tự đếm token đang sinh ra
+# theo thời gian thực (chỉ "cảm nhận" được số từ, không phải số token — xem
+# _build_length_guidance). Dùng khoảng (không phải 1 số cố định) vì tỉ lệ
+# token/từ thật dao động tuỳ nội dung (thuật ngữ pháp lý dài, số liệu, tên
+# riêng có dấu...); Gemini tách token theo SentencePiece (âm tiết/mảnh từ),
+# không theo từ hoàn chỉnh như tiếng Anh, nên 1 token thường < 1 từ.
+TOKEN_TO_WORD_RATIO_LOW = 0.4
+TOKEN_TO_WORD_RATIO_HIGH = 0.6
+
+
+def _build_length_guidance(
+    thinking_budget: int,
+    max_output_tokens: int,
+    prompt_guidance: str | None,
+) -> str:
+    """Sinh câu hướng dẫn độ dài + phong cách trả lời, chèn vào
+    GENERATION_SYSTEM_PROMPT. Luôn có phần định lượng (quy đổi từ config
+    token) — không tắt được, vì đây là thứ trực tiếp ngăn câu trả lời bị cắt
+    cụt. `prompt_guidance` (admin tự viết, vd "Suy nghĩ đơn giản, đi thẳng
+    vào trọng tâm") chỉ CỘNG THÊM, không bao giờ thay thế phần định lượng.
+
+    maxOutputTokens là quỹ CHUNG cho cả thinking + câu trả lời — đã kiểm
+    chứng bằng test gọi Gemini API thật (ép thinking_budget=2000 với
+    max_output_tokens=60 ra response.text RỖNG HOÀN TOÀN), KHÔNG PHẢI 2 quỹ
+    cộng dồn riêng biệt. Coi thinking dùng HẾT ngân sách được cấp (trường hợp
+    xấu nhất) để tính ra phần CHẮC CHẮN còn lại cho câu trả lời, thay vì dặn
+    model một con số lớn hơn thực tế nó có thể có.
+    """
+    answer_token_budget = max(max_output_tokens - thinking_budget, 1)
+    words_low = max(round(answer_token_budget * TOKEN_TO_WORD_RATIO_LOW), 1)
+    words_high = max(
+        round(answer_token_budget * TOKEN_TO_WORD_RATIO_HIGH), words_low + 1
+    )
+
+    guidance = (
+        f"Trả lời trong khoảng {words_low}-{words_high} từ, đủ ý, ưu tiên kết "
+        "thúc trọn vẹn thay vì kể lan man."
+    )
+    if prompt_guidance and prompt_guidance.strip():
+        guidance = f"{guidance} {prompt_guidance.strip()}"
+    return guidance
+
+
 GENERATION_SYSTEM_PROMPT = """
 Bạn là trợ lý pháp lý. Bạn CHỈ được trả lời dựa trên nội dung có trong
 [TÀI LIỆU CUNG CẤP] bên dưới (closed-book) — kể cả khi bạn biết quy định
@@ -37,6 +81,8 @@ Viết phần trả lời (nội dung giải thích cho người dùng) bằng n
 dưới đây dù ngôn ngữ trả lời là gì: mã "{no_context_marker}" ở bước 1, và
 các nhãn nguồn sau chữ "Nguồn:" ở bước 3 (đó là tên định danh văn bản pháp
 luật chính thức, không phải nội dung cần dịch).
+
+{length_guidance}
 
 QUY TRÌNH BẮT BUỘC:
 1. Kiểm tra [TÀI LIỆU CUNG CẤP] có nội dung trả lời được [CÂU HỎI HIỆN TẠI]
@@ -153,6 +199,17 @@ class GenerationService:
             response = self.client.models.generate_content(
                 model=self.settings.generation_model,
                 contents=prompt,
+                config=types.GenerateContentConfig(
+                    # Tắt hẳn thinking (không phải chỉ giới hạn ngân sách) —
+                    # model có "thinking" BẬT MẶC ĐỊNH nếu bỏ trống
+                    # thinking_config, và token suy luận ẩn cũng tính vào
+                    # max_output_tokens. Việc viết lại câu hỏi không cần suy
+                    # luận nhiều bước, để mặc định sẽ ăn hết trần vừa thêm ở
+                    # trên trước khi kịp sinh chữ hiển thị (từng gây bug thật:
+                    # title bị cắt còn đúng 1 từ, xem generate_title).
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                    max_output_tokens=self.settings.rewrite_max_output_tokens,
+                ),
             )
             self.last_usage = usage_from_response(response.usage_metadata)
             rewritten = response.text.strip()
@@ -161,9 +218,19 @@ class GenerationService:
             print(f"Lỗi rewrite câu hỏi: {exc}")
             return question
 
-    def _build_generation_system_prompt(self, language: str) -> str:
+    def _build_generation_system_prompt(
+        self,
+        language: str,
+        thinking_budget: int,
+        max_output_tokens: int,
+        prompt_guidance: str | None,
+    ) -> str:
         return GENERATION_SYSTEM_PROMPT.format(
-            language=language, no_context_marker=NO_CONTEXT_MARKER
+            language=language,
+            no_context_marker=NO_CONTEXT_MARKER,
+            length_guidance=_build_length_guidance(
+                thinking_budget, max_output_tokens, prompt_guidance
+            ),
         )
 
     def generate_answer(
@@ -174,6 +241,7 @@ class GenerationService:
         language: str = "Vietnamese",
         thinking_budget: int = 1024,
         max_output_tokens: int = 2048,
+        prompt_guidance: str | None = None,
     ) -> str:
         self.last_usage = TokenUsage()
         prompt = ANSWER_PROMPT_TEMPLATE.format(
@@ -187,7 +255,9 @@ class GenerationService:
                 model=self.settings.generation_model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
-                    system_instruction=self._build_generation_system_prompt(language),
+                    system_instruction=self._build_generation_system_prompt(
+                        language, thinking_budget, max_output_tokens, prompt_guidance
+                    ),
                     temperature=self.settings.generation_temperature,
                     thinking_config=types.ThinkingConfig(
                         thinking_budget=thinking_budget
@@ -224,7 +294,13 @@ class GenerationService:
             response = self.client.models.generate_content(
                 model=self.settings.generation_model,
                 contents=prompt,
-                config=types.GenerateContentConfig(temperature=0),
+                config=types.GenerateContentConfig(
+                    temperature=0,
+                    # Tắt thinking — xem comment ở rewrite_query, dịch 1 câu
+                    # cố định không cần suy luận, để mặc định sẽ ăn hết trần.
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                    max_output_tokens=self.settings.translate_fixed_answer_max_output_tokens,
+                ),
             )
             self.last_usage = usage_from_response(response.usage_metadata)
             translated = response.text.strip()
@@ -245,7 +321,15 @@ class GenerationService:
             response = self.client.models.generate_content(
                 model=self.settings.generation_model,
                 contents=prompt,
-                config=types.GenerateContentConfig(temperature=0.3),
+                config=types.GenerateContentConfig(
+                    temperature=0.3,
+                    # Tắt thinking — xem comment ở rewrite_query. Đặt tiêu đề
+                    # 6 từ không cần suy luận; đây chính là node từng bị bug
+                    # thật: "Nhiệm" (cắt còn 1 từ) vì thinking ăn hết 64 token
+                    # trần trước khi tắt thinking.
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                    max_output_tokens=self.settings.title_max_output_tokens,
+                ),
             )
             self.last_usage = usage_from_response(response.usage_metadata)
             title = response.text.strip().strip('"').strip("'").strip()
@@ -262,6 +346,7 @@ class GenerationService:
         language: str = "Vietnamese",
         thinking_budget: int = 1024,
         max_output_tokens: int = 2048,
+        prompt_guidance: str | None = None,
     ) -> Iterator[str]:
         self.last_usage = TokenUsage()
         prompt = ANSWER_PROMPT_TEMPLATE.format(
@@ -275,7 +360,9 @@ class GenerationService:
                 model=self.settings.generation_model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
-                    system_instruction=self._build_generation_system_prompt(language),
+                    system_instruction=self._build_generation_system_prompt(
+                        language, thinking_budget, max_output_tokens, prompt_guidance
+                    ),
                     temperature=self.settings.generation_temperature,
                     thinking_config=types.ThinkingConfig(
                         thinking_budget=thinking_budget
@@ -308,7 +395,12 @@ class GenerationService:
             stream = self.client.models.generate_content_stream(
                 model=self.settings.generation_model,
                 contents=prompt,
-                config=types.GenerateContentConfig(temperature=0.3),
+                config=types.GenerateContentConfig(
+                    temperature=0.3,
+                    # Tắt thinking — xem comment ở rewrite_query/generate_title.
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                    max_output_tokens=self.settings.title_max_output_tokens,
+                ),
             )
             has_output = False
             last_usage_metadata = None
@@ -337,6 +429,11 @@ class GenerationService:
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     temperature=self.settings.generation_temperature,
+                    # Tắt thinking — xem comment ở rewrite_query. Reformat chỉ
+                    # biến đổi câu trả lời có sẵn (đổi độ dài/ngôn ngữ/văn
+                    # phong), không cần suy luận pháp lý mới.
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                    max_output_tokens=self.settings.reformat_max_output_tokens,
                 ),
             )
             self.last_usage = usage_from_response(response.usage_metadata)
@@ -359,6 +456,9 @@ class GenerationService:
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     temperature=self.settings.generation_temperature,
+                    # Tắt thinking — xem comment ở reformat_answer.
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                    max_output_tokens=self.settings.reformat_max_output_tokens,
                 ),
             )
             last_usage_metadata = None
