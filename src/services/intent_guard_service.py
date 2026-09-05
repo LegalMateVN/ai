@@ -181,6 +181,21 @@ class IntentGuardService:
                     config=types.GenerateContentConfig(
                         temperature=0,
                         response_mime_type="application/json",
+                        # Model bật thinking mặc định nếu bỏ trống
+                        # thinking_config, và token suy luận ẩn cũng tính vào
+                        # max_output_tokens — không giới hạn rõ ràng thì rủi ro
+                        # JSON bị cắt giữa chừng (thinking ăn hết trần) ->
+                        # json.loads() lỗi -> fail-closed nhầm câu hỏi hợp lệ
+                        # thành SERVICE_UNAVAILABLE (đã xảy ra thật ở node
+                        # khác cùng nhóm — xem generate_title). Đặt ngân sách
+                        # NHỎ thay vì tắt hẳn (0): giữ được phần lợi ích suy
+                        # luận cho các câu hỏi mập mờ (LEGAL vs OUT_OF_SCOPE),
+                        # nhưng đủ nhỏ so với intent_guard_max_output_tokens
+                        # để không đe doạ JSON.
+                        thinking_config=types.ThinkingConfig(
+                            thinking_budget=self.settings.intent_guard_thinking_budget
+                        ),
+                        max_output_tokens=self.settings.intent_guard_max_output_tokens,
                     ),
                 )
                 self.last_usage = usage_from_response(response.usage_metadata)
