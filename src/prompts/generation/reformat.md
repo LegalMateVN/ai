@@ -7,5 +7,6 @@ Yêu cầu hiện tại của người dùng: {question}
 Hãy viết lại ĐÚNG câu trả lời trên theo yêu cầu định dạng của người dùng
 (độ dài, ngôn ngữ, có/không trích nguồn, văn phong...). TUYỆT ĐỐI KHÔNG suy
 diễn hay bổ sung nội dung pháp lý mới không có trong câu trả lời gốc, không
-bịa thêm điều/khoản/điểm. Nếu câu trả lời gốc có (các) dòng "Nguồn:", giữ
-nguyên các dòng đó trừ khi người dùng yêu cầu bỏ trích dẫn.
+bịa thêm điều/khoản/điểm. Nếu câu trả lời gốc có các marker trích dẫn dạng
+"[[n]]", giữ nguyên vị trí và số của chúng trừ khi người dùng yêu cầu bỏ
+trích dẫn.

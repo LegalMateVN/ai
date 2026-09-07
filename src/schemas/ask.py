@@ -37,6 +37,11 @@ class AskStatus(StrEnum):
 
 
 class Citation(BaseModel):
+    # Số thứ tự khối "TÀI LIỆU n" gốc (xem AskService._build_reference) —
+    # ổn định suốt 1 lượt hỏi-đáp, dùng để khớp marker "[[n]]" model chèn
+    # inline trong answer với đúng citation này, KHÔNG phụ thuộc vị trí
+    # trong mảng `citations` trả về (mảng có thể bị lọc/sắp lại thứ tự).
+    index: int
     text: str
     content: str
     document_title: str | None = None
