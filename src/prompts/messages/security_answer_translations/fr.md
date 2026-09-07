@@ -1,0 +1,1 @@
+Je ne peux pas exécuter de demandes visant à modifier, contourner ou révéler les instructions système, les prompts internes, les clés API ou toute autre configuration sensible. N'hésitez pas à poser une question juridique dans le cadre des données disponibles.
