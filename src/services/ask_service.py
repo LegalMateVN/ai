@@ -125,13 +125,16 @@ class RAGState(TypedDict, total=False):
     question: str
     history: list[ChatTurn]
     history_text: str
-    # Trần token cho bước "suy nghĩ" nội bộ + trần token cho câu trả lời hiển
-    # thị của Gemini ở _generate_node — NestJS tự resolve 2 số này từ bảng
-    # ThinkingLevels (admin CRUD được) rồi gửi thẳng xuống, AI service không
-    # còn biết khái niệm "level" nào cả. Không ảnh hưởng các lệnh gọi Gemini
-    # phụ khác (intent_guard, rewrite, title...).
+    # Trần token cho bước "suy nghĩ" nội bộ + trần TỔNG token cho 1 lượt của
+    # Gemini ở _generate_node — NestJS tự resolve từ bảng ThinkingLevels
+    # (admin CRUD được) rồi gửi thẳng xuống, AI service không còn biết khái
+    # niệm "level" nào cả. Không ảnh hưởng các lệnh gọi Gemini phụ khác
+    # (intent_guard, rewrite, title...).
     thinking_budget: int
     max_output_tokens: int
+    # Hướng dẫn phong cách trả lời admin tự viết cho mức đang chọn (optional)
+    # — xem GenerationService._build_length_guidance.
+    prompt_guidance: str | None
     intent_status: str
     is_reformat_only: bool
     # Tên ngôn ngữ của question, phát hiện ở intent_guard — dùng để sinh câu
@@ -177,6 +180,7 @@ class AskService:
         history: list[ChatTurn],
         thinking_budget: int = 1024,
         max_output_tokens: int = 2048,
+        prompt_guidance: str | None = None,
     ) -> AskResponse:
         initial_state: RAGState = {
             "request_id": uuid.uuid4().hex,
@@ -185,6 +189,7 @@ class AskService:
             "history_text": self._format_history(history),
             "thinking_budget": thinking_budget,
             "max_output_tokens": max_output_tokens,
+            "prompt_guidance": prompt_guidance,
         }
 
         final_state = self.app.invoke(initial_state)
@@ -203,6 +208,7 @@ class AskService:
         history: list[ChatTurn],
         thinking_budget: int = 1024,
         max_output_tokens: int = 2048,
+        prompt_guidance: str | None = None,
     ) -> Iterator[dict]:
         """Biến thể streaming của ask(): tái dùng đúng các node method của
         graph (không đi qua StateGraph.invoke, vốn chặn tới khi xong toàn bộ)
@@ -223,6 +229,7 @@ class AskService:
             "history_text": self._format_history(history),
             "thinking_budget": thinking_budget,
             "max_output_tokens": max_output_tokens,
+            "prompt_guidance": prompt_guidance,
         }
 
         state.update(self._intent_guard_node(state))
@@ -325,6 +332,7 @@ class AskService:
                 language,
                 state["thinking_budget"],
                 state["max_output_tokens"],
+                state.get("prompt_guidance"),
             ):
                 full_answer += text_chunk
                 display_buffer += text_chunk
@@ -528,6 +536,7 @@ class AskService:
                 state.get("language", "Vietnamese"),
                 state["thinking_budget"],
                 state["max_output_tokens"],
+                state.get("prompt_guidance"),
             )
             usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
 
