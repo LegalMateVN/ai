@@ -1,0 +1,1 @@
+I can't carry out requests to change, bypass, or reveal system instructions, internal prompts, API keys, or other sensitive configuration. Feel free to ask a legal question within the scope of the available data.
