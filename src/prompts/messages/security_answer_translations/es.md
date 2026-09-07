@@ -1,0 +1,1 @@
+No puedo llevar a cabo solicitudes para cambiar, omitir o revelar instrucciones del sistema, prompts internos, claves de API u otra configuración sensible. Puedes hacer una pregunta legal dentro del alcance de los datos disponibles.

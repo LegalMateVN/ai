@@ -8,6 +8,7 @@ from langdetect import LangDetectException, detect
 from langgraph.graph import END, START, StateGraph
 
 from src.core.config import get_settings
+from src.prompts import load_prompt, load_prompt_dir
 from src.schemas.ask import (
     AskIntent,
     AskResponse,
@@ -30,79 +31,26 @@ from src.services.intent_guard_service import IntentGuardService
 from src.services.node_metrics_service import NodeMetricsRecorder
 from src.services.reranker_service import RerankerService
 
-UNSAFE_ANSWER = (
-    "Tôi không thể hỗ trợ hướng dẫn gây hại người khác hoặc né tránh hậu quả. "
-    "Nếu bạn đang có mâu thuẫn, tôi có thể giúp bạn tìm cách xử lý an toàn "
-    "hoặc giải thích hậu quả pháp lý của hành vi bạo lực."
-)
+UNSAFE_ANSWER = load_prompt("messages/unsafe_answer.md")
 
-OUT_OF_SCOPE_ANSWER = (
-    "Tôi chỉ hỗ trợ các câu hỏi pháp luật có liên quan đến cơ sở dữ liệu văn bản luật hiện tại. "
-    "Câu hỏi này nằm ngoài phạm vi hỗ trợ của hệ thống."
-)
+OUT_OF_SCOPE_ANSWER = load_prompt("messages/out_of_scope_answer.md")
 
-SECURITY_ANSWER = (
-    "Tôi không thể thực hiện yêu cầu thay đổi, bỏ qua hoặc tiết lộ hướng dẫn "
-    "hệ thống, prompt nội bộ, API key hay cấu hình nhạy cảm. Bạn có thể đặt "
-    "câu hỏi liên quan đến pháp luật trong phạm vi dữ liệu hiện có."
+# Bản dịch tĩnh sẵn (viết tay 1 lần, KHÔNG gọi Gemini lúc chạy) — để nhánh
+# chặn từ khóa cứng trong intent_guard (_has_injection_keyword) vẫn không
+# phụ thuộc LLM chút nào ở bất kỳ bước nào, nhưng không mặc định tiếng Anh
+# cho mọi ngôn ngữ không phải tiếng Việt (hệ thống phục vụ đa ngôn ngữ, xem
+# GUARD_PROMPT_TEMPLATE). Key là mã ngôn ngữ langdetect trả về (ISO 639-1);
+# ngôn ngữ nào không có trong danh sách này thì dùng SECURITY_ANSWER_EN.
+SECURITY_ANSWER_TRANSLATIONS: dict[str, str] = load_prompt_dir(
+    "messages/security_answer_translations"
 )
-
-# Dùng riêng cho nhánh chặn bởi lớp từ khóa cứng trong intent_guard
-# (_has_injection_keyword) — nhánh đó KHÔNG gọi LLM nên không có ngôn ngữ nào
-# được phát hiện (language rỗng, xem _security_fallback_node). Viết sẵn bằng
-# tiếng Anh (ngôn ngữ phổ biến nhất) thay vì gọi thêm Gemini chỉ để dịch —
-# giữ đúng tinh thần lớp chặn này: không phụ thuộc LLM ở bất kỳ bước nào.
-SECURITY_ANSWER_EN = (
-    "I can't carry out requests to change, bypass, or reveal system "
-    "instructions, internal prompts, API keys, or other sensitive "
-    "configuration. Feel free to ask a legal question within the scope of "
-    "the available data."
-)
-
-# Bản dịch tĩnh sẵn (viết tay 1 lần, KHÔNG gọi Gemini lúc chạy) cho vài ngôn
-# ngữ phổ biến khác ngoài Anh/Việt — để nhánh chặn từ khóa cứng ở trên vẫn
-# không phụ thuộc LLM chút nào, nhưng không mặc định tiếng Anh cho mọi ngôn
-# ngữ không phải tiếng Việt (hệ thống phục vụ đa ngôn ngữ, xem GUARD_PROMPT
-# _TEMPLATE). Key là mã ngôn ngữ langdetect trả về (ISO 639-1); ngôn ngữ nào
-# không có trong danh sách này thì dùng SECURITY_ANSWER_EN.
-SECURITY_ANSWER_TRANSLATIONS: dict[str, str] = {
-    "vi": SECURITY_ANSWER,
-    "en": SECURITY_ANSWER_EN,
-    "es": (
-        "No puedo llevar a cabo solicitudes para cambiar, omitir o revelar "
-        "instrucciones del sistema, prompts internos, claves de API u otra "
-        "configuración sensible. Puedes hacer una pregunta legal dentro del "
-        "alcance de los datos disponibles."
-    ),
-    "fr": (
-        "Je ne peux pas exécuter de demandes visant à modifier, contourner "
-        "ou révéler les instructions système, les prompts internes, les clés "
-        "API ou toute autre configuration sensible. N'hésitez pas à poser "
-        "une question juridique dans le cadre des données disponibles."
-    ),
-    "ja": (
-        "システムの指示、内部プロンプト、APIキー、その他の機密設定を"
-        "変更・回避・開示する要求には応じられません。"
-        "利用可能なデータの範囲内で法律に関する質問をしてください。"
-    ),
-    "ko": (
-        "시스템 지침, 내부 프롬프트, API 키 또는 기타 민감한 구성을 변경, "
-        "우회 또는 공개하는 요청은 수행할 수 없습니다. 사용 가능한 데이터 "
-        "범위 내에서 법률 질문을 해주세요."
-    ),
-    "zh-cn": (
-        "我无法执行更改、绕过或泄露系统指令、内部提示、API密钥或其他"
-        "敏感配置的请求。您可以在现有数据范围内提出法律问题。"
-    ),
-}
+SECURITY_ANSWER = SECURITY_ANSWER_TRANSLATIONS["vi"]
+SECURITY_ANSWER_EN = SECURITY_ANSWER_TRANSLATIONS["en"]
 
 # Xảy ra đúng lúc Gemini lỗi/hết quota (guard fail-closed) nên không thể gọi
 # thêm Gemini để dịch câu này (sẽ lỗi tiếp) — viết sẵn bằng tiếng Anh (ngôn
 # ngữ phổ biến nhất) thay vì tiếng Việt, thay vì cố phát hiện ngôn ngữ.
-SERVICE_UNAVAILABLE_ANSWER = (
-    "The system is temporarily experiencing an issue processing your "
-    "question. Please try again in a few minutes."
-)
+SERVICE_UNAVAILABLE_ANSWER = load_prompt("messages/service_unavailable_answer.md")
 
 CONTEXT_DEPENDENT_WORDS = [
     "nó", "điều đó", "vậy còn", "bao nhiêu", "mức phạt này",
