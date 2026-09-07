@@ -61,12 +61,19 @@ class AskRequest(BaseModel):
     # (admin CRUD được) rồi gửi thẳng xuống đây; AI service không còn biết
     # khái niệm "level" nào cả, chỉ nhận đúng 1 số nguyên. 0 = tắt thinking.
     thinking_budget: int = 1024
-    # Trần token cho CÂU TRẢ LỜI hiển thị (max_output_tokens) — tách riêng
-    # khỏi thinking_budget vì đó là 2 tham số độc lập của Gemini. Cộng 2 số
-    # này lại = tổng token AI được phép tự sinh ra cho 1 lượt (KHÔNG tính
-    # prompt_tokens — phần đó chỉ do nội dung tài liệu/lịch sử quyết định,
-    # không có cách nào "giới hạn" nó qua tham số API).
+    # Trần TỔNG token cho 1 lượt (max_output_tokens) — thinking_budget và câu
+    # trả lời hiển thị CÙNG CHIA SẺ quỹ này (đã kiểm chứng bằng test gọi
+    # Gemini API thật: ép thinking_budget=2000 với max_output_tokens=60 ra
+    # response rỗng hoàn toàn — KHÔNG PHẢI 2 quỹ cộng dồn riêng biệt như tưởng
+    # ban đầu). KHÔNG tính prompt_tokens — phần đó do nội dung tài liệu/lịch
+    # sử quyết định, không có cách nào "giới hạn" nó qua tham số API.
     max_output_tokens: int = 2048
+    # Hướng dẫn phong cách trả lời admin tự viết cho mức đang chọn (vd "Suy
+    # nghĩ đơn giản, đi thẳng vào trọng tâm") — LUÔN được ghép THÊM vào hướng
+    # dẫn độ dài tự động quy đổi từ (max_output_tokens - thinking_budget),
+    # không thay thế. None/rỗng = chỉ dùng hướng dẫn độ dài tự động. Xem
+    # GenerationService._build_length_guidance.
+    prompt_guidance: str | None = None
 
 
 class AskResponse(BaseModel):
