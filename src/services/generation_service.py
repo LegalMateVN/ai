@@ -6,6 +6,10 @@ from google.genai import types
 from src.core.config import get_settings
 from src.prompts import load_prompt
 from src.schemas.token_usage import TokenUsage, usage_from_response
+from src.services.attachment_service import (
+    ResolvedAttachment,
+    build_multimodal_contents,
+)
 
 FALLBACK_ANSWER = load_prompt("messages/fallback_answer.md")
 
@@ -150,6 +154,7 @@ class GenerationService:
         thinking_budget: int = 1024,
         max_output_tokens: int = 2048,
         prompt_guidance: str | None = None,
+        attachments: list[ResolvedAttachment] | None = None,
     ) -> str:
         self.last_usage = TokenUsage()
         prompt = ANSWER_PROMPT_TEMPLATE.format(
@@ -157,11 +162,12 @@ class GenerationService:
             reference_text=reference_text,
             question=question,
         )
+        contents = build_multimodal_contents(prompt, attachments)
 
         try:
             response = self.client.models.generate_content(
                 model=self.settings.generation_model,
-                contents=prompt,
+                contents=contents,
                 config=types.GenerateContentConfig(
                     system_instruction=self._build_generation_system_prompt(
                         language, thinking_budget, max_output_tokens, prompt_guidance
@@ -255,6 +261,7 @@ class GenerationService:
         thinking_budget: int = 1024,
         max_output_tokens: int = 2048,
         prompt_guidance: str | None = None,
+        attachments: list[ResolvedAttachment] | None = None,
     ) -> Iterator[str]:
         self.last_usage = TokenUsage()
         prompt = ANSWER_PROMPT_TEMPLATE.format(
@@ -262,11 +269,12 @@ class GenerationService:
             reference_text=reference_text,
             question=question,
         )
+        contents = build_multimodal_contents(prompt, attachments)
 
         try:
             stream = self.client.models.generate_content_stream(
                 model=self.settings.generation_model,
-                contents=prompt,
+                contents=contents,
                 config=types.GenerateContentConfig(
                     system_instruction=self._build_generation_system_prompt(
                         language, thinking_budget, max_output_tokens, prompt_guidance

@@ -13,11 +13,13 @@ from src.schemas.ask import (
     AskIntent,
     AskResponse,
     AskStatus,
+    AttachmentInput,
     ChatRole,
     ChatTurn,
     Citation,
 )
 from src.schemas.token_usage import TokenUsage
+from src.services.attachment_service import AttachmentService, ResolvedAttachment
 from src.services.citation_formatter import CitationFormatter
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
 from src.services.embedding_service import EmbeddingService
@@ -83,6 +85,10 @@ class RAGState(TypedDict, total=False):
     # Hướng dẫn phong cách trả lời admin tự viết cho mức đang chọn (optional)
     # — xem GenerationService._build_length_guidance.
     prompt_guidance: str | None
+    # File/ảnh đính kèm CÙNG câu hỏi hiện tại, đã tải bytes từ Minio + trích
+    # text sẵn (xem AttachmentService.resolve) — chỉ _generate_node dùng tới,
+    # không ảnh hưởng intent_guard/retrieval.
+    attachments: list[ResolvedAttachment]
     intent_status: str
     is_reformat_only: bool
     # Tên ngôn ngữ của question, phát hiện ở intent_guard — dùng để sinh câu
@@ -111,6 +117,7 @@ class AskService:
         self.guard = IntentGuardService()
         self.embedder = EmbeddingService()
         self.generator = GenerationService()
+        self.attachment_service = AttachmentService()
         self.es_store = ElasticsearchChunkStore()
         self.reranker = RerankerService()
         self.citation_formatter = CitationFormatter()
@@ -129,6 +136,7 @@ class AskService:
         thinking_budget: int = 1024,
         max_output_tokens: int = 2048,
         prompt_guidance: str | None = None,
+        attachments: list[AttachmentInput] | None = None,
     ) -> AskResponse:
         initial_state: RAGState = {
             "request_id": uuid.uuid4().hex,
@@ -138,6 +146,10 @@ class AskService:
             "thinking_budget": thinking_budget,
             "max_output_tokens": max_output_tokens,
             "prompt_guidance": prompt_guidance,
+            # Resolve MỘT LẦN ở đây (tải bytes từ Minio + parse), không phải
+            # 1 node riêng trong graph — chỉ chạy đúng 1 lần mỗi request nên
+            # không cần thêm node/edge chỉ để làm việc này.
+            "attachments": self.attachment_service.resolve(attachments or []),
         }
 
         final_state = self.app.invoke(initial_state)
@@ -157,6 +169,7 @@ class AskService:
         thinking_budget: int = 1024,
         max_output_tokens: int = 2048,
         prompt_guidance: str | None = None,
+        attachments: list[AttachmentInput] | None = None,
     ) -> Iterator[dict]:
         """Biến thể streaming của ask(): tái dùng đúng các node method của
         graph (không đi qua StateGraph.invoke, vốn chặn tới khi xong toàn bộ)
@@ -168,6 +181,10 @@ class AskService:
         - {"type": "citations", "citations": [...]}: gửi 1 lần, SAU khi answer
           đã stream xong — chỉ khi đó mới biết chính xác model dùng citation
           nào qua (các) marker "[[n]]" xuất hiện trong answer.
+        - {"type": "status", "text": "..."}: cập nhật tiến trình xử lý, hiện
+          tại chỉ bắn 1 lần TRƯỚC khi đọc file đính kèm (nếu có) — bước này có
+          thể chậm (OCR PDF scan) nên báo trước để FE khỏi hiện màn hình
+          trống trong lúc chờ, không có ý nghĩa nghiệp vụ nào khác.
         - {"type": "done", "status": "..."}: cuối cùng, kèm status.
         """
         state: RAGState = {
@@ -179,6 +196,10 @@ class AskService:
             "max_output_tokens": max_output_tokens,
             "prompt_guidance": prompt_guidance,
         }
+
+        if attachments:
+            yield {"type": "status", "text": "Đang đọc tệp đính kèm..."}
+        state["attachments"] = self.attachment_service.resolve(attachments or [])
 
         state.update(self._intent_guard_node(state))
         intent_route = self._route_intent(state)
@@ -281,6 +302,7 @@ class AskService:
                 state["thinking_budget"],
                 state["max_output_tokens"],
                 state.get("prompt_guidance"),
+                state.get("attachments"),
             ):
                 full_answer += text_chunk
                 display_buffer += text_chunk
@@ -318,7 +340,9 @@ class AskService:
             else:
                 status = AskStatus.ANSWERED.value
                 used_citations = self._filter_used_citations(
-                    full_answer, state.get("citations", [])
+                    full_answer,
+                    state.get("citations", []),
+                    bool(state.get("attachments")),
                 )
             total_usage = (
                 state.get("token_usage", TokenUsage()) + self.generator.last_usage
@@ -390,7 +414,9 @@ class AskService:
     def _intent_guard_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "intent_guard"):
             classification = self.guard.classify(
-                state["question"], state.get("history_text", "")
+                state["question"],
+                state.get("history_text", ""),
+                state.get("attachments"),
             )
             self._log_node(
                 "intent_guard",
@@ -485,6 +511,7 @@ class AskService:
                 state["thinking_budget"],
                 state["max_output_tokens"],
                 state.get("prompt_guidance"),
+                state.get("attachments"),
             )
             usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
 
@@ -517,7 +544,7 @@ class AskService:
             # top-K gốc từ _retrieve_node vẫn còn nguyên trong state và lọt
             # qua im lặng.
             used_citations = self._filter_used_citations(
-                answer, state.get("citations", [])
+                answer, state.get("citations", []), bool(state.get("attachments"))
             )
 
             # Marker "[[n]]" giữ nguyên trong answer hiển thị (khác "Nguồn:"
@@ -682,7 +709,16 @@ class AskService:
         return "hop_le"
 
     def _route_retrieval(self, state: RAGState) -> str:
-        return "co_du_lieu" if state.get("citations") else "khong_co_du_lieu"
+        # Có file/ảnh đính kèm cũng đủ để sang generate dù retrieval từ kho
+        # luật chung không ra kết quả nào — người dùng đính kèm văn bản RIÊNG
+        # (hợp đồng, đơn từ...) để hỏi về chính nội dung đó, không nhất thiết
+        # phải trùng với văn bản luật đã ingest sẵn. Không có cả 2 mới thật sự
+        # "không có dữ liệu".
+        return (
+            "co_du_lieu"
+            if state.get("citations") or state.get("attachments")
+            else "khong_co_du_lieu"
+        )
 
     # --- Helpers --------------------------------------------------------------
 
@@ -774,11 +810,28 @@ class AskService:
         return ordered
 
     def _filter_used_citations(
-        self, answer: str, citations: list[Citation]
+        self,
+        answer: str,
+        citations: list[Citation],
+        has_attachments: bool = False,
     ) -> list[Citation]:
         cited_indices = self._extract_cited_indices(answer)
 
         if not cited_indices:
+            if has_attachments:
+                # KHÁC hẳn nhánh không có đính kèm bên dưới: có đính kèm nghĩa
+                # là câu trả lời HOÀN TOÀN có thể chỉ dựa vào file/ảnh, không
+                # dùng tài liệu tra cứu nào — "không có marker [[n]]" lúc này
+                # là tín hiệu THẬT (đúng theo rule mới trong system.md: không
+                # dùng thì không chèn marker), không phải model quên chèn.
+                # Giữ nguyên top-K ở đây sẽ hiện citation sai (đã xảy ra thật
+                # — xem lịch sử), nên phải trả rỗng.
+                if citations:
+                    print(
+                        "[citation] Không có marker '[[n]]' và có đính kèm -> "
+                        "coi như câu trả lời không dùng citation nào"
+                    )
+                return []
             if citations:
                 print("[citation] Không tìm thấy marker '[[n]]' nào trong answer, giữ nguyên top-K citations")
             return citations

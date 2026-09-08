@@ -16,6 +16,7 @@ def ask(payload: AskRequest) -> AskResponse:
         thinking_budget=payload.thinking_budget,
         max_output_tokens=payload.max_output_tokens,
         prompt_guidance=payload.prompt_guidance,
+        attachments=payload.attachments,
     )
 
 
@@ -28,6 +29,7 @@ def ask_stream(payload: AskRequest) -> StreamingResponse:
             payload.thinking_budget,
             payload.max_output_tokens,
             payload.prompt_guidance,
+            payload.attachments,
         ):
             yield format_sse_event(event)
 
