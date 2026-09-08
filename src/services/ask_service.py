@@ -292,6 +292,14 @@ class AskService:
             # trước khi ta kịp nhận ra và bóc mã đi.
             checked_marker = False
             is_no_context = False
+            # True nếu model đã trả lời thật RỒI VẪN chèn thêm
+            # "{NO_CONTEXT_MARKER}" ở đâu đó về sau (vi phạm rule #1 —
+            # marker chỉ hợp lệ khi là TOÀN BỘ answer, xem
+            # _strip_stray_no_context_marker) — đã xảy ra thật với câu hỏi
+            # tóm tắt file đính kèm khi tài liệu tra cứu không liên quan.
+            # Từ lúc phát hiện, ngừng forward chunk cho client (phần còn lại
+            # chỉ là câu xin lỗi rập khuôn, không có gì đáng giữ).
+            stray_marker_cut = False
             display_buffer = ""
 
             for text_chunk in self.generator.generate_answer_stream(
@@ -317,13 +325,36 @@ class AskService:
                             len(NO_CONTEXT_MARKER) :
                         ].lstrip()
 
+                if checked_marker and not is_no_context:
+                    if stray_marker_cut:
+                        display_buffer = ""
+                        continue
+                    marker_idx = display_buffer.find(NO_CONTEXT_MARKER)
+                    if marker_idx != -1:
+                        safe_part = display_buffer[:marker_idx].rstrip()
+                        if safe_part:
+                            yield {"type": "chunk", "text": safe_part}
+                        stray_marker_cut = True
+                        display_buffer = ""
+                        continue
+                    # Giữ lại phần đuôi CÓ THỂ là tiền tố marker bị chia cắt
+                    # giữa 2 chunk liên tiếp Gemini trả về — chỉ forward phần
+                    # chắc chắn an toàn, không phải toàn bộ display_buffer.
+                    holdback = len(NO_CONTEXT_MARKER) - 1
+                    if len(display_buffer) > holdback:
+                        yield {"type": "chunk", "text": display_buffer[:-holdback]}
+                        display_buffer = display_buffer[-holdback:]
+                    continue
+
                 if display_buffer:
                     yield {"type": "chunk", "text": display_buffer}
                     display_buffer = ""
 
             # Flush phần còn giữ lại trong buffer (case answer ngắn hơn
-            # len(NO_CONTEXT_MARKER), chưa từng qua nhánh forward ở trên).
-            if display_buffer:
+            # len(NO_CONTEXT_MARKER) chưa từng qua nhánh forward ở trên, hoặc
+            # phần đuôi giữ lại đề phòng marker bị chia cắt mà cuối cùng
+            # không phải marker thật) — bỏ qua nếu đã cắt do stray marker.
+            if display_buffer and not stray_marker_cut:
                 yield {"type": "chunk", "text": display_buffer}
 
             # Chỉ biết chính xác citation nào được dùng sau khi có
@@ -530,6 +561,8 @@ class AskService:
                     "status": AskStatus.NO_CONTEXT.value,
                     "token_usage": usage,
                 }
+
+            answer = self._strip_stray_no_context_marker(answer)
 
             if self._is_generation_error(answer):
                 return {
@@ -788,6 +821,21 @@ class AskService:
         if not stripped.startswith(NO_CONTEXT_MARKER):
             return None
         return stripped[len(NO_CONTEXT_MARKER) :].strip()
+
+    def _strip_stray_no_context_marker(self, answer: str) -> str:
+        """Lưới an toàn cấp code cho rule #1 trong GENERATION_SYSTEM_PROMPT:
+        marker chỉ hợp lệ khi là TOÀN BỘ answer (case đó đã xử lý riêng ở
+        _extract_no_context_text, hàm này không đụng tới). Nếu model lỡ VẪN
+        chèn "{NO_CONTEXT_MARKER}" ở đâu đó SAU khi đã viết nội dung trả lời
+        thật (đã xảy ra thật: model tóm tắt đúng file đính kèm xong tự thêm
+        "<<NO_CONTEXT>> Tôi không tìm thấy..." vào cuối vì tài liệu tra cứu
+        không liên quan, dù đính kèm đã đủ trả lời) — cắt bỏ từ marker đó trở
+        đi, không hiện câu xin lỗi vô nghĩa này cho người dùng.
+        """
+        idx = answer.find(NO_CONTEXT_MARKER)
+        if idx <= 0:
+            return answer
+        return answer[:idx].rstrip()
 
     def _is_generation_error(self, answer: str) -> bool:
         # GenerationService tự bắt exception (Gemini lỗi/hết quota/mất mạng)
