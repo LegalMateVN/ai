@@ -35,6 +35,12 @@ class ResolvedAttachment(NamedTuple):
     # Có giá trị nếu là văn bản (PDF/DOCX/TXT) — text đã trích + cắt bớt nếu
     # cần, sẵn sàng chèn thẳng vào prompt.
     extracted_text: str | None
+    # Có giá trị nếu tải/parse/OCR lỗi (giữ nguyên lý do) — extracted_text
+    # lúc đó là placeholder hiển thị cho model, còn field này dành cho phía
+    # gọi (endpoint /attachments/resolve) muốn biết CÓ lỗi hay không mà
+    # không phải so khớp text placeholder. Không dùng ở generate/intent_guard
+    # (2 nơi đó chỉ cần extracted_text).
+    error: str | None = None
 
 
 class AttachmentService:
@@ -52,14 +58,29 @@ class AttachmentService:
         # tránh trường hợp gửi 3-5 PDF scan bị OCR tuần tự, cộng dồn thời gian
         # chờ. `map()` giữ đúng thứ tự ban đầu (khớp thứ tự trong prompt).
         if len(attachments) <= 1:
-            return [self._resolve_one(a) for a in attachments]
+            return [self.resolve_one(a) for a in attachments]
 
         with ThreadPoolExecutor(
             max_workers=min(len(attachments), MAX_PARALLEL_ATTACHMENTS)
         ) as executor:
-            return list(executor.map(self._resolve_one, attachments))
+            return list(executor.map(self.resolve_one, attachments))
 
-    def _resolve_one(self, attachment: AttachmentInput) -> ResolvedAttachment:
+    def resolve_one(self, attachment: AttachmentInput) -> ResolvedAttachment:
+        # Đã resolve sẵn lúc đính kèm (xem AttachmentInput.resolved_text) —
+        # bỏ qua hẳn tải + parse/OCR, dùng thẳng text đã có. Chỉ áp dụng cho
+        # văn bản (ảnh luôn cần bytes thật, không có khái niệm "đã resolve").
+        if (
+            attachment.resolved_text is not None
+            and not attachment.mime_type.startswith("image/")
+        ):
+            text = attachment.resolved_text[:MAX_ATTACHMENT_TEXT_CHARS]
+            return ResolvedAttachment(
+                file_name=attachment.file_name,
+                mime_type=attachment.mime_type,
+                image_bytes=None,
+                extracted_text=text,
+            )
+
         try:
             content = self.minio_service.get_file_bytes(attachment.object_key)
         except Exception as exc:
@@ -69,6 +90,7 @@ class AttachmentService:
                 mime_type=attachment.mime_type,
                 image_bytes=None,
                 extracted_text=_UNREADABLE_TEXT_TEMPLATE.format(reason=str(exc)),
+                error=str(exc),
             )
 
         if attachment.mime_type.startswith("image/"):
@@ -100,6 +122,7 @@ class AttachmentService:
                 mime_type=attachment.mime_type,
                 image_bytes=None,
                 extracted_text=_UNREADABLE_TEXT_TEMPLATE.format(reason=str(exc)),
+                error=str(exc),
             )
 
         text = parsed.text[:MAX_ATTACHMENT_TEXT_CHARS]
