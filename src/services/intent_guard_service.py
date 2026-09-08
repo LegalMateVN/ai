@@ -29,8 +29,10 @@ class IntentClassification(NamedTuple):
     # sinh câu trả lời + tiêu đề cuộc trò chuyện đúng ngôn ngữ người dùng gõ.
     # "" (chuỗi rỗng) là tín hiệu riêng "không xác định được" — chỉ xảy ra ở
     # nhánh rule-based (_has_injection_keyword, không gọi LLM). Nhánh
-    # fail-closed (Gemini lỗi) mặc định "Vietnamese" nhưng giá trị đó không
-    # thực sự được dùng tới (SERVICE_UNAVAILABLE_ANSWER luôn trả cố định).
+    # fail-closed (Gemini lỗi) mặc định "Vietnamese" ở field này — KHÔNG
+    # dùng để chọn câu trả lời (AskService._service_unavailable_fallback_node
+    # tự đoán ngôn ngữ câu hỏi bằng langdetect cục bộ, không đọc field này),
+    # chỉ còn ảnh hưởng metadata "language" trả về kèm response.
     language: str
     # Bản dịch câu hỏi hiện tại sang tiếng Việt (giữ nguyên nếu đã là tiếng
     # Việt) — dùng để retrieval (embedding + BM25 + rewrite ngữ cảnh) luôn

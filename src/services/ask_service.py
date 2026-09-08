@@ -4,7 +4,6 @@ import uuid
 from contextlib import contextmanager
 from typing import Iterator, TypedDict
 
-from langdetect import LangDetectException, detect
 from langgraph.graph import END, START, StateGraph
 
 from src.core.config import get_settings
@@ -25,11 +24,12 @@ from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
 from src.services.embedding_service import EmbeddingService
 from src.services.generation_service import (
     FALLBACK_ANSWER,
-    GENERATION_ERROR_ANSWER,
+    GENERATION_ERROR_ANSWER_TRANSLATIONS,
     NO_CONTEXT_MARKER,
     GenerationService,
 )
 from src.services.intent_guard_service import IntentGuardService
+from src.services.language_detection import detect_language_offline
 from src.services.node_metrics_service import NodeMetricsRecorder
 from src.services.reranker_service import RerankerService
 
@@ -50,9 +50,17 @@ SECURITY_ANSWER = SECURITY_ANSWER_TRANSLATIONS["vi"]
 SECURITY_ANSWER_EN = SECURITY_ANSWER_TRANSLATIONS["en"]
 
 # Xảy ra đúng lúc Gemini lỗi/hết quota (guard fail-closed) nên không thể gọi
-# thêm Gemini để dịch câu này (sẽ lỗi tiếp) — viết sẵn bằng tiếng Anh (ngôn
-# ngữ phổ biến nhất) thay vì tiếng Việt, thay vì cố phát hiện ngôn ngữ.
-SERVICE_UNAVAILABLE_ANSWER = load_prompt("messages/service_unavailable_answer.md")
+# thêm Gemini để dịch câu này (sẽ lỗi tiếp) — cùng cơ chế bản dịch tĩnh +
+# langdetect cục bộ như SECURITY_ANSWER_TRANSLATIONS ở trên (xem
+# _service_unavailable_fallback_node), không mặc định tiếng Anh cho người
+# hỏi bằng ngôn ngữ khác nữa.
+SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS: dict[str, str] = load_prompt_dir(
+    "messages/service_unavailable_translations"
+)
+# Hằng số tiếng Anh gốc — vẫn cần giữ lại để nhận diện sentinel này trong
+# lịch sử hội thoại cũ (đã lưu trước khi có bản dịch đa ngôn ngữ) và làm giá
+# trị fallback khi không đoán được ngôn ngữ.
+SERVICE_UNAVAILABLE_ANSWER = SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS["en"]
 
 CONTEXT_DEPENDENT_WORDS = [
     "nó", "điều đó", "vậy còn", "bao nhiêu", "mức phạt này",
@@ -631,18 +639,6 @@ class AskService:
         usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
         return answer, usage
 
-    @staticmethod
-    def _detect_language_offline(text: str) -> str:
-        """Đoán ngôn ngữ bằng thống kê n-gram cục bộ (langdetect), không gọi
-        LLM/mạng — chỉ dùng để chọn bản dịch tĩnh cho nhánh chặn từ khóa cứng
-        (xem _security_fallback_node). Trả "en" nếu không đoán được (vd text
-        toàn số/ký hiệu) hoặc quá ngắn để nhận diện đáng tin cậy.
-        """
-        try:
-            return detect(text)
-        except LangDetectException:
-            return "en"
-
     def _fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "fallback"):
             self._log_node("fallback")
@@ -690,7 +686,7 @@ class AskService:
                 # luận, nên không phá tinh thần "độc lập LLM" của lớp chặn
                 # này, mà cũng không mặc định tiếng Anh cho người hỏi bằng
                 # tiếng Việt/Tây Ban Nha/Pháp/... (hệ thống đa ngôn ngữ).
-                detected = self._detect_language_offline(state.get("question", ""))
+                detected = detect_language_offline(state.get("question", ""))
                 answer = SECURITY_ANSWER_TRANSLATIONS.get(detected, SECURITY_ANSWER_EN)
                 return {
                     "answer": answer,
@@ -710,8 +706,17 @@ class AskService:
     def _service_unavailable_fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "service_unavailable_fallback"):
             self._log_node("service_unavailable_fallback")
+            # Guard vừa fail-closed vì Gemini lỗi/hết quota -> KHÔNG thể gọi
+            # thêm Gemini để dịch câu báo lỗi này (sẽ lỗi tiếp) -> dùng
+            # langdetect cục bộ (không gọi mạng/LLM) để chọn 1 bản dịch tĩnh
+            # đã viết sẵn, cùng cơ chế với _security_fallback_node — người
+            # hỏi bằng tiếng Việt/Nhật/... không còn bị trả lời tiếng Anh nữa.
+            detected = detect_language_offline(state.get("question", ""))
+            answer = SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS.get(
+                detected, SERVICE_UNAVAILABLE_ANSWER
+            )
             return {
-                "answer": SERVICE_UNAVAILABLE_ANSWER,
+                "answer": answer,
                 "citations": [],
                 "status": AskStatus.SERVICE_UNAVAILABLE.value,
                 "token_usage": state.get("token_usage", TokenUsage()),
@@ -781,12 +786,34 @@ class AskService:
         return "\n".join(lines)
 
     def _last_assistant_answer(self, history: list[ChatTurn]) -> str | None:
-        if not history:
-            return None
-        last = history[-1]
-        if last.role != ChatRole.ASSISTANT:
-            return None
-        return last.content
+        """Tìm câu trả lời THẬT gần nhất của assistant, dùng làm input cho
+        yêu cầu định dạng lại ("lập bảng đi", "ngắn gọn hơn"...). Nếu lượt
+        cuối là sentinel lỗi hệ thống (service-unavailable hoặc generation-
+        error, ở BẤT KỲ bản dịch nào trong
+        SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS/GENERATION_ERROR_ANSWER_TRANSLATIONS)
+        — bỏ qua cặp (câu hỏi vừa hỏi, lỗi trả về) đó, lùi tiếp về lượt trả
+        lời thật trước đó. Không làm vậy thì 1 lượt lỗi Gemini thoáng qua sẽ
+        khiến yêu cầu định dạng lại kế tiếp đem chính câu báo lỗi ra định
+        dạng, thay vì câu trả lời pháp lý thật (đã xảy ra thật).
+        """
+        remaining = history
+        while remaining:
+            last = remaining[-1]
+            if last.role != ChatRole.ASSISTANT:
+                return None
+            is_system_error = any(
+                self._matches_sentinel(last.content, translation)
+                for translations in (
+                    SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS,
+                    GENERATION_ERROR_ANSWER_TRANSLATIONS,
+                )
+                for translation in translations.values()
+            )
+            if is_system_error:
+                remaining = remaining[:-2]
+                continue
+            return last.content
+        return None
 
     def _resolve_retrieval_query(
         self, question: str, history_text: str
@@ -841,8 +868,13 @@ class AskService:
         # GenerationService tự bắt exception (Gemini lỗi/hết quota/mất mạng)
         # và trả câu này thay vì raise — cần nhận diện được để không báo
         # nhầm status "answered" cho một lỗi hệ thống, và để FE có thể hiện
-        # nút "Gửi lại" đúng chỗ (xem AskStatus.ERROR).
-        return self._matches_sentinel(answer, GENERATION_ERROR_ANSWER)
+        # nút "Gửi lại" đúng chỗ (xem AskStatus.ERROR). Answer có thể là BẤT
+        # KỲ bản dịch nào (xem GENERATION_ERROR_ANSWER_TRANSLATIONS), không
+        # chỉ bản mặc định.
+        return any(
+            self._matches_sentinel(answer, translation)
+            for translation in GENERATION_ERROR_ANSWER_TRANSLATIONS.values()
+        )
 
     def _extract_cited_indices(self, answer: str) -> list[int]:
         """Trả về các số n trong marker "[[n]]" xuất hiện trong answer, theo
