@@ -4,16 +4,28 @@ from google import genai
 from google.genai import types
 
 from src.core.config import get_settings
-from src.prompts import load_prompt
+from src.prompts import load_prompt, load_prompt_dir
 from src.schemas.token_usage import TokenUsage, usage_from_response
 from src.services.attachment_service import (
     ResolvedAttachment,
     build_multimodal_contents,
 )
+from src.services.language_detection import detect_language_offline
 
 FALLBACK_ANSWER = load_prompt("messages/fallback_answer.md")
 
-GENERATION_ERROR_ANSWER = load_prompt("messages/generation_error.md")
+# Xảy ra đúng lúc gọi Gemini lỗi (mạng/quota/timeout...) nên KHÔNG thể gọi
+# thêm Gemini để dịch câu báo lỗi này (sẽ lỗi tiếp) — bản dịch tĩnh viết sẵn
+# theo mã ISO 639-1 + đoán ngôn ngữ câu hỏi bằng langdetect cục bộ (xem
+# _pick_generation_error_answer), cùng cơ chế với
+# AskService._service_unavailable_fallback_node/_security_fallback_node.
+GENERATION_ERROR_ANSWER_TRANSLATIONS: dict[str, str] = load_prompt_dir(
+    "messages/generation_error_translations"
+)
+# Hằng số gốc — giữ lại để AskService._is_generation_error nhận diện sentinel
+# này trong lịch sử hội thoại cũ (lưu trước khi có bản dịch đa ngôn ngữ) và
+# làm giá trị fallback khi không đoán được ngôn ngữ.
+GENERATION_ERROR_ANSWER = GENERATION_ERROR_ANSWER_TRANSLATIONS["en"]
 
 # Model luôn mở đầu bằng đúng mã này (không dịch, không thêm gì trước nó) khi
 # rơi vào trường hợp "không có dữ liệu liên quan" — code chỉ cần kiểm tra
@@ -100,6 +112,12 @@ class GenerationService:
         # ngay sau khi gọi method tương ứng (single-threaded, không có race).
         self.last_usage = TokenUsage()
 
+    def _pick_generation_error_answer(self, question: str) -> str:
+        detected = detect_language_offline(question)
+        return GENERATION_ERROR_ANSWER_TRANSLATIONS.get(
+            detected, GENERATION_ERROR_ANSWER
+        )
+
     def rewrite_query(self, question: str, history_text: str) -> str:
         self.last_usage = TokenUsage()
         prompt = REWRITE_PROMPT_TEMPLATE.format(
@@ -183,7 +201,7 @@ class GenerationService:
             return response.text
         except Exception as exc:
             print(f"Lỗi generate answer: {exc}")
-            return GENERATION_ERROR_ANSWER
+            return self._pick_generation_error_answer(question)
 
     def translate_fixed_answer(self, text: str, language: str) -> str:
         """Dịch 1 câu fallback cố định (an toàn/ngoài phạm vi/không có dữ
@@ -297,7 +315,7 @@ class GenerationService:
             self.last_usage = usage_from_response(last_usage_metadata)
         except Exception as exc:
             print(f"Lỗi generate answer stream: {exc}")
-            yield GENERATION_ERROR_ANSWER
+            yield self._pick_generation_error_answer(question)
 
     def generate_title_stream(
         self, question: str, answer: str, language: str = "Vietnamese"
@@ -356,7 +374,7 @@ class GenerationService:
             return response.text
         except Exception as exc:
             print(f"Lỗi reformat answer: {exc}")
-            return GENERATION_ERROR_ANSWER
+            return self._pick_generation_error_answer(question)
 
     def reformat_answer_stream(
         self, question: str, previous_answer: str
@@ -386,4 +404,4 @@ class GenerationService:
             self.last_usage = usage_from_response(last_usage_metadata)
         except Exception as exc:
             print(f"Lỗi reformat answer stream: {exc}")
-            yield GENERATION_ERROR_ANSWER
+            yield self._pick_generation_error_answer(question)
