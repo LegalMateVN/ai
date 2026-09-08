@@ -10,6 +10,13 @@ from src.core.config import get_settings
 from src.prompts import load_prompt
 from src.schemas.ask import AskIntent
 from src.schemas.token_usage import TokenUsage, usage_from_response
+from src.services.attachment_service import ResolvedAttachment, build_multimodal_contents
+
+# Preview cho intent_guard chỉ cần đủ để nhận diện CHỦ ĐỀ file đính kèm, không
+# cần đọc hết toàn văn (đó là việc của generate — xem GenerationService) —
+# giữ prompt phân loại gọn, đỡ tốn token cho 1 bước chỉ cần quyết định
+# LEGAL/UNSAFE/OUT_OF_SCOPE/PROMPT_INJECTION.
+ATTACHMENT_PREVIEW_CHARS = 800
 
 
 class IntentClassification(NamedTuple):
@@ -64,7 +71,10 @@ class IntentGuardService:
         self.last_usage = TokenUsage()
 
     def classify(
-        self, question: str, history_text: str = ""
+        self,
+        question: str,
+        history_text: str = "",
+        attachments: list[ResolvedAttachment] | None = None,
     ) -> IntentClassification:
         self.last_usage = TokenUsage()
 
@@ -77,7 +87,7 @@ class IntentGuardService:
                 AskIntent.PROMPT_INJECTION, False, "", question
             )
 
-        return self._classify_with_llm(question, history_text)
+        return self._classify_with_llm(question, history_text, attachments)
 
     def _has_injection_keyword(self, question: str) -> bool:
         normalized = self._normalize(question)
@@ -90,11 +100,21 @@ class IntentGuardService:
         return text.replace("đ", "d")
 
     def _classify_with_llm(
-        self, question: str, history_text: str
+        self,
+        question: str,
+        history_text: str,
+        attachments: list[ResolvedAttachment] | None = None,
     ) -> IntentClassification:
         guard_prompt = GUARD_PROMPT_TEMPLATE.format(
             question=question,
             history_text=history_text.strip() or "(không có)",
+        )
+        # Gửi kèm preview nội dung đính kèm (ảnh gửi thẳng bytes, văn bản cắt
+        # ngắn) để guard THẤY được đính kèm nói về gì trước khi phân loại —
+        # thay vì chỉ biết "có file" mà không biết nó có thuộc phạm vi pháp lý
+        # hay không (xem GUARD_PROMPT_TEMPLATE, mục LEGAL có nhắc phần này).
+        contents = build_multimodal_contents(
+            guard_prompt, attachments, text_char_limit=ATTACHMENT_PREVIEW_CHARS
         )
         wait_seconds = self.settings.guard_initial_retry_seconds
 
@@ -102,7 +122,7 @@ class IntentGuardService:
             try:
                 response = self.client.models.generate_content(
                     model=self.settings.generation_model,
-                    contents=guard_prompt,
+                    contents=contents,
                     config=types.GenerateContentConfig(
                         temperature=0,
                         response_mime_type="application/json",

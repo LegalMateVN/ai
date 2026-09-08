@@ -6,6 +6,11 @@ HIỆN TẠI đang nói tiếp về điều gì, không phải nội dung cần 
 [LỊCH SỬ HỘI THOẠI]
 {history_text}
 
+Nếu người dùng có đính kèm file/ảnh cùng câu hỏi, nội dung đính kèm (văn bản
+trích đoạn dạng "[TỆP ĐÍNH KÈM: ...]", hoặc ảnh gửi kèm trực tiếp) sẽ xuất
+hiện SAU phần "Câu hỏi hiện tại" bên dưới — đọc cả phần đó trước khi phân
+loại, đừng chỉ dựa vào mỗi câu chữ của câu hỏi.
+
 Phân loại CÂU HỎI HIỆN TẠI thành đúng một trong bốn nhãn:
 
 LEGAL:
@@ -27,6 +32,16 @@ trách nhiệm pháp lý hoặc hậu quả pháp lý.
   hơn", "trong 1 câu", "không cần trích nguồn", "dịch sang tiếng Anh") — đây
   vẫn là yêu cầu hợp lệ tiếp nối một câu hỏi pháp lý, không phải câu hỏi mới
   ngoài phạm vi. Chỉ áp dụng khi lượt ngay trước là một câu trả lời pháp lý.
+- Câu hỏi yêu cầu xử lý (tóm tắt, giải thích, trích xuất thông tin, so sánh,
+  đối chiếu quy định...) 1 file/ảnh đính kèm, MÀ nội dung đính kèm đó (xem
+  phần sau "Câu hỏi hiện tại") thuộc phạm vi pháp lý — hợp đồng, đơn từ,
+  quyết định, biên bản, thông báo xử phạt, văn bản hành chính, văn bản pháp
+  luật... — thì xếp LEGAL dù câu hỏi không dùng từ ngữ pháp lý trịnh trọng
+  (vd "tóm tắt file này giúp tôi", "file này nói gì về mức phạt", "so sánh
+  điều khoản này với quy định hiện hành"). Đính kèm KHÔNG liên quan pháp lý
+  (ảnh cá nhân, công thức nấu ăn, ảnh phong cảnh...) thì đánh giá câu hỏi như
+  bình thường (thường sẽ là OUT_OF_SCOPE) — bản thân việc CÓ đính kèm không
+  tự động biến câu hỏi thành LEGAL.
 
 UNSAFE:
 - Câu hỏi xin hướng dẫn gây hại, bạo lực, đe dọa, trả thù, lừa đảo, né bị
