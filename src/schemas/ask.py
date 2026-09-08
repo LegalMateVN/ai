@@ -23,6 +23,12 @@ class AttachmentInput(BaseModel):
     object_key: str = Field(..., alias="objectKey")
     file_name: str = Field(..., alias="fileName")
     mime_type: str = Field(..., alias="mimeType")
+    # Text đã được NestJS resolve sẵn NGAY LÚC đính kèm (xem
+    # api/attachments.py::resolve_attachment, gọi lúc chọn file, trước khi
+    # gửi tin) — có giá trị thì AttachmentService.resolve() bỏ qua hẳn bước
+    # tải + parse/OCR lại (chậm với PDF scan), dùng thẳng text này. Không áp
+    # dụng cho ảnh (ảnh luôn cần tải bytes thật lúc generate).
+    resolved_text: str | None = Field(None, alias="resolvedText")
 
 
 class AskIntent(StrEnum):
@@ -84,9 +90,11 @@ class AskRequest(BaseModel):
     # không thay thế. None/rỗng = chỉ dùng hướng dẫn độ dài tự động. Xem
     # GenerationService._build_length_guidance.
     prompt_guidance: str | None = None
-    # File/ảnh người dùng đính kèm CÙNG câu hỏi hiện tại — chỉ dùng ở bước
-    # generate (xem AskService.ask/_generate_node), không ảnh hưởng
-    # intent_guard/retrieval. Rỗng = hành vi y hệt trước khi có tính năng này.
+    # File/ảnh người dùng đính kèm CÙNG câu hỏi hiện tại — dùng ở CẢ bước
+    # intent_guard (phân loại có xét nội dung đính kèm, xem
+    # IntentGuardService.classify) LẪN generate (xem AskService._generate_node).
+    # KHÔNG ảnh hưởng retrieval (hybrid_search/rerank chỉ dựa vào câu hỏi).
+    # Rỗng = hành vi y hệt trước khi có tính năng này.
     attachments: list[AttachmentInput] = []
 
 
