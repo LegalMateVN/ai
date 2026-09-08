@@ -59,12 +59,12 @@ CONTEXT_DEPENDENT_WORDS = [
     "trường hợp này", "khi đó", "thì sao", "như thế nào",
 ]
 
-# Khớp các dòng "Nguồn: ..." model viết cuối câu trả lời (xem rule #3 trong
-# GENERATION_SYSTEM_PROMPT) để xác định citation nào thực sự được dùng. Các
-# dòng này KHÔNG được hiển thị cho người dùng (xem _strip_nguon_lines) — nguồn
-# trích dẫn giờ hiển thị qua danh sách `citations` có cấu trúc (nút bấm mở
-# tài liệu), tránh lặp lại 2 lần dưới 2 dạng khác nhau.
-NGUON_LINE_RE = re.compile(r"(?im)^[ \t]*Nguồn:\s*(.+)$")
+# Khớp marker "[[n]]" model chèn inline ngay sau câu/mệnh đề dùng TÀI LIỆU n
+# (xem rule #3 trong GENERATION_SYSTEM_PROMPT). Marker này ĐƯỢC hiển thị cho
+# người dùng nguyên văn (không bóc khỏi answer như "Nguồn:" trước đây) — FE
+# tự thay nó bằng 1 số nhỏ bấm được, mở tài liệu tương ứng (xem Citation.index
+# trong schemas/ask.py để biết cách khớp n với đúng citation).
+CITATION_MARKER_RE = re.compile(r"\[\[(\d+)\]\]")
 
 
 class RAGState(TypedDict, total=False):
@@ -176,10 +176,11 @@ class AskService:
         để có thể yield token trả lời ngay khi Gemini sinh ra.
 
         Yield các event dict:
-        - {"type": "chunk", "text": "..."}: từng mảnh text của câu trả lời.
+        - {"type": "chunk", "text": "..."}: từng mảnh text của câu trả lời
+          (đã bao gồm nguyên văn các marker "[[n]]" model chèn inline).
         - {"type": "citations", "citations": [...]}: gửi 1 lần, SAU khi answer
           đã stream xong — chỉ khi đó mới biết chính xác model dùng citation
-          nào qua (các) dòng "Nguồn:" trong answer.
+          nào qua (các) marker "[[n]]" xuất hiện trong answer.
         - {"type": "status", "text": "..."}: cập nhật tiến trình xử lý, hiện
           tại chỉ bắn 1 lần TRƯỚC khi đọc file đính kèm (nếu có) — bước này có
           thể chậm (OCR PDF scan) nên báo trước để FE khỏi hiện màn hình
@@ -247,8 +248,9 @@ class AskService:
                 )
                 # Không tra cứu lại tài liệu -> không có danh sách citation
                 # object mới để gắn kèm (câu trả lời viết lại vẫn có thể tự
-                # chứa dòng "Nguồn:" sao chép từ câu trả lời gốc, chỉ là
-                # không có metadata citation có cấu trúc cho riêng lượt này).
+                # chứa marker "[[n]]" sao chép từ câu trả lời gốc, nhưng
+                # không có citation nào khớp index cho riêng lượt này -> FE
+                # hiện marker dạng số tĩnh, không bấm mở tài liệu được).
                 yield {"type": "citations", "citations": []}
                 yield {
                     "type": "done",
@@ -280,20 +282,17 @@ class AskService:
             self._log_node("generate")
             language = state.get("language", "Vietnamese")
 
-            full_answer = ""  # bản GỐC model viết ra — dùng để phát hiện
-            # marker/lọc citation, phải nguyên "Nguồn:" tiếng Việt, không qua
-            # thay thế. Phải "nhìn trước" đủ len(NO_CONTEXT_MARKER) ký tự đầu
-            # tiên trước khi quyết định forward cho client — nếu forward luôn
-            # từng chunk thô, gặp answer dạng "không có dữ liệu" thì mã đánh
-            # dấu đã lỡ hiện lên màn hình trước khi ta kịp nhận ra và bóc mã
-            # đi. Cùng lúc đó, cần đệm đủ để nhận ra trọn vẹn "Nguồn:" dù nó
-            # bị chia cắt ở ranh giới 2 chunk liên tiếp từ Gemini — dùng chung
-            # 1 buffer cho cả 2 việc.
+            full_answer = ""  # bản GỐC model viết ra, kèm nguyên các marker
+            # "[[n]]" — dùng để lọc citation ở cuối. Marker KHÔNG cần giấu
+            # khỏi client (khác "Nguồn:" trước đây) vì FE tự thay nó bằng số
+            # bấm được ngay trong lúc render, nên chỉ còn 1 việc phải đệm:
+            # "nhìn trước" đủ len(NO_CONTEXT_MARKER) ký tự đầu tiên trước khi
+            # forward cho client — nếu forward luôn từng chunk thô, gặp answer
+            # dạng "không có dữ liệu" thì mã đánh dấu đã lỡ hiện lên màn hình
+            # trước khi ta kịp nhận ra và bóc mã đi.
             checked_marker = False
             is_no_context = False
-            citations_started = False
             display_buffer = ""
-            hold_back = len("Nguồn:") + 4
 
             for text_chunk in self.generator.generate_answer_stream(
                 state["question"],
@@ -306,13 +305,6 @@ class AskService:
                 state.get("attachments"),
             ):
                 full_answer += text_chunk
-
-                # Từ dòng "Nguồn:" đầu tiên trở đi là khối trích dẫn dạng
-                # text — không forward cho client nữa (xem NGUON_LINE_RE ở
-                # trên), chỉ tiếp tục gom full_answer để lọc citation.
-                if citations_started:
-                    continue
-
                 display_buffer += text_chunk
 
                 if not checked_marker:
@@ -325,35 +317,20 @@ class AskService:
                             len(NO_CONTEXT_MARKER) :
                         ].lstrip()
 
-                # Answer "không có dữ liệu" đã tự viết bằng đúng ngôn ngữ đích
-                # rồi (rule #1) và không có dòng "Nguồn:" nào — khỏi cần tìm
-                # thêm gì cho phần còn lại.
-                if not is_no_context:
-                    match = NGUON_LINE_RE.search(display_buffer)
-                    if match:
-                        visible = display_buffer[: match.start()].rstrip("\n")
-                        if visible:
-                            yield {"type": "chunk", "text": visible}
-                        citations_started = True
-                        display_buffer = ""
-                        continue
+                if display_buffer:
+                    yield {"type": "chunk", "text": display_buffer}
+                    display_buffer = ""
 
-                release_len = len(display_buffer) - hold_back
-                if release_len > 0:
-                    yield {"type": "chunk", "text": display_buffer[:release_len]}
-                    display_buffer = display_buffer[release_len:]
-
-            # Flush phần còn giữ lại trong buffer sau khi Gemini đã sinh xong
-            # (không có dòng "Nguồn:" nào xuất hiện, nên chưa từng bị cắt).
+            # Flush phần còn giữ lại trong buffer (case answer ngắn hơn
+            # len(NO_CONTEXT_MARKER), chưa từng qua nhánh forward ở trên).
             if display_buffer:
                 yield {"type": "chunk", "text": display_buffer}
 
             # Chỉ biết chính xác citation nào được dùng sau khi có
             # full_answer — gửi sự kiện "citations" một lần duy nhất ở đây
             # (không gửi sớm bằng top-K trước khi generate, vì lúc đó chưa
-            # biết model thực sự dựa vào tài liệu nào qua (các) dòng
-            # "Nguồn:"). Lọc trên full_answer GỐC (chưa bị cắt phần hiển thị)
-            # vì _filter_used_citations cần "Nguồn:" nguyên văn.
+            # biết model thực sự dựa vào tài liệu nào qua (các) marker
+            # "[[n]]").
             if self._extract_no_context_text(full_answer) is not None:
                 status = AskStatus.NO_CONTEXT.value
                 used_citations: list[Citation] = []
@@ -562,20 +539,18 @@ class AskService:
                     "token_usage": usage,
                 }
 
-            # Luôn ghi đè "citations" bằng tập đã lọc theo dòng "Nguồn:" model
-            # thực sự dùng — không được bỏ qua bước này, nếu không top-K gốc
-            # từ _retrieve_node vẫn còn nguyên trong state và lọt qua im lặng.
+            # Luôn ghi đè "citations" bằng tập đã lọc theo marker "[[n]]"
+            # model thực sự dùng — không được bỏ qua bước này, nếu không
+            # top-K gốc từ _retrieve_node vẫn còn nguyên trong state và lọt
+            # qua im lặng.
             used_citations = self._filter_used_citations(
                 answer, state.get("citations", []), bool(state.get("attachments"))
             )
 
-            # Bỏ (các) dòng "Nguồn:" khỏi phần hiển thị SAU khi đã lọc
-            # citation xong ở trên — _filter_used_citations cần "Nguồn:"
-            # nguyên bản để so khớp đúng.
-            display_answer = self._strip_nguon_lines(answer)
-
+            # Marker "[[n]]" giữ nguyên trong answer hiển thị (khác "Nguồn:"
+            # trước đây phải bóc khỏi text) — FE tự thay nó bằng số bấm được.
             return {
-                "answer": display_answer,
+                "answer": answer,
                 "citations": used_citations,
                 "status": AskStatus.ANSWERED.value,
                 "token_usage": usage,
@@ -602,8 +577,8 @@ class AskService:
 
             # Không có retrieval mới ở lượt này nên không có danh sách
             # citation object để lọc/gắn kèm (câu trả lời viết lại có thể vẫn
-            # tự chứa dòng "Nguồn:" sao chép từ câu trả lời gốc, chỉ là không
-            # có metadata có cấu trúc cho riêng lượt này).
+            # tự chứa marker "[[n]]" sao chép từ câu trả lời gốc, nhưng không
+            # có citation nào khớp index cho riêng lượt này).
             return {
                 "answer": answer,
                 "citations": [],
@@ -634,15 +609,6 @@ class AskService:
             return detect(text)
         except LangDetectException:
             return "en"
-
-    def _strip_nguon_lines(self, text: str) -> str:
-        """Bỏ (các) dòng "Nguồn: ..." khỏi answer hiển thị cho người dùng —
-        nguồn trích dẫn giờ hiển thị qua danh sách `citations` có cấu trúc
-        (nút bấm mở tài liệu), không cần lặp lại dạng text nữa. Gọi SAU khi
-        _filter_used_citations đã dùng bản gốc (còn nguyên "Nguồn:") để lọc.
-        """
-        lines = [line for line in text.split("\n") if not NGUON_LINE_RE.match(line)]
-        return "\n".join(lines).rstrip()
 
     def _fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "fallback"):
@@ -830,24 +796,18 @@ class AskService:
         # nút "Gửi lại" đúng chỗ (xem AskStatus.ERROR).
         return self._matches_sentinel(answer, GENERATION_ERROR_ANSWER)
 
-    def _extract_nguon_text(self, answer: str) -> str:
-        return "\n".join(NGUON_LINE_RE.findall(answer))
-
-    def _is_citation_referenced(self, nguon_text: str, citation: Citation) -> bool:
-        if citation.text and citation.text in nguon_text:
-            return True
-
-        # article là định danh cụ thể nhất nên ưu tiên tuyệt đối khi có — chỉ
-        # rơi về so tên văn bản (định danh chung chung hơn, dễ trùng giữa
-        # nhiều citation cùng văn bản) khi citation không có article để so.
-        value = citation.article or citation.document_title
-        if not value:
-            return False
-
-        # "Điều 1" không được coi là match trong "Điều 10"/"Điều 12" — chặn
-        # bằng cách đòi hỏi ký tự theo sau không phải là 1 chữ số nữa.
-        pattern = re.compile(re.escape(value) + r"(?!\d)")
-        return bool(pattern.search(nguon_text))
+    def _extract_cited_indices(self, answer: str) -> list[int]:
+        """Trả về các số n trong marker "[[n]]" xuất hiện trong answer, theo
+        đúng thứ tự xuất hiện lần đầu, không trùng lặp.
+        """
+        seen: set[int] = set()
+        ordered: list[int] = []
+        for match in CITATION_MARKER_RE.finditer(answer):
+            n = int(match.group(1))
+            if n not in seen:
+                seen.add(n)
+                ordered.append(n)
+        return ordered
 
     def _filter_used_citations(
         self,
@@ -855,34 +815,36 @@ class AskService:
         citations: list[Citation],
         has_attachments: bool = False,
     ) -> list[Citation]:
-        nguon_text = self._extract_nguon_text(answer)
+        cited_indices = self._extract_cited_indices(answer)
 
-        if not nguon_text.strip():
+        if not cited_indices:
             if has_attachments:
                 # KHÁC hẳn nhánh không có đính kèm bên dưới: có đính kèm nghĩa
                 # là câu trả lời HOÀN TOÀN có thể chỉ dựa vào file/ảnh, không
-                # dùng tài liệu tra cứu nào — "không viết Nguồn:" lúc này là
-                # tín hiệu THẬT (đúng theo rule mới trong system.md: không
-                # dùng thì không ghi), không phải model quên ghi. Giữ nguyên
-                # top-K ở đây sẽ hiện citation sai (đã xảy ra thật — xem lịch
-                # sử), nên phải trả rỗng.
+                # dùng tài liệu tra cứu nào — "không có marker [[n]]" lúc này
+                # là tín hiệu THẬT (đúng theo rule mới trong system.md: không
+                # dùng thì không chèn marker), không phải model quên chèn.
+                # Giữ nguyên top-K ở đây sẽ hiện citation sai (đã xảy ra thật
+                # — xem lịch sử), nên phải trả rỗng.
                 if citations:
                     print(
-                        "[citation] Không có dòng 'Nguồn:' và có đính kèm -> "
+                        "[citation] Không có marker '[[n]]' và có đính kèm -> "
                         "coi như câu trả lời không dùng citation nào"
                     )
                 return []
             if citations:
-                print("[citation] Không tìm thấy dòng 'Nguồn:' trong answer, giữ nguyên top-K citations")
+                print("[citation] Không tìm thấy marker '[[n]]' nào trong answer, giữ nguyên top-K citations")
             return citations
 
-        used = [c for c in citations if self._is_citation_referenced(nguon_text, c)]
+        by_index = {c.index: c for c in citations}
+        used = [by_index[n] for n in cited_indices if n in by_index]
 
         if not used:
-            # Có dòng "Nguồn:" nhưng không khớp citation nào đã biết (model
-            # diễn đạt lệch nhãn) — giữ nguyên top-K để không mất citation
-            # hoàn toàn, coi đây là trường hợp cần theo dõi/QA thêm.
-            print("[citation] Dòng 'Nguồn:' không khớp citation nào, giữ nguyên top-K citations")
+            # Có marker nhưng không khớp citation nào đã biết (model tự bịa
+            # số n ngoài phạm vi TÀI LIỆU cung cấp) — giữ nguyên top-K để
+            # không mất citation hoàn toàn, coi đây là trường hợp cần theo
+            # dõi/QA thêm.
+            print("[citation] Marker '[[n]]' không khớp citation nào, giữ nguyên top-K citations")
             return citations
 
         return used
@@ -907,6 +869,7 @@ class AskService:
 
             citations.append(
                 Citation(
+                    index=index,
                     text=label,
                     content=content,
                     document_title=metadata.get("document_title"),
