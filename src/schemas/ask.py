@@ -1,6 +1,6 @@
 from enum import StrEnum
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.schemas.token_usage import TokenUsage
 
@@ -13,6 +13,16 @@ class ChatRole(StrEnum):
 class ChatTurn(BaseModel):
     role: ChatRole
     content: str
+
+
+class AttachmentInput(BaseModel):
+    # object_key trỏ tới file NestJS đã upload sẵn lên Minio (bucket dùng
+    # chung — xem ai/src/services/minio_service.py) — AI service tự tải bytes
+    # bằng key này, không nhận bytes/base64 qua HTTP để tránh phình payload
+    # giữa 2 service (xem AttachmentService.resolve).
+    object_key: str = Field(..., alias="objectKey")
+    file_name: str = Field(..., alias="fileName")
+    mime_type: str = Field(..., alias="mimeType")
 
 
 class AskIntent(StrEnum):
@@ -74,6 +84,10 @@ class AskRequest(BaseModel):
     # không thay thế. None/rỗng = chỉ dùng hướng dẫn độ dài tự động. Xem
     # GenerationService._build_length_guidance.
     prompt_guidance: str | None = None
+    # File/ảnh người dùng đính kèm CÙNG câu hỏi hiện tại — chỉ dùng ở bước
+    # generate (xem AskService.ask/_generate_node), không ảnh hưởng
+    # intent_guard/retrieval. Rỗng = hành vi y hệt trước khi có tính năng này.
+    attachments: list[AttachmentInput] = []
 
 
 class AskResponse(BaseModel):
