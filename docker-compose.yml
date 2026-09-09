@@ -35,7 +35,10 @@ services:
       ELASTICSEARCH_URL: http://elasticsearch:9200
       POSTGRES_HOST: legalai_postgres
       POSTGRES_PORT: "5432"
-      MINIO_ENDPOINT: legalai_minio:9000
+      # Must be the hyphenated container_name from ../fe-be/backend/docker-compose.yml
+      # (not an underscore) — MinIO's S3 request validation rejects "_" in
+      # the Host header with "Invalid Request (invalid hostname)".
+      MINIO_ENDPOINT: legalai-minio:9000
     ports:
       - "8000:8000"
     depends_on:
