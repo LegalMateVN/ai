@@ -1,0 +1,17 @@
+.venv
+__pycache__
+**/__pycache__
+*.pyc
+.pytest_cache
+.git
+.gitignore
+.env
+.env.example
+tmp
+logs
+evals
+tests
+scripts
+README.md
+ai-service-architecture.md
+graph_diagram.mmd
