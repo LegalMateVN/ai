@@ -1,0 +1,36 @@
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	intent_guard(intent_guard)
+	retrieve(retrieve)
+	generate(generate)
+	reformat(reformat)
+	fallback(fallback)
+	safety_fallback(safety_fallback)
+	out_of_scope_fallback(out_of_scope_fallback)
+	security_fallback(security_fallback)
+	service_unavailable_fallback(service_unavailable_fallback)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> intent_guard;
+	intent_guard -. &nbsp;ngoai_pham_vi&nbsp; .-> out_of_scope_fallback;
+	intent_guard -. &nbsp;dinh_dang_lai&nbsp; .-> reformat;
+	intent_guard -. &nbsp;hop_le&nbsp; .-> retrieve;
+	intent_guard -. &nbsp;khong_an_toan&nbsp; .-> safety_fallback;
+	intent_guard -. &nbsp;tan_cong_he_thong&nbsp; .-> security_fallback;
+	intent_guard -. &nbsp;loi_he_thong&nbsp; .-> service_unavailable_fallback;
+	retrieve -. &nbsp;khong_co_du_lieu&nbsp; .-> fallback;
+	retrieve -. &nbsp;co_du_lieu&nbsp; .-> generate;
+	fallback --> __end__;
+	generate --> __end__;
+	out_of_scope_fallback --> __end__;
+	reformat --> __end__;
+	safety_fallback --> __end__;
+	security_fallback --> __end__;
+	service_unavailable_fallback --> __end__;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc
