@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     minio_bucket: str = "legal-documents"
     minio_secure: bool = False
 
-    generation_model: str = "gemini-2.5-flash"
+    generation_model: str = "gemini-3.8-flash"
     generation_temperature: float = 0.3
     chat_history_max_turns: int = 5
 
