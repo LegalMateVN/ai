@@ -7,6 +7,5 @@ tmp/
 # Sinh ra lúc chạy bởi NodeMetricsRecorder/scripts/generate_graph_diagram.py
 # — không phải source, không nên commit (xem src/services/node_metrics_service.py).
 logs/
-graph_diagram.mmd
 .pytest_cache/
 
