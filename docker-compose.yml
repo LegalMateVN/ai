@@ -15,6 +15,41 @@ services:
       - "9200:9200"
     volumes:
       - es_data:/usr/share/elasticsearch/data
+    networks:
+      - legalai_net
+
+  ai-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: legalai_ai_service
+    restart: always
+    env_file:
+      - .env
+    environment:
+      # Override the .env dev defaults (which point at "localhost") so the
+      # container reaches Elasticsearch by its service name on legalai_net,
+      # and Postgres/MinIO by the container names fe-be/backend's
+      # docker-compose.yml gives them on the same shared network — see
+      # ../fe-be/backend/docker-compose.yml.
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      POSTGRES_HOST: legalai_postgres
+      POSTGRES_PORT: "5432"
+      MINIO_ENDPOINT: legalai_minio:9000
+    ports:
+      - "8000:8000"
+    depends_on:
+      - elasticsearch
+    networks:
+      - legalai_net
+
+networks:
+  # external: true — this network is not created by this compose file.
+  # Create it once with `docker network create legalai_net` before starting
+  # either repo's stack; it's what lets this ai-service container and
+  # fe-be's backend/postgres/minio containers reach each other by name.
+  legalai_net:
+    external: true
 
 volumes:
   es_data:
