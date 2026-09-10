@@ -37,48 +37,89 @@ GENERATION_ERROR_ANSWER = GENERATION_ERROR_ANSWER_TRANSLATIONS["en"]
 # ra cho người dùng — xem AskService.ask_stream).
 NO_CONTEXT_MARKER = "<<NO_CONTEXT>>"
 
-# Hệ số quy đổi TOKEN -> TỪ cho tiếng Việt — dùng để dặn model trong prompt
-# nên viết dài cỡ nào, vì model không có cách nào tự đếm token đang sinh ra
-# theo thời gian thực (chỉ "cảm nhận" được số từ, không phải số token — xem
-# _build_length_guidance). Dùng khoảng (không phải 1 số cố định) vì tỉ lệ
-# token/từ thật dao động tuỳ nội dung (thuật ngữ pháp lý dài, số liệu, tên
-# riêng có dấu...); Gemini tách token theo SentencePiece (âm tiết/mảnh từ),
-# không theo từ hoàn chỉnh như tiếng Anh, nên 1 token thường < 1 từ.
-TOKEN_TO_WORD_RATIO_LOW = 0.4
-TOKEN_TO_WORD_RATIO_HIGH = 0.6
+# TỪNG quy đổi ngược từ (max_output_tokens - thinking_budget) — bỏ từ khi đổi
+# sang thinking_budget=-1 (AUTOMATIC, để Gemini tự quyết định suy nghĩ bao
+# nhiêu, không ép trần riêng cho thinking nữa — xem generate_answer). Lý do:
+# đã benchmark thật, thinking_budget=-1 khiến model có thể dùng tới 95%+
+# max_output_tokens cho suy nghĩ với câu hỏi khó, làm công thức trừ ra số âm/
+# vô nghĩa. NestJS giờ gửi thẳng `target_words` (đã gắn cứng theo preset độ
+# dài admin chọn — xem ThinkingLevel.targetWords bên backend), không cần quy
+# đổi từ token nữa.
+#
+# Cũng đã benchmark: chỉ dẫn số từ CỤ THỂ (không phải chỉ dẫn định tính như
+# "ngắn gọn") thực sự điều khiển được độ dài câu trả lời cuối, kể cả khi
+# thinking không bị ép trần — model bám đúng hướng target (lệch ~20-30% dư,
+# luôn hoàn chỉnh, không bị cắt) MIỄN LÀ max_output_tokens đủ rộng (xem
+# ThinkingLevel.maxOutputTokens, đã nâng sàn lên >= 4096 cho mọi mức).
+def _depth_guidance_for_words(target_words: int) -> str:
+    """Câu hướng dẫn ĐỘ SÂU phân tích, chọn tự động theo target_words — nội
+    dung y hệt promptGuidance dev đã viết tay tốt sẵn cho low/medium/high
+    trước đây (xem lịch sử migration ThinkingLevels), nhưng giờ suy ra TỰ
+    ĐỘNG từ 1 số nguyên (targetWords) thay vì admin gõ tay — không mở lại rủi
+    ro tiêm prompt qua text tự do. Cùng mục đích với STYLE_PROMPT_FRAGMENTS
+    (enum cố định) nhưng khác trục: style là VĂN PHONG, đây là ĐỘ SÂU phân
+    tích — 2 trục cộng dồn, không thay thế nhau.
 
-
-def _build_length_guidance(
-    thinking_budget: int,
-    max_output_tokens: int,
-    prompt_guidance: str | None,
-) -> str:
-    """Sinh câu hướng dẫn độ dài + phong cách trả lời, chèn vào
-    GENERATION_SYSTEM_PROMPT. Luôn có phần định lượng (quy đổi từ config
-    token) — không tắt được, vì đây là thứ trực tiếp ngăn câu trả lời bị cắt
-    cụt. `prompt_guidance` (admin tự viết, vd "Suy nghĩ đơn giản, đi thẳng
-    vào trọng tâm") chỉ CỘNG THÊM, không bao giờ thay thế phần định lượng.
-
-    maxOutputTokens là quỹ CHUNG cho cả thinking + câu trả lời — đã kiểm
-    chứng bằng test gọi Gemini API thật (ép thinking_budget=2000 với
-    max_output_tokens=60 ra response.text RỖNG HOÀN TOÀN), KHÔNG PHẢI 2 quỹ
-    cộng dồn riêng biệt. Coi thinking dùng HẾT ngân sách được cấp (trường hợp
-    xấu nhất) để tính ra phần CHẮC CHẮN còn lại cho câu trả lời, thay vì dặn
-    model một con số lớn hơn thực tế nó có thể có.
+    Ngưỡng 200/600 chọn để khớp đúng 3 mức seed sẵn (150/300/1200 từ) — mức
+    mới admin tự thêm sẽ tự rơi vào 1 trong 3 nhóm theo target_words của nó,
+    không cần cấu hình thêm.
     """
-    answer_token_budget = max(max_output_tokens - thinking_budget, 1)
-    words_low = max(round(answer_token_budget * TOKEN_TO_WORD_RATIO_LOW), 1)
-    words_high = max(
-        round(answer_token_budget * TOKEN_TO_WORD_RATIO_HIGH), words_low + 1
+    if target_words <= 200:
+        return (
+            "Suy nghĩ đơn giản, đi thẳng vào trọng tâm — nêu ngay quy định "
+            "pháp luật áp dụng và kết luận, không cần liệt kê ngoại lệ hiếm "
+            "gặp hay phân tích nhiều tình huống phụ."
+        )
+    if target_words <= 600:
+        return (
+            "Cân bằng giữa ngắn gọn và đầy đủ căn cứ — giải thích rõ điều "
+            "khoản áp dụng và lý do, có thể nêu thêm 1-2 ngoại lệ quan trọng "
+            "nếu liên quan trực tiếp đến câu hỏi, không cần đi sâu mọi "
+            "trường hợp hiếm gặp."
+        )
+    return (
+        "Phân tích sâu, đầy đủ nhiều khía cạnh — đối chiếu các điều khoản "
+        "liên quan nếu có, nêu rõ ngoại lệ hoặc trường hợp đặc biệt, giải "
+        "thích lập luận pháp lý dẫn tới kết luận thay vì chỉ nêu kết quả."
     )
+
+
+def _build_length_guidance(target_words: int, style_key: str | None) -> str:
+    """Sinh câu hướng dẫn độ dài + độ sâu phân tích + phong cách trả lời,
+    chèn vào GENERATION_SYSTEM_PROMPT. Luôn có phần định lượng (target_words,
+    dev/admin set sẵn theo preset độ dài) và phần độ sâu (tự suy ra từ cùng
+    target_words, xem _depth_guidance_for_words) — không tắt được. `style_key`
+    (enum cố định, KHÔNG phải text tự do — xem STYLE_PROMPT_FRAGMENTS) chỉ
+    CỘNG THÊM, không bao giờ thay thế 2 phần trên.
+    """
+    words_low = max(round(target_words * 0.8), 1)
+    words_high = max(round(target_words * 1.3), words_low + 1)
 
     guidance = (
         f"Trả lời trong khoảng {words_low}-{words_high} từ, đủ ý, ưu tiên kết "
-        "thúc trọn vẹn thay vì kể lan man."
+        f"thúc trọn vẹn thay vì kể lan man. {_depth_guidance_for_words(target_words)}"
     )
-    if prompt_guidance and prompt_guidance.strip():
-        guidance = f"{guidance} {prompt_guidance.strip()}"
+    style_fragment = STYLE_PROMPT_FRAGMENTS.get(style_key or "neutral", "")
+    if style_fragment:
+        guidance = f"{guidance} {style_fragment}"
     return guidance
+
+
+# Phong cách trả lời — ENUM CỐ ĐỊNH do dev viết (không phải text tự do từ
+# admin) để tránh rủi ro tiêm prompt qua field này (xem thảo luận đổi
+# promptGuidance free-text -> enum). "neutral" cố tình để rỗng — không thêm
+# gì ngoài phần định lượng ở trên.
+STYLE_PROMPT_FRAGMENTS: dict[str, str] = {
+    "neutral": "",
+    "formal": (
+        "Dùng văn phong trang trọng, chuẩn mực, đúng thuật ngữ pháp lý — "
+        "phù hợp văn bản hành chính."
+    ),
+    "friendly": (
+        "Dùng văn phong gần gũi, dễ hiểu — giải thích thuật ngữ pháp lý bằng "
+        "ngôn ngữ đời thường khi có thể, vẫn giữ chính xác về nội dung."
+    ),
+}
 
 
 GENERATION_SYSTEM_PROMPT = load_prompt("generation/system.md")
@@ -151,16 +192,13 @@ class GenerationService:
     def _build_generation_system_prompt(
         self,
         language: str,
-        thinking_budget: int,
-        max_output_tokens: int,
-        prompt_guidance: str | None,
+        target_words: int,
+        style_key: str | None,
     ) -> str:
         return GENERATION_SYSTEM_PROMPT.format(
             language=language,
             no_context_marker=NO_CONTEXT_MARKER,
-            length_guidance=_build_length_guidance(
-                thinking_budget, max_output_tokens, prompt_guidance
-            ),
+            length_guidance=_build_length_guidance(target_words, style_key),
         )
 
     def generate_answer(
@@ -169,9 +207,9 @@ class GenerationService:
         history_text: str,
         reference_text: str,
         language: str = "Vietnamese",
-        thinking_budget: int = 1024,
+        target_words: int = 300,
         max_output_tokens: int = 2048,
-        prompt_guidance: str | None = None,
+        style_key: str | None = None,
         attachments: list[ResolvedAttachment] | None = None,
     ) -> str:
         self.last_usage = TokenUsage()
@@ -188,12 +226,14 @@ class GenerationService:
                 contents=contents,
                 config=types.GenerateContentConfig(
                     system_instruction=self._build_generation_system_prompt(
-                        language, thinking_budget, max_output_tokens, prompt_guidance
+                        language, target_words, style_key
                     ),
                     temperature=self.settings.generation_temperature,
-                    thinking_config=types.ThinkingConfig(
-                        thinking_budget=thinking_budget
-                    ),
+                    # AUTOMATIC — không ép trần riêng cho thinking nữa, xem
+                    # comment ở _build_length_guidance. max_output_tokens vẫn
+                    # là trần AN TOÀN duy nhất, phải đủ rộng (>= 4096, xem
+                    # ThinkingLevel bên backend) để không bị cắt cụt.
+                    thinking_config=types.ThinkingConfig(thinking_budget=-1),
                     max_output_tokens=max_output_tokens,
                 ),
             )
@@ -276,9 +316,9 @@ class GenerationService:
         history_text: str,
         reference_text: str,
         language: str = "Vietnamese",
-        thinking_budget: int = 1024,
+        target_words: int = 300,
         max_output_tokens: int = 2048,
-        prompt_guidance: str | None = None,
+        style_key: str | None = None,
         attachments: list[ResolvedAttachment] | None = None,
     ) -> Iterator[str]:
         self.last_usage = TokenUsage()
@@ -295,12 +335,11 @@ class GenerationService:
                 contents=contents,
                 config=types.GenerateContentConfig(
                     system_instruction=self._build_generation_system_prompt(
-                        language, thinking_budget, max_output_tokens, prompt_guidance
+                        language, target_words, style_key
                     ),
                     temperature=self.settings.generation_temperature,
-                    thinking_config=types.ThinkingConfig(
-                        thinking_budget=thinking_budget
-                    ),
+                    # AUTOMATIC — xem comment ở generate_answer.
+                    thinking_config=types.ThinkingConfig(thinking_budget=-1),
                     max_output_tokens=max_output_tokens,
                 ),
             )

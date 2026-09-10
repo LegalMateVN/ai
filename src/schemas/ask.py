@@ -72,24 +72,25 @@ class Citation(BaseModel):
 class AskRequest(BaseModel):
     question: str
     history: list[ChatTurn] = []
-    # Trần token cho bước "suy nghĩ" nội bộ của Gemini (thinking_config.
-    # thinking_budget) — NestJS tự resolve số này từ bảng ThinkingLevels
-    # (admin CRUD được) rồi gửi thẳng xuống đây; AI service không còn biết
-    # khái niệm "level" nào cả, chỉ nhận đúng 1 số nguyên. 0 = tắt thinking.
-    thinking_budget: int = 1024
-    # Trần TỔNG token cho 1 lượt (max_output_tokens) — thinking_budget và câu
-    # trả lời hiển thị CÙNG CHIA SẺ quỹ này (đã kiểm chứng bằng test gọi
-    # Gemini API thật: ép thinking_budget=2000 với max_output_tokens=60 ra
-    # response rỗng hoàn toàn — KHÔNG PHẢI 2 quỹ cộng dồn riêng biệt như tưởng
-    # ban đầu). KHÔNG tính prompt_tokens — phần đó do nội dung tài liệu/lịch
-    # sử quyết định, không có cách nào "giới hạn" nó qua tham số API.
+    # Số từ mục tiêu cho câu trả lời — gắn theo preset độ dài admin chọn
+    # (ThinkingLevel.targetWords bên backend), dùng để build câu hướng dẫn độ
+    # dài (xem GenerationService._build_length_guidance). KHÔNG còn quy đổi
+    # từ token nữa — xem max_output_tokens bên dưới.
+    target_words: int = 300
+    # Trần TỔNG token AN TOÀN cho 1 lượt (max_output_tokens) — thinking_config
+    # dùng AUTOMATIC (thinking_budget=-1, để Gemini tự quyết định suy nghĩ
+    # bao nhiêu, không ép trần riêng nữa — đã benchmark thật: ép trần cứng dễ
+    # khiến model bị cắt suy nghĩ giữa chừng). max_output_tokens vẫn là trần
+    # DUY NHẤT, và là thứ NGĂN câu trả lời bị cắt cụt khi thinking dùng nhiều
+    # — phải đủ rộng (xem ThinkingLevel.maxOutputTokens, sàn tối thiểu 4096).
+    # KHÔNG tính prompt_tokens — phần đó do nội dung tài liệu/lịch sử quyết
+    # định, không có cách nào "giới hạn" nó qua tham số API.
     max_output_tokens: int = 2048
-    # Hướng dẫn phong cách trả lời admin tự viết cho mức đang chọn (vd "Suy
-    # nghĩ đơn giản, đi thẳng vào trọng tâm") — LUÔN được ghép THÊM vào hướng
-    # dẫn độ dài tự động quy đổi từ (max_output_tokens - thinking_budget),
-    # không thay thế. None/rỗng = chỉ dùng hướng dẫn độ dài tự động. Xem
-    # GenerationService._build_length_guidance.
-    prompt_guidance: str | None = None
+    # Phong cách trả lời — ENUM CỐ ĐỊNH ("neutral"/"formal"/"friendly", xem
+    # GenerationService.STYLE_PROMPT_FRAGMENTS), KHÔNG PHẢI text tự do như
+    # trước (rủi ro tiêm prompt qua field admin tự viết). LUÔN được ghép
+    # THÊM vào hướng dẫn độ dài tự động, không thay thế. None = "neutral".
+    style_key: str | None = None
     # File/ảnh người dùng đính kèm CÙNG câu hỏi hiện tại — dùng ở CẢ bước
     # intent_guard (phân loại có xét nội dung đính kèm, xem
     # IntentGuardService.classify) LẪN generate (xem AskService._generate_node).
