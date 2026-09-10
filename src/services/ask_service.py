@@ -83,16 +83,19 @@ class RAGState(TypedDict, total=False):
     question: str
     history: list[ChatTurn]
     history_text: str
-    # Trần token cho bước "suy nghĩ" nội bộ + trần TỔNG token cho 1 lượt của
-    # Gemini ở _generate_node — NestJS tự resolve từ bảng ThinkingLevels
-    # (admin CRUD được) rồi gửi thẳng xuống, AI service không còn biết khái
-    # niệm "level" nào cả. Không ảnh hưởng các lệnh gọi Gemini phụ khác
-    # (intent_guard, rewrite, title...).
-    thinking_budget: int
+    # Số từ mục tiêu cho câu trả lời (gắn theo preset độ dài admin chọn — xem
+    # ThinkingLevel.targetWords bên backend) + trần TỔNG token AN TOÀN cho 1
+    # lượt của Gemini ở _generate_node (thinking_config luôn AUTOMATIC —
+    # thinking_budget=-1, không ép trần riêng nữa, xem
+    # GenerationService.generate_answer). NestJS tự resolve từ bảng
+    # ThinkingLevels (admin CRUD được) rồi gửi thẳng xuống, AI service không
+    # còn biết khái niệm "level" nào cả. Không ảnh hưởng các lệnh gọi Gemini
+    # phụ khác (intent_guard, rewrite, title...).
+    target_words: int
     max_output_tokens: int
-    # Hướng dẫn phong cách trả lời admin tự viết cho mức đang chọn (optional)
-    # — xem GenerationService._build_length_guidance.
-    prompt_guidance: str | None
+    # Phong cách trả lời — ENUM cố định (xem
+    # GenerationService.STYLE_PROMPT_FRAGMENTS), KHÔNG phải text tự do.
+    style_key: str | None
     # File/ảnh đính kèm CÙNG câu hỏi hiện tại, đã tải bytes từ Minio + trích
     # text sẵn (xem AttachmentService.resolve) — chỉ _generate_node dùng tới,
     # không ảnh hưởng intent_guard/retrieval.
@@ -141,9 +144,9 @@ class AskService:
         self,
         question: str,
         history: list[ChatTurn],
-        thinking_budget: int = 1024,
+        target_words: int = 300,
         max_output_tokens: int = 2048,
-        prompt_guidance: str | None = None,
+        style_key: str | None = None,
         attachments: list[AttachmentInput] | None = None,
     ) -> AskResponse:
         initial_state: RAGState = {
@@ -151,9 +154,9 @@ class AskService:
             "question": question,
             "history": history,
             "history_text": self._format_history(history),
-            "thinking_budget": thinking_budget,
+            "target_words": target_words,
             "max_output_tokens": max_output_tokens,
-            "prompt_guidance": prompt_guidance,
+            "style_key": style_key,
             # Resolve MỘT LẦN ở đây (tải bytes từ Minio + parse), không phải
             # 1 node riêng trong graph — chỉ chạy đúng 1 lần mỗi request nên
             # không cần thêm node/edge chỉ để làm việc này.
@@ -174,9 +177,9 @@ class AskService:
         self,
         question: str,
         history: list[ChatTurn],
-        thinking_budget: int = 1024,
+        target_words: int = 300,
         max_output_tokens: int = 2048,
-        prompt_guidance: str | None = None,
+        style_key: str | None = None,
         attachments: list[AttachmentInput] | None = None,
     ) -> Iterator[dict]:
         """Biến thể streaming của ask(): tái dùng đúng các node method của
@@ -200,9 +203,9 @@ class AskService:
             "question": question,
             "history": history,
             "history_text": self._format_history(history),
-            "thinking_budget": thinking_budget,
+            "target_words": target_words,
             "max_output_tokens": max_output_tokens,
-            "prompt_guidance": prompt_guidance,
+            "style_key": style_key,
         }
 
         if attachments:
@@ -315,9 +318,9 @@ class AskService:
                 state["history_text"],
                 state["reference_text"],
                 language,
-                state["thinking_budget"],
+                state["target_words"],
                 state["max_output_tokens"],
-                state.get("prompt_guidance"),
+                state.get("style_key"),
                 state.get("attachments"),
             ):
                 full_answer += text_chunk
@@ -547,9 +550,9 @@ class AskService:
                 state["history_text"],
                 state["reference_text"],
                 state.get("language", "Vietnamese"),
-                state["thinking_budget"],
+                state["target_words"],
                 state["max_output_tokens"],
-                state.get("prompt_guidance"),
+                state.get("style_key"),
                 state.get("attachments"),
             )
             usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
