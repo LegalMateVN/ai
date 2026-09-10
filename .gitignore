@@ -4,6 +4,12 @@ __pycache__/
 *.py[cod]
 tmp/
 
+# Service Account key dùng cho Vertex AI/Gemini Enterprise Agent Platform
+# (xem GCP_KEY_HOST_PATH trong docker-compose.yml) — secret, KHÔNG commit dù
+# đặt tên gì hay ở đâu trong thư mục này. Repo Python thuần, không có
+# package.json nào cần loại trừ.
+*.json
+
 # Sinh ra lúc chạy bởi NodeMetricsRecorder/scripts/generate_graph_diagram.py
 # — không phải source, không nên commit (xem src/services/node_metrics_service.py).
 logs/

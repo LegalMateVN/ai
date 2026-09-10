@@ -2,6 +2,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
+from src.core.gemini_provider import GeminiProvider
 from src.schemas.token_usage import TokenUsage
 
 
@@ -97,6 +98,11 @@ class AskRequest(BaseModel):
     # KHÔNG ảnh hưởng retrieval (hybrid_search/rerank chỉ dựa vào câu hỏi).
     # Rỗng = hành vi y hệt trước khi có tính năng này.
     attachments: list[AttachmentInput] = []
+    # Kênh gọi Gemini (AI Studio API key hay Vertex AI/GCP credit) — NestJS
+    # resolve từ bảng GeminiProviderSettings (admin đổi live) rồi gửi kèm mỗi
+    # request. None = dùng default_gemini_provider tĩnh của AI service (xem
+    # src/core/config.py), chỉ xảy ra với caller cũ chưa gửi field này.
+    gemini_provider: GeminiProvider | None = None
 
 
 class AskResponse(BaseModel):

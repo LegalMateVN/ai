@@ -1,9 +1,10 @@
 from typing import Iterator
 
-from google import genai
 from google.genai import types
 
 from src.core.config import get_settings
+from src.core.gemini_provider import GeminiProvider
+from src.core.genai_client import build_genai_client
 from src.prompts import load_prompt, load_prompt_dir
 from src.schemas.token_usage import TokenUsage, usage_from_response
 from src.services.attachment_service import (
@@ -60,9 +61,17 @@ def _depth_guidance_for_words(target_words: int) -> str:
     (enum cố định) nhưng khác trục: style là VĂN PHONG, đây là ĐỘ SÂU phân
     tích — 2 trục cộng dồn, không thay thế nhau.
 
-    Ngưỡng 200/600 chọn để khớp đúng 3 mức seed sẵn (150/300/1200 từ) — mức
-    mới admin tự thêm sẽ tự rơi vào 1 trong 3 nhóm theo target_words của nó,
-    không cần cấu hình thêm.
+    Ngưỡng 200/600 GIỮ NGUYÊN như bản gốc (khớp đúng 3 mức seed sẵn cũ:
+    150/300/1200 từ) — không đụng vào 2 nhánh đầu vì đã benchmark thật từ
+    trước. Chỉ thêm 1 ngưỡng mới 900 (xem preset "Chuyên sâu" —
+    frontend/app/admin/(protected)/thinking-levels/page.tsx) để tách nó khỏi
+    nhánh cuối (>600, trước đây dùng chung cho cả 900 lẫn 1200) — mục tiêu
+    giảm mức độ "đối chiếu toàn diện" yêu cầu ở 900 từ so với 1200, qua đó hạ
+    bớt lượng thinking tự động Gemini dùng (đã benchmark thật: câu hỏi 1200
+    từ từng ghi nhận thinking ăn 15728/16384 token — 96% trần cũ, gây đứt
+    đoạn câu trả lời mức "Cao"/1200 — xem finish_reason=MAX_TOKENS trong log
+    thực tế). Mức nào admin tự thêm ngoài 5 preset chuẩn vẫn tự rơi đúng 1
+    trong 4 nhóm theo target_words của nó, không cần cấu hình thêm.
     """
     if target_words <= 200:
         return (
@@ -76,6 +85,15 @@ def _depth_guidance_for_words(target_words: int) -> str:
             "khoản áp dụng và lý do, có thể nêu thêm 1-2 ngoại lệ quan trọng "
             "nếu liên quan trực tiếp đến câu hỏi, không cần đi sâu mọi "
             "trường hợp hiếm gặp."
+        )
+    if target_words <= 900:
+        return (
+            "Phân tích khá đầy đủ, tập trung vào các điều khoản áp dụng "
+            "trực tiếp — có thể đối chiếu thêm 1-2 điều khoản liên quan "
+            "hoặc ngoại lệ quan trọng nếu thực sự cần thiết cho câu hỏi, "
+            "giải thích ngắn gọn lập luận dẫn tới kết luận, KHÔNG cần rà "
+            "soát toàn diện mọi điều khoản liên quan hay mọi trường hợp đặc "
+            "biệt hiếm gặp."
         )
     return (
         "Phân tích sâu, đầy đủ nhiều khía cạnh — đối chiếu các điều khoản "
@@ -146,12 +164,28 @@ REFORMAT_PROMPT_TEMPLATE = load_prompt("generation/reformat.md")
 
 
 class GenerationService:
-    def __init__(self) -> None:
+    def __init__(self, provider: GeminiProvider | None = None) -> None:
         self.settings = get_settings()
-        self.client = genai.Client(api_key=self.settings.gemini_api_key)
+        self.client = build_genai_client(
+            self.settings, provider or self.settings.default_gemini_provider
+        )
         # Usage của lệnh gọi Gemini gần nhất trên instance này — caller đọc
         # ngay sau khi gọi method tương ứng (single-threaded, không có race).
         self.last_usage = TokenUsage()
+
+    def _log_finish_reason(self, node: str, candidates) -> None:
+        """Ghi lại lý do Gemini dừng sinh chữ (finish_reason) cho node — CHỈ
+        quan sát (print), không đổi hành vi/lưu DB. Dùng để phân biệt câu trả
+        lời bị cắt vì hết max_output_tokens (finish_reason=MAX_TOKENS) với các
+        lý do khác (SAFETY, RECITATION, model tự dừng=STOP...) — token_usage
+        hiện có không phân biệt được các trường hợp này (vd đã thấy thật: câu
+        trả lời mức Thấp bị cắt dù answer_tokens còn cách xa trần).
+        """
+        try:
+            finish_reason = candidates[0].finish_reason
+        except (IndexError, TypeError, AttributeError):
+            finish_reason = None
+        print(f"[{node}] finish_reason={finish_reason}")
 
     def _pick_generation_error_answer(self, question: str) -> str:
         detected = detect_language_offline(question)
@@ -237,6 +271,7 @@ class GenerationService:
                     max_output_tokens=max_output_tokens,
                 ),
             )
+            self._log_finish_reason("generate_answer", response.candidates)
             self.last_usage = usage_from_response(response.usage_metadata)
             return response.text
         except Exception as exc:
@@ -345,12 +380,17 @@ class GenerationService:
             )
             # Gemini gửi usage_metadata TÍCH LŨY trên mỗi chunk (không phải
             # delta) — chunk cuối cùng có usage_metadata là số liệu đầy đủ.
+            # finish_reason tương tự — chỉ chunk cuối mới có giá trị thật.
             last_usage_metadata = None
+            last_candidates = None
             for chunk in stream:
                 if chunk.usage_metadata is not None:
                     last_usage_metadata = chunk.usage_metadata
+                if chunk.candidates:
+                    last_candidates = chunk.candidates
                 if chunk.text:
                     yield chunk.text
+            self._log_finish_reason("generate_answer_stream", last_candidates)
             self.last_usage = usage_from_response(last_usage_metadata)
         except Exception as exc:
             print(f"Lỗi generate answer stream: {exc}")
