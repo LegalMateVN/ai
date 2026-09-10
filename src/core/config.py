@@ -2,6 +2,8 @@ from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from src.core.gemini_provider import GeminiProvider
+
 
 class Settings(BaseSettings):
     app_name: str = "LegalAI AI Service"
@@ -14,7 +16,21 @@ class Settings(BaseSettings):
     tesseract_cmd: str | None = None
     poppler_path: str | None = None
 
-    gemini_api_key: str
+    # Bắt buộc khi có request dùng provider AI_STUDIO (mặc định). Provider
+    # VERTEX_AI không cần key này — xác thực bằng ADC (gcloud auth
+    # application-default login) hoặc GOOGLE_APPLICATION_CREDENTIALS — xem
+    # build_genai_client (src/core/genai_client.py).
+    gemini_api_key: str | None = None
+    # Provider dùng khi caller (NestJS) không gửi field gemini_provider —
+    # bảo toàn hành vi cũ cho các request/script chưa cập nhật. NestJS resolve
+    # provider thật từ bảng GeminiProviderSettings (admin đổi live, không cần
+    # redeploy AI service) rồi gửi kèm mỗi request /ask, /titles — xem
+    # AskRequest.gemini_provider, GenerateTitleRequest.gemini_provider.
+    default_gemini_provider: GeminiProvider = GeminiProvider.AI_STUDIO
+    # Chỉ cần khi có request dùng provider VERTEX_AI — project đã bật Vertex
+    # AI API + xác thực ADC trên máy/server chạy service này.
+    gcp_project_id: str | None = None
+    gcp_location: str = "us-central1"
     embedding_model: str = "gemini-embedding-001"
     embedding_dimensions: int = 768
     embedding_max_retries: int = 5

@@ -1,103 +1,107 @@
 """Test _build_length_guidance (generation_service.py) — hướng dẫn độ dài
-tự động quy đổi từ (max_output_tokens - thinking_budget), CỘNG THÊM
-promptGuidance admin tự viết (không thay thế).
+dựa trực tiếp trên `target_words` (số từ mục tiêu, gắn theo preset độ dài
+admin chọn — xem ThinkingLevel.targetWords bên backend), CỘNG THÊM đoạn
+phong cách cố định theo `style_key` enum (không thay thế).
 
-Cả 2 phải luôn nhất quán với sự thật đã kiểm chứng bằng test gọi Gemini API
-thật: max_output_tokens là quỹ CHUNG cho thinking + câu trả lời, nên phần
-CHẮC CHẮN còn lại cho câu trả lời là (max_output_tokens - thinking_budget),
-không phải max_output_tokens một mình — nếu ai lỡ sửa công thức quay lại
-kiểu cũ (dùng nguyên max_output_tokens), test dưới đây sẽ bắt được ngay.
+Đã bỏ hẳn việc quy đổi từ (max_output_tokens - thinking_budget) — thinking
+giờ dùng AUTOMATIC (thinking_budget=-1, xem generate_answer), không còn
+thinking_budget cụ thể để trừ ra nữa. Đã benchmark thật: ép trần cứng cho
+thinking dễ khiến model bị cắt suy nghĩ giữa chừng hơn là để tự động + trần
+max_output_tokens đủ rộng.
 
 Dùng dummy_settings_env (xem conftest.py) cho phần test qua GenerationService
 — KHÔNG cần key Gemini thật, dùng fake client như các test token-limit khác.
 """
 
 from src.services.generation_service import (
+    STYLE_PROMPT_FRAGMENTS,
     GenerationService,
     _build_length_guidance,
+    _depth_guidance_for_words,
 )
 
 
-def test_length_guidance_uses_remaining_budget_after_thinking():
-    # thinking_budget=1024, max_output_tokens=2048 -> còn lại 1024 cho answer
-    guidance = _build_length_guidance(
-        thinking_budget=1024, max_output_tokens=2048, prompt_guidance=None
+def test_depth_guidance_picks_concise_for_low_target_words():
+    guidance = _depth_guidance_for_words(150)
+
+    assert "đi thẳng vào trọng tâm" in guidance
+
+
+def test_depth_guidance_picks_balanced_for_medium_target_words():
+    guidance = _depth_guidance_for_words(300)
+
+    assert "Cân bằng giữa ngắn gọn" in guidance
+
+
+def test_depth_guidance_picks_deep_for_high_target_words():
+    guidance = _depth_guidance_for_words(1200)
+
+    assert "Phân tích sâu" in guidance
+
+
+def test_length_guidance_includes_depth_guidance():
+    guidance_low = _build_length_guidance(target_words=150, style_key=None)
+    guidance_high = _build_length_guidance(target_words=1200, style_key=None)
+
+    assert "đi thẳng vào trọng tâm" in guidance_low
+    assert "Phân tích sâu" in guidance_high
+    # 2 mức khác targetWords -> câu hướng dẫn phải khác nhau (không chỉ khác
+    # số từ, còn khác cả phần độ sâu).
+    assert guidance_low != guidance_high
+
+
+def test_length_guidance_scales_with_target_words():
+    guidance_small = _build_length_guidance(target_words=150, style_key=None)
+    guidance_big = _build_length_guidance(target_words=1200, style_key=None)
+
+    assert guidance_small != guidance_big
+
+
+def test_length_guidance_range_brackets_target_words():
+    # words_low = round(300*0.8) = 240, words_high = round(300*1.3) = 390 —
+    # khớp đúng benchmark thật (model thường vượt nhẹ target, không thiếu).
+    guidance = _build_length_guidance(target_words=300, style_key=None)
+
+    assert "240-390 từ" in guidance
+
+
+def test_length_guidance_neutral_style_has_no_extra_text():
+    guidance_none = _build_length_guidance(target_words=300, style_key=None)
+    guidance_neutral = _build_length_guidance(
+        target_words=300, style_key="neutral"
     )
 
-    # Không được dựa trên nguyên max_output_tokens (2048) — nếu công thức
-    # sai quay lại kiểu cũ, khoảng từ sẽ lớn hơn hẳn khoảng đúng dựa trên
-    # phần còn lại (1024). Range đúng: round(1024*0.4)=410 .. round(1024*0.6)=614.
-    assert "410-614 từ" in guidance
+    assert guidance_none == guidance_neutral
+    for fragment in STYLE_PROMPT_FRAGMENTS.values():
+        if fragment:
+            assert fragment not in guidance_none
 
 
-def test_length_guidance_scales_with_remaining_budget_not_raw_max_output():
-    # Cùng max_output_tokens=4096, nhưng thinking_budget khác nhau -> phần
-    # còn lại cho answer khác nhau -> khoảng từ PHẢI khác nhau. Nếu công
-    # thức chỉ dựa trên max_output_tokens (bỏ qua thinking_budget), 2 câu
-    # hướng dẫn này sẽ giống hệt nhau — test này bắt đúng lỗi đó.
-    guidance_low_thinking = _build_length_guidance(
-        thinking_budget=0, max_output_tokens=4096, prompt_guidance=None
-    )
-    guidance_high_thinking = _build_length_guidance(
-        thinking_budget=3000, max_output_tokens=4096, prompt_guidance=None
-    )
+def test_length_guidance_appends_formal_style_fragment():
+    guidance = _build_length_guidance(target_words=300, style_key="formal")
 
-    assert guidance_low_thinking != guidance_high_thinking
-
-
-def test_length_guidance_appends_custom_prompt_guidance():
-    guidance = _build_length_guidance(
-        thinking_budget=256,
-        max_output_tokens=1024,
-        prompt_guidance="Suy nghĩ đơn giản, đi thẳng vào trọng tâm.",
-    )
-
-    assert "Suy nghĩ đơn giản, đi thẳng vào trọng tâm." in guidance
-    # Phần định lượng (số từ) vẫn phải còn — promptGuidance CỘNG THÊM chứ
-    # không thay thế.
+    assert STYLE_PROMPT_FRAGMENTS["formal"] in guidance
+    # Phần định lượng (số từ) vẫn phải còn — style CỘNG THÊM chứ không
+    # thay thế.
     assert "từ" in guidance
 
 
-def test_length_guidance_without_custom_guidance_has_no_extra_text():
-    guidance = _build_length_guidance(
-        thinking_budget=256, max_output_tokens=1024, prompt_guidance=None
-    )
+def test_length_guidance_appends_friendly_style_fragment():
+    guidance = _build_length_guidance(target_words=300, style_key="friendly")
 
-    assert "Suy nghĩ" not in guidance
+    assert STYLE_PROMPT_FRAGMENTS["friendly"] in guidance
 
 
-def test_length_guidance_ignores_blank_custom_guidance():
-    guidance_none = _build_length_guidance(
-        thinking_budget=256, max_output_tokens=1024, prompt_guidance=None
-    )
-    guidance_blank = _build_length_guidance(
-        thinking_budget=256, max_output_tokens=1024, prompt_guidance="   "
-    )
-
-    assert guidance_none == guidance_blank
-
-
-def test_length_guidance_stays_valid_when_thinking_budget_exceeds_max_output():
-    # Trần chặn ở backend (assertValidTokenBudget) không cho phép cấu hình
-    # này lọt qua admin panel, nhưng AI service tự nó vẫn phải trả về hướng
-    # dẫn hợp lệ (không âm/không rỗng) nếu lỡ nhận giá trị bất thường —
-    # phòng thủ ở tầng thấp nhất, không phụ thuộc validation tầng trên.
-    guidance = _build_length_guidance(
-        thinking_budget=5000, max_output_tokens=4096, prompt_guidance=None
-    )
+def test_length_guidance_unknown_style_key_falls_back_to_neutral():
+    # style_key lạ/hỏng (dữ liệu cũ, bug FE...) không được làm crash cả câu
+    # trả lời — coi như neutral, chỉ mất phần phong cách, không mất phần
+    # định lượng.
+    guidance = _build_length_guidance(target_words=300, style_key="nonsense")
 
     assert "từ" in guidance
-
-
-def test_length_guidance_generic_for_arbitrary_max_output_tokens():
-    # Giá trị "lạ" không khớp bất kỳ mức low/medium/high nào đang seed sẵn —
-    # khẳng định công thức là hàm thuần f(thinking_budget, max_output_tokens),
-    # không tra bảng theo tên/id mức cụ thể nào.
-    guidance = _build_length_guidance(
-        thinking_budget=777, max_output_tokens=9999, prompt_guidance=None
-    )
-
-    assert "từ" in guidance
+    for fragment in STYLE_PROMPT_FRAGMENTS.values():
+        if fragment:
+            assert fragment not in guidance
 
 
 class _FakeUsageMetadata:
@@ -143,13 +147,13 @@ def test_generate_answer_injects_length_guidance_into_system_instruction(
         history_text="",
         reference_text="",
         language="Vietnamese",
-        thinking_budget=256,
-        max_output_tokens=1024,
-        prompt_guidance="Suy nghĩ đơn giản.",
+        target_words=150,
+        max_output_tokens=4096,
+        style_key="formal",
     )
 
     config = service.client.models.last_kwargs["config"]
-    assert "Suy nghĩ đơn giản." in config.system_instruction
+    assert STYLE_PROMPT_FRAGMENTS["formal"] in config.system_instruction
     assert "từ" in config.system_instruction
 
 
@@ -165,17 +169,17 @@ def test_generate_answer_stream_injects_length_guidance_into_system_instruction(
             history_text="",
             reference_text="",
             language="Vietnamese",
-            thinking_budget=1024,
-            max_output_tokens=8192,
-            prompt_guidance="Phân tích sâu, đầy đủ.",
+            target_words=1200,
+            max_output_tokens=32768,
+            style_key="friendly",
         )
     )
 
     config = service.client.models.last_kwargs["config"]
-    assert "Phân tích sâu, đầy đủ." in config.system_instruction
+    assert STYLE_PROMPT_FRAGMENTS["friendly"] in config.system_instruction
 
 
-def test_generate_answer_without_prompt_guidance_still_has_length_guidance(
+def test_generate_answer_without_style_key_still_has_length_guidance(
     dummy_settings_env,
 ):
     service = GenerationService()
@@ -185,9 +189,31 @@ def test_generate_answer_without_prompt_guidance_still_has_length_guidance(
         question="câu hỏi",
         history_text="",
         reference_text="",
-        thinking_budget=256,
-        max_output_tokens=1024,
+        target_words=150,
+        max_output_tokens=4096,
     )
 
     config = service.client.models.last_kwargs["config"]
     assert "từ" in config.system_instruction
+
+
+def test_generate_answer_always_uses_automatic_thinking_budget(
+    dummy_settings_env,
+):
+    # Bug đã benchmark thật: ép thinking_budget cụ thể (kể cả tỉ lệ "an
+    # toàn") dễ khiến model bị cắt suy nghĩ giữa chừng hơn AUTOMATIC (-1) +
+    # max_output_tokens đủ rộng — node generate chính LUÔN phải dùng -1,
+    # không phụ thuộc input nào.
+    service = GenerationService()
+    service.client = _FakeClient("câu trả lời")
+
+    service.generate_answer(
+        question="câu hỏi",
+        history_text="",
+        reference_text="",
+        target_words=150,
+        max_output_tokens=4096,
+    )
+
+    config = service.client.models.last_kwargs["config"]
+    assert config.thinking_config.thinking_budget == -1

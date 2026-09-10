@@ -3,10 +3,11 @@ import time
 import unicodedata
 from typing import NamedTuple
 
-from google import genai
 from google.genai import types
 
 from src.core.config import get_settings
+from src.core.gemini_provider import GeminiProvider
+from src.core.genai_client import build_genai_client
 from src.prompts import load_prompt
 from src.schemas.ask import AskIntent
 from src.schemas.token_usage import TokenUsage, usage_from_response
@@ -73,9 +74,11 @@ GUARD_PROMPT_TEMPLATE = load_prompt("intent_guard/guard.md")
 
 
 class IntentGuardService:
-    def __init__(self) -> None:
+    def __init__(self, provider: GeminiProvider | None = None) -> None:
         self.settings = get_settings()
-        self.client = genai.Client(api_key=self.settings.gemini_api_key)
+        self.client = build_genai_client(
+            self.settings, provider or self.settings.default_gemini_provider
+        )
         self.last_usage = TokenUsage()
 
     def classify(
