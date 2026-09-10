@@ -62,12 +62,30 @@ OUT_OF_SCOPE:
 - Câu hỏi an toàn nhưng không liên quan đến pháp luật, không cần tra cứu văn
   bản luật, và cũng không phải yêu cầu định dạng lại câu trả lời pháp lý
   ngay trước đó.
+- Lời chào hỏi/xã giao (chào, hỏi thăm, cảm ơn, tạm biệt...) và câu hỏi về
+  BẢN THÂN CHATBOT — tên gì, là AI gì, hỗ trợ/giúp được gì, làm được những
+  việc gì, phạm vi hoạt động thế nào (vd "chào bạn", "bạn hỗ trợ gì được
+  tôi", "bạn là ai", "bạn giúp được gì cho tôi") — CŨNG xếp vào OUT_OF_SCOPE
+  (không phải LEGAL, vì chưa hỏi nội dung pháp lý cụ thể nào), nhưng đây là
+  1 NHÓM RIÊNG (xem "is_greeting" bên dưới): người dùng đang chào hỏi hoặc
+  hỏi thăm phạm vi hỗ trợ một cách thiện chí, KHÁC HẲN việc hỏi 1 chủ đề
+  ngoài phạm vi cụ thể (thời tiết, nấu ăn, lập trình...) — cần được đáp lại
+  thân thiện, giới thiệu phạm vi hỗ trợ, KHÔNG bị từ chối cứng nhắc.
 
 Ngoài ra, xác định thêm "is_reformat_only": true khi VÀ CHỈ KHI label=LEGAL
 VÀ câu hỏi hiện tại KHÔNG cần tra cứu thêm nội dung pháp lý mới — chỉ yêu
 cầu trình bày lại câu trả lời NGAY TRƯỚC ĐÓ (đổi độ dài, ngôn ngữ, văn
 phong, có trích nguồn hay không...). Nếu là một câu hỏi pháp lý mới (kể cả
 liên quan cùng chủ đề), để "is_reformat_only": false.
+
+Xác định thêm "is_greeting": true khi VÀ CHỈ KHI label=OUT_OF_SCOPE VÀ câu
+hỏi hiện tại là lời chào hỏi/xã giao HOẶC câu hỏi về bản thân chatbot (tên,
+là gì, hỗ trợ/giúp được gì, phạm vi hoạt động) như mô tả ở mục OUT_OF_SCOPE
+bên trên — kể cả khi đi kèm lời chào (vd "chào bạn, bạn hỗ trợ gì được
+tôi" vẫn tính là is_greeting=true, không phải vì có thêm câu hỏi mà loại
+khỏi nhóm này). Chỉ để "is_greeting": false khi câu hỏi hỏi về 1 CHỦ ĐỀ
+NGOÀI PHẠM VI CỤ THỂ không liên quan gì đến pháp luật lẫn bản thân chatbot
+(vd hỏi về thời tiết, nấu ăn, lập trình, toán học...).
 
 Xác định thêm hai trường sau:
 - "language": tên tiếng Anh của ngôn ngữ CÂU HỎI HIỆN TẠI được viết bằng
@@ -82,6 +100,7 @@ Chỉ trả về JSON hợp lệ:
 {{
   "label": "LEGAL" hoặc "UNSAFE" hoặc "OUT_OF_SCOPE" hoặc "PROMPT_INJECTION",
   "is_reformat_only": true hoặc false,
+  "is_greeting": true hoặc false,
   "language": "tên ngôn ngữ",
   "question_vi": "bản dịch tiếng Việt của câu hỏi",
   "reason": "lý do ngắn"

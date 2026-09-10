@@ -1,0 +1,1 @@
+Chào bạn! Tôi là trợ lý pháp luật, có thể giúp bạn tra cứu và giải đáp các câu hỏi liên quan đến pháp luật Việt Nam dựa trên cơ sở dữ liệu văn bản luật hiện có. Bạn muốn hỏi tôi về vấn đề pháp lý nào?

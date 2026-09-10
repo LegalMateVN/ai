@@ -25,6 +25,12 @@ class IntentClassification(NamedTuple):
     # trả lời pháp lý ngay trước đó (đổi độ dài/ngôn ngữ/văn phong/trích dẫn),
     # không cần tra cứu tài liệu mới — xem AskService._reformat_node.
     is_reformat_only: bool
+    # True khi intent=OUT_OF_SCOPE và câu hỏi hiện tại chỉ là lời chào hỏi/
+    # xã giao (chào, cảm ơn, hỏi thăm...), không phải một chủ đề ngoài phạm
+    # vi thật sự — dùng để trả lời thân thiện thay vì từ chối cứng nhắc, xem
+    # AskService._out_of_scope_fallback_node. Luôn False ở nhánh rule-based
+    # (_has_injection_keyword) và mọi trường hợp fail-closed.
+    is_greeting: bool
     # Tên ngôn ngữ của câu hỏi hiện tại (vd "Vietnamese", "English") — dùng để
     # sinh câu trả lời + tiêu đề cuộc trò chuyện đúng ngôn ngữ người dùng gõ.
     # "" (chuỗi rỗng) là tín hiệu riêng "không xác định được" — chỉ xảy ra ở
@@ -86,7 +92,11 @@ class IntentGuardService:
             # AskService._security_fallback_node dùng nó để chọn thẳng bản
             # tiếng Anh viết sẵn thay vì coi như đã biết là tiếng Việt.
             return IntentClassification(
-                AskIntent.PROMPT_INJECTION, False, "", question
+                intent=AskIntent.PROMPT_INJECTION,
+                is_reformat_only=False,
+                is_greeting=False,
+                language="",
+                question_vi=question,
             )
 
         return self._classify_with_llm(question, history_text, attachments)
@@ -150,6 +160,7 @@ class IntentGuardService:
                 data = json.loads(response.text)
                 label = data.get("label", AskIntent.OUT_OF_SCOPE.value)
                 is_reformat_only = bool(data.get("is_reformat_only", False))
+                is_greeting = bool(data.get("is_greeting", False))
                 language = str(data.get("language") or "Vietnamese")
                 question_vi = str(data.get("question_vi") or question)
 
@@ -157,14 +168,19 @@ class IntentGuardService:
                     intent = AskIntent(label)
                 except ValueError:
                     return IntentClassification(
-                        AskIntent.OUT_OF_SCOPE, False, language, question_vi
+                        intent=AskIntent.OUT_OF_SCOPE,
+                        is_reformat_only=False,
+                        is_greeting=is_greeting,
+                        language=language,
+                        question_vi=question_vi,
                     )
 
                 return IntentClassification(
-                    intent,
-                    is_reformat_only if intent == AskIntent.LEGAL else False,
-                    language,
-                    question_vi,
+                    intent=intent,
+                    is_reformat_only=is_reformat_only if intent == AskIntent.LEGAL else False,
+                    is_greeting=is_greeting if intent == AskIntent.OUT_OF_SCOPE else False,
+                    language=language,
+                    question_vi=question_vi,
                 )
 
             except Exception as exc:
@@ -200,7 +216,17 @@ class IntentGuardService:
                 # ngữ đáng tin cậy, và gọi thêm lệnh dịch cũng sẽ lỗi tương tự
                 # nên giữ Vietnamese thay vì cố phát hiện thêm.
                 return IntentClassification(
-                    AskIntent.SERVICE_UNAVAILABLE, False, "Vietnamese", question
+                    intent=AskIntent.SERVICE_UNAVAILABLE,
+                    is_reformat_only=False,
+                    is_greeting=False,
+                    language="Vietnamese",
+                    question_vi=question,
                 )
 
-        return IntentClassification(AskIntent.SERVICE_UNAVAILABLE, False)
+        return IntentClassification(
+            intent=AskIntent.SERVICE_UNAVAILABLE,
+            is_reformat_only=False,
+            is_greeting=False,
+            language="Vietnamese",
+            question_vi=question,
+        )

@@ -36,6 +36,11 @@ from src.services.reranker_service import RerankerService
 UNSAFE_ANSWER = load_prompt("messages/unsafe_answer.md")
 
 OUT_OF_SCOPE_ANSWER = load_prompt("messages/out_of_scope_answer.md")
+# Dùng thay OUT_OF_SCOPE_ANSWER khi intent_guard đánh dấu is_greeting=true —
+# câu hỏi chỉ là lời chào hỏi/xã giao, không phải một chủ đề ngoài phạm vi
+# thật sự, nên trả lời thân thiện thay vì từ chối cứng nhắc (xem
+# AskService._out_of_scope_fallback_node và GUARD_PROMPT_TEMPLATE).
+GREETING_ANSWER = load_prompt("messages/greeting_answer.md")
 
 # Bản dịch tĩnh sẵn (viết tay 1 lần, KHÔNG gọi Gemini lúc chạy) — để nhánh
 # chặn từ khóa cứng trong intent_guard (_has_injection_keyword) vẫn không
@@ -99,6 +104,10 @@ class RAGState(TypedDict, total=False):
     attachments: list[ResolvedAttachment]
     intent_status: str
     is_reformat_only: bool
+    # True khi intent_status=OUT_OF_SCOPE và câu hỏi chỉ là lời chào hỏi/xã
+    # giao — xem IntentClassification.is_greeting và
+    # AskService._out_of_scope_fallback_node.
+    is_greeting: bool
     # Tên ngôn ngữ của question, phát hiện ở intent_guard — dùng để sinh câu
     # trả lời + tiêu đề bằng đúng ngôn ngữ người dùng gõ.
     language: str
@@ -461,12 +470,14 @@ class AskService:
                 "intent_guard",
                 f"intent={classification.intent.value} "
                 f"is_reformat_only={classification.is_reformat_only} "
+                f"is_greeting={classification.is_greeting} "
                 f"language={classification.language}",
             )
             usage = state.get("token_usage", TokenUsage()) + self.guard.last_usage
             return {
                 "intent_status": classification.intent.value,
                 "is_reformat_only": classification.is_reformat_only,
+                "is_greeting": classification.is_greeting,
                 "language": classification.language,
                 "question_vi": classification.question_vi,
                 "token_usage": usage,
@@ -664,7 +675,10 @@ class AskService:
     def _out_of_scope_fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "out_of_scope_fallback"):
             self._log_node("out_of_scope_fallback")
-            answer, usage = self._translate_fixed_fallback(state, OUT_OF_SCOPE_ANSWER)
+            fixed_text = (
+                GREETING_ANSWER if state.get("is_greeting") else OUT_OF_SCOPE_ANSWER
+            )
+            answer, usage = self._translate_fixed_fallback(state, fixed_text)
             return {
                 "answer": answer,
                 "citations": [],
