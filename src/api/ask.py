@@ -10,7 +10,7 @@ router = APIRouter(prefix="/ask", tags=["Ask"])
 
 @router.post("", response_model=AskResponse)
 def ask(payload: AskRequest) -> AskResponse:
-    return AskService().ask(
+    return AskService(payload.gemini_provider).ask(
         question=payload.question,
         history=payload.history,
         target_words=payload.target_words,
@@ -23,7 +23,7 @@ def ask(payload: AskRequest) -> AskResponse:
 @router.post("/stream")
 def ask_stream(payload: AskRequest) -> StreamingResponse:
     def event_source():
-        for event in AskService().ask_stream(
+        for event in AskService(payload.gemini_provider).ask_stream(
             payload.question,
             payload.history,
             payload.target_words,

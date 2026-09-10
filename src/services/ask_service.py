@@ -7,6 +7,7 @@ from typing import Iterator, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from src.core.config import get_settings
+from src.core.gemini_provider import GeminiProvider
 from src.prompts import load_prompt, load_prompt_dir
 from src.schemas.ask import (
     AskIntent,
@@ -123,11 +124,11 @@ class AskService:
     | security_fallback) -> retrieve rẽ tiếp thành (generate | fallback) -> END.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, provider: GeminiProvider | None = None) -> None:
         self.settings = get_settings()
-        self.guard = IntentGuardService()
-        self.embedder = EmbeddingService()
-        self.generator = GenerationService()
+        self.guard = IntentGuardService(provider)
+        self.embedder = EmbeddingService(provider)
+        self.generator = GenerationService(provider)
         self.attachment_service = AttachmentService()
         self.es_store = ElasticsearchChunkStore()
         self.reranker = RerankerService()

@@ -39,10 +39,25 @@ services:
       # (not an underscore) — MinIO's S3 request validation rejects "_" in
       # the Host header with "Invalid Request (invalid hostname)".
       MINIO_ENDPOINT: legalai-minio:9000
+      # Chỉ cần khi DEFAULT_GEMINI_PROVIDER hoặc admin chọn provider vertex_ai
+      # (xem GeminiProviderSettings bên backend) — trỏ tới file key mount ở
+      # dưới, bên trong container. Để trống (không set GCP_KEY_HOST_PATH ở
+      # .env) thì bind mount dưới trỏ vào file rỗng mặc định, KHÔNG ảnh hưởng
+      # provider ai_studio (không cần biến này).
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/gcp-vertex-key.json
     ports:
       - "8000:8000"
     depends_on:
       - elasticsearch
+    volumes:
+      # Service Account key cho Vertex AI/Gemini Enterprise Agent Platform —
+      # KHÔNG bao giờ commit file thật vào git (xem .gitignore, *.json).
+      # GCP_KEY_HOST_PATH set trong .env của server thật (đường dẫn tuyệt đối
+      # trên host, vd /etc/legalmate/secrets/gcp-vertex-key.json), mặc định
+      # trỏ vào ./gcp-vertex-key.json (chưa tồn tại) nếu chưa set — chỉ vỡ lúc
+      # runtime nếu request thật sự dùng provider vertex_ai, không ảnh hưởng
+      # ai_studio (mặc định).
+      - ${GCP_KEY_HOST_PATH:-./gcp-vertex-key.json}:/run/secrets/gcp-vertex-key.json:ro
     networks:
       - legalai_net
 
