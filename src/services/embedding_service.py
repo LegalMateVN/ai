@@ -1,16 +1,19 @@
 import time
 
-from google import genai
 from google.genai import types
 
 from src.core.config import get_settings
+from src.core.gemini_provider import GeminiProvider
+from src.core.genai_client import build_genai_client
 from src.schemas.token_usage import TokenUsage
 
 
 class EmbeddingService:
-    def __init__(self) -> None:
+    def __init__(self, provider: GeminiProvider | None = None) -> None:
         self.settings = get_settings()
-        self.client = genai.Client(api_key=self.settings.gemini_api_key)
+        self.client = build_genai_client(
+            self.settings, provider or self.settings.default_gemini_provider
+        )
         self.last_usage = TokenUsage()
 
     def embed_text(self, text: str) -> list[float]:
