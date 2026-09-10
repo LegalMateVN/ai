@@ -13,9 +13,9 @@ def ask(payload: AskRequest) -> AskResponse:
     return AskService().ask(
         question=payload.question,
         history=payload.history,
-        thinking_budget=payload.thinking_budget,
+        target_words=payload.target_words,
         max_output_tokens=payload.max_output_tokens,
-        prompt_guidance=payload.prompt_guidance,
+        style_key=payload.style_key,
         attachments=payload.attachments,
     )
 
@@ -26,9 +26,9 @@ def ask_stream(payload: AskRequest) -> StreamingResponse:
         for event in AskService().ask_stream(
             payload.question,
             payload.history,
-            payload.thinking_budget,
+            payload.target_words,
             payload.max_output_tokens,
-            payload.prompt_guidance,
+            payload.style_key,
             payload.attachments,
         ):
             yield format_sse_event(event)
