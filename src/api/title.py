@@ -10,14 +10,14 @@ router = APIRouter(prefix="/titles", tags=["Titles"])
 
 @router.post("", response_model=GenerateTitleResponse)
 def generate_title(payload: GenerateTitleRequest) -> GenerateTitleResponse:
-    service = GenerationService()
+    service = GenerationService(payload.gemini_provider)
     title = service.generate_title(payload.question, payload.answer, payload.language)
     return GenerateTitleResponse(title=title, token_usage=service.last_usage)
 
 
 @router.post("/stream")
 def generate_title_stream(payload: GenerateTitleRequest) -> StreamingResponse:
-    service = GenerationService()
+    service = GenerationService(payload.gemini_provider)
 
     def event_source():
         for text_chunk in service.generate_title_stream(
