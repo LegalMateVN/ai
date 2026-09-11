@@ -1,0 +1,36 @@
+from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
+
+from src.api.sse import format_sse_event
+from src.schemas.ask import AskRequest, AskResponse
+from src.services.ask_service import AskService
+
+router = APIRouter(prefix="/ask", tags=["Ask"])
+
+
+@router.post("", response_model=AskResponse)
+def ask(payload: AskRequest) -> AskResponse:
+    return AskService(payload.gemini_provider).ask(
+        question=payload.question,
+        history=payload.history,
+        target_words=payload.target_words,
+        max_output_tokens=payload.max_output_tokens,
+        style_key=payload.style_key,
+        attachments=payload.attachments,
+    )
+
+
+@router.post("/stream")
+def ask_stream(payload: AskRequest) -> StreamingResponse:
+    def event_source():
+        for event in AskService(payload.gemini_provider).ask_stream(
+            payload.question,
+            payload.history,
+            payload.target_words,
+            payload.max_output_tokens,
+            payload.style_key,
+            payload.attachments,
+        ):
+            yield format_sse_event(event)
+
+    return StreamingResponse(event_source(), media_type="text/event-stream")
