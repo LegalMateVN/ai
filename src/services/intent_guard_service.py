@@ -74,12 +74,28 @@ GUARD_PROMPT_TEMPLATE = load_prompt("intent_guard/guard.md")
 
 
 class IntentGuardService:
-    def __init__(self, provider: GeminiProvider | None = None) -> None:
+    def __init__(
+        self,
+        provider: GeminiProvider | None = None,
+        model: str | None = None,
+    ) -> None:
         self.settings = get_settings()
         self.client = build_genai_client(
             self.settings, provider or self.settings.default_gemini_provider
         )
+        self.model = model or self.settings.default_gemini_model
         self.last_usage = TokenUsage()
+
+    def _model_selection_config(self) -> types.ModelSelectionConfig | None:
+        """Xem GenerationService._model_selection_config — cùng cơ chế, tách
+        riêng vì 2 class không share base class. BẮT BUỘC phải kèm tham số
+        này khi self.model là Vertex AI Model Optimizer, thiếu là API lỗi.
+        """
+        if not self.model.startswith("model-optimizer"):
+            return None
+        return types.ModelSelectionConfig(
+            feature_selection_preference=types.FeatureSelectionPreference.BALANCED
+        )
 
     def classify(
         self,
@@ -136,9 +152,10 @@ class IntentGuardService:
         for attempt in range(1, self.settings.guard_max_retries + 1):
             try:
                 response = self.client.models.generate_content(
-                    model=self.settings.generation_model,
+                    model=self.model,
                     contents=contents,
                     config=types.GenerateContentConfig(
+                        model_selection_config=self._model_selection_config(),
                         temperature=0,
                         response_mime_type="application/json",
                         # Model bật thinking mặc định nếu bỏ trống
@@ -159,6 +176,10 @@ class IntentGuardService:
                     ),
                 )
                 self.last_usage = usage_from_response(response.usage_metadata)
+                print(
+                    f"[intent_guard] model={self.model} "
+                    f"model_version={response.model_version}"
+                )
 
                 data = json.loads(response.text)
                 label = data.get("label", AskIntent.OUT_OF_SCOPE.value)

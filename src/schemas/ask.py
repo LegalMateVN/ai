@@ -103,6 +103,12 @@ class AskRequest(BaseModel):
     # request. None = dùng default_gemini_provider tĩnh của AI service (xem
     # src/core/config.py), chỉ xảy ra với caller cũ chưa gửi field này.
     gemini_provider: GeminiProvider | None = None
+    # Tên model Gemini thật sự dùng để trả lời (vd "gemini-2.5-flash",
+    # "gemini-3.8-flash") — admin chọn RIÊNG cho từng provider ở trang quản
+    # trị (GeminiProviderSettings.aiStudioModel/vertexAiModel), NestJS resolve
+    # đúng model khớp với gemini_provider đang chọn rồi gửi kèm. None = dùng
+    # default_gemini_model tĩnh (chỉ xảy ra với caller cũ chưa gửi field này).
+    gemini_model: str | None = None
 
 
 class AskResponse(BaseModel):

@@ -133,11 +133,18 @@ class AskService:
     | security_fallback) -> retrieve rẽ tiếp thành (generate | fallback) -> END.
     """
 
-    def __init__(self, provider: GeminiProvider | None = None) -> None:
+    def __init__(
+        self,
+        provider: GeminiProvider | None = None,
+        model: str | None = None,
+    ) -> None:
         self.settings = get_settings()
-        self.guard = IntentGuardService(provider)
+        self.guard = IntentGuardService(provider, model)
+        # EmbeddingService không nhận model — luôn dùng model embedding riêng
+        # (settings.embedding_model, vd "gemini-embedding-001"), không liên
+        # quan tới model TRẢ LỜI admin chọn cho AI Studio/Vertex AI.
         self.embedder = EmbeddingService(provider)
-        self.generator = GenerationService(provider)
+        self.generator = GenerationService(provider, model)
         self.attachment_service = AttachmentService()
         self.es_store = ElasticsearchChunkStore()
         self.reranker = RerankerService()
