@@ -164,11 +164,20 @@ REFORMAT_PROMPT_TEMPLATE = load_prompt("generation/reformat.md")
 
 
 class GenerationService:
-    def __init__(self, provider: GeminiProvider | None = None) -> None:
+    def __init__(
+        self,
+        provider: GeminiProvider | None = None,
+        model: str | None = None,
+    ) -> None:
         self.settings = get_settings()
         self.client = build_genai_client(
             self.settings, provider or self.settings.default_gemini_provider
         )
+        # Model dùng cho MỌI lệnh gọi Gemini của instance này (generate_answer,
+        # rewrite_query, generate_title...) — admin chọn riêng theo từng
+        # provider (xem GeminiProviderSettings.aiStudioModel/vertexAiModel
+        # bên NestJS), gửi kèm mỗi request, không cần redeploy để đổi model.
+        self.model = model or self.settings.default_gemini_model
         # Usage của lệnh gọi Gemini gần nhất trên instance này — caller đọc
         # ngay sau khi gọi method tương ứng (single-threaded, không có race).
         self.last_usage = TokenUsage()
@@ -187,6 +196,36 @@ class GenerationService:
             finish_reason = None
         print(f"[{node}] finish_reason={finish_reason}")
 
+    def _log_model_version(self, node: str, model_version: str | None) -> None:
+        """Ghi lại model THẬT SỰ đã trả lời (response.model_version) — CHỈ
+        quan sát (print). Bình thường trùng với self.model (tên cố định admin
+        chọn), nhưng khi self.model là Vertex AI Model Optimizer (endpoint tự
+        chọn model theo từng câu hỏi, xem _model_selection_config) thì đây là
+        CÁCH DUY NHẤT biết được model nào thực sự được dùng cho câu hỏi đó.
+        """
+        print(f"[{node}] model={self.model} model_version={model_version}")
+
+    def _model_selection_config(self) -> types.ModelSelectionConfig | None:
+        """Chỉ áp dụng khi self.model là Vertex AI Model Optimizer — endpoint
+        đặc biệt (model id bắt đầu "model-optimizer", vd
+        "model-optimizer-exp-04-09") tự chọn model Gemini phù hợp nhất
+        (Pro/Flash...) cho TỪNG câu hỏi thay vì dùng 1 model cố định — xem
+        admin chọn "Tự động" cho Vertex AI ở trang Quản lý AI
+        (GeminiProviderSettings.vertexAiModel). BẮT BUỘC phải kèm tham số
+        này trong MỌI request dùng model-optimizer (thiếu thì API lỗi) —
+        None cho mọi model cố định bình thường, vô hại vì field này mặc định
+        None trong GenerateContentConfig.
+
+        Google hiện chỉ hỗ trợ Model Optimizer qua Vertex AI, không có trên
+        AI Studio — FE chỉ hiện lựa chọn "Tự động" trong dropdown của thẻ
+        Vertex AI, không hiện ở AI Studio.
+        """
+        if not self.model.startswith("model-optimizer"):
+            return None
+        return types.ModelSelectionConfig(
+            feature_selection_preference=types.FeatureSelectionPreference.BALANCED
+        )
+
     def _pick_generation_error_answer(self, question: str) -> str:
         detected = detect_language_offline(question)
         return GENERATION_ERROR_ANSWER_TRANSLATIONS.get(
@@ -202,9 +241,10 @@ class GenerationService:
 
         try:
             response = self.client.models.generate_content(
-                model=self.settings.generation_model,
+                model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
+                    model_selection_config=self._model_selection_config(),
                     # Tắt hẳn thinking (không phải chỉ giới hạn ngân sách) —
                     # model có "thinking" BẬT MẶC ĐỊNH nếu bỏ trống
                     # thinking_config, và token suy luận ẩn cũng tính vào
@@ -256,9 +296,10 @@ class GenerationService:
 
         try:
             response = self.client.models.generate_content(
-                model=self.settings.generation_model,
+                model=self.model,
                 contents=contents,
                 config=types.GenerateContentConfig(
+                    model_selection_config=self._model_selection_config(),
                     system_instruction=self._build_generation_system_prompt(
                         language, target_words, style_key
                     ),
@@ -272,6 +313,7 @@ class GenerationService:
                 ),
             )
             self._log_finish_reason("generate_answer", response.candidates)
+            self._log_model_version("generate_answer", response.model_version)
             self.last_usage = usage_from_response(response.usage_metadata)
             return response.text
         except Exception as exc:
@@ -299,9 +341,10 @@ class GenerationService:
 
         try:
             response = self.client.models.generate_content(
-                model=self.settings.generation_model,
+                model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
+                    model_selection_config=self._model_selection_config(),
                     temperature=0,
                     # Tắt thinking — xem comment ở rewrite_query, dịch 1 câu
                     # cố định không cần suy luận, để mặc định sẽ ăn hết trần.
@@ -326,9 +369,10 @@ class GenerationService:
 
         try:
             response = self.client.models.generate_content(
-                model=self.settings.generation_model,
+                model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
+                    model_selection_config=self._model_selection_config(),
                     temperature=0.3,
                     # Tắt thinking — xem comment ở rewrite_query. Đặt tiêu đề
                     # 6 từ không cần suy luận; đây chính là node từng bị bug
@@ -366,9 +410,10 @@ class GenerationService:
 
         try:
             stream = self.client.models.generate_content_stream(
-                model=self.settings.generation_model,
+                model=self.model,
                 contents=contents,
                 config=types.GenerateContentConfig(
+                    model_selection_config=self._model_selection_config(),
                     system_instruction=self._build_generation_system_prompt(
                         language, target_words, style_key
                     ),
@@ -380,17 +425,23 @@ class GenerationService:
             )
             # Gemini gửi usage_metadata TÍCH LŨY trên mỗi chunk (không phải
             # delta) — chunk cuối cùng có usage_metadata là số liệu đầy đủ.
-            # finish_reason tương tự — chỉ chunk cuối mới có giá trị thật.
+            # finish_reason/model_version tương tự — chỉ chunk cuối mới có
+            # giá trị thật (model_version đặc biệt quan trọng khi self.model
+            # là Vertex AI Model Optimizer — xem _model_selection_config).
             last_usage_metadata = None
             last_candidates = None
+            last_model_version = None
             for chunk in stream:
                 if chunk.usage_metadata is not None:
                     last_usage_metadata = chunk.usage_metadata
                 if chunk.candidates:
                     last_candidates = chunk.candidates
+                if chunk.model_version:
+                    last_model_version = chunk.model_version
                 if chunk.text:
                     yield chunk.text
             self._log_finish_reason("generate_answer_stream", last_candidates)
+            self._log_model_version("generate_answer_stream", last_model_version)
             self.last_usage = usage_from_response(last_usage_metadata)
         except Exception as exc:
             print(f"Lỗi generate answer stream: {exc}")
@@ -406,9 +457,10 @@ class GenerationService:
 
         try:
             stream = self.client.models.generate_content_stream(
-                model=self.settings.generation_model,
+                model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
+                    model_selection_config=self._model_selection_config(),
                     temperature=0.3,
                     # Tắt thinking — xem comment ở rewrite_query/generate_title.
                     thinking_config=types.ThinkingConfig(thinking_budget=0),
@@ -438,9 +490,10 @@ class GenerationService:
 
         try:
             response = self.client.models.generate_content(
-                model=self.settings.generation_model,
+                model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
+                    model_selection_config=self._model_selection_config(),
                     temperature=self.settings.generation_temperature,
                     # Tắt thinking — xem comment ở rewrite_query. Reformat chỉ
                     # biến đổi câu trả lời có sẵn (đổi độ dài/ngôn ngữ/văn
@@ -465,9 +518,10 @@ class GenerationService:
 
         try:
             stream = self.client.models.generate_content_stream(
-                model=self.settings.generation_model,
+                model=self.model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
+                    model_selection_config=self._model_selection_config(),
                     temperature=self.settings.generation_temperature,
                     # Tắt thinking — xem comment ở reformat_answer.
                     thinking_config=types.ThinkingConfig(thinking_budget=0),
