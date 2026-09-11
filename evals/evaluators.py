@@ -64,7 +64,7 @@ def answer_addresses_question(outputs: dict, reference_outputs: dict) -> dict:
     try:
         client = genai.Client(api_key=settings.gemini_api_key)
         response = client.models.generate_content(
-            model=settings.generation_model,
+            model=settings.default_gemini_model,
             contents=prompt,
             config=types.GenerateContentConfig(temperature=0),
         )

@@ -30,6 +30,7 @@ class _FakeResponse:
     def __init__(self, text: str) -> None:
         self.text = text
         self.usage_metadata = _FakeUsageMetadata()
+        self.model_version = "gemini-3.8-flash"
 
 
 class _FakeModels:
