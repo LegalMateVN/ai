@@ -1,0 +1,73 @@
+services:
+  elasticsearch:
+    # Pinned to match the elasticsearch==8.15.0 Python client in pyproject.toml.
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.0
+    container_name: legalai_elasticsearch
+    restart: always
+    environment:
+      - discovery.type=single-node
+      # Local dev only — no auth/TLS, matches ELASTICSEARCH_URL=http://localhost:9200
+      # in .env with no credentials. Do not use this config outside local dev.
+      - xpack.security.enabled=false
+      - xpack.security.http.ssl.enabled=false
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    networks:
+      - legalai_net
+
+  ai-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: legalai_ai_service
+    restart: always
+    env_file:
+      - .env
+    environment:
+      # Override the .env dev defaults (which point at "localhost") so the
+      # container reaches Elasticsearch by its service name on legalai_net,
+      # and Postgres/MinIO by the container names fe-be/backend's
+      # docker-compose.yml gives them on the same shared network — see
+      # ../fe-be/backend/docker-compose.yml.
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      POSTGRES_HOST: legalai_postgres
+      POSTGRES_PORT: "5432"
+      # Must be the hyphenated container_name from ../fe-be/backend/docker-compose.yml
+      # (not an underscore) — MinIO's S3 request validation rejects "_" in
+      # the Host header with "Invalid Request (invalid hostname)".
+      MINIO_ENDPOINT: legalai-minio:9000
+      # Chỉ cần khi DEFAULT_GEMINI_PROVIDER hoặc admin chọn provider vertex_ai
+      # (xem GeminiProviderSettings bên backend) — trỏ tới file key mount ở
+      # dưới, bên trong container. Để trống (không set GCP_KEY_HOST_PATH ở
+      # .env) thì bind mount dưới trỏ vào file rỗng mặc định, KHÔNG ảnh hưởng
+      # provider ai_studio (không cần biến này).
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/gcp-vertex-key.json
+    ports:
+      - "8000:8000"
+    depends_on:
+      - elasticsearch
+    volumes:
+      # Service Account key cho Vertex AI/Gemini Enterprise Agent Platform —
+      # KHÔNG bao giờ commit file thật vào git (xem .gitignore, *.json).
+      # GCP_KEY_HOST_PATH set trong .env của server thật (đường dẫn tuyệt đối
+      # trên host, vd /etc/legalmate/secrets/gcp-vertex-key.json), mặc định
+      # trỏ vào ./gcp-vertex-key.json (chưa tồn tại) nếu chưa set — chỉ vỡ lúc
+      # runtime nếu request thật sự dùng provider vertex_ai, không ảnh hưởng
+      # ai_studio (mặc định).
+      - ${GCP_KEY_HOST_PATH:-./gcp-vertex-key.json}:/run/secrets/gcp-vertex-key.json:ro
+    networks:
+      - legalai_net
+
+networks:
+  # external: true — this network is not created by this compose file.
+  # Create it once with `docker network create legalai_net` before starting
+  # either repo's stack; it's what lets this ai-service container and
+  # fe-be's backend/postgres/minio containers reach each other by name.
+  legalai_net:
+    external: true
+
+volumes:
+  es_data:

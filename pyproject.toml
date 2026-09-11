@@ -6,11 +6,44 @@ authors = [
     {name = "2112pk1z",email = "viet04hoang@gmail.com"}
 ]
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<4.0"
 dependencies = [
+    "fastapi (>=0.141.1,<0.142.0)",
+    "uvicorn (>=0.52.3,<0.53.0)",
+    "pydantic-settings (>=2.15.0,<3.0.0)",
+    "python-dotenv (>=1.2.3,<2.0.0)",
+    "python-docx (>=1.2.0,<2.0.0)",
+    "pypdf (>=6.16.1,<7.0.0)",
+    "pdf2image (>=1.17.0,<2.0.0)",
+    "pytesseract (>=0.3.13,<0.4.0)",
+    "pillow (>=12.3.0,<13.0.0)",
+    "google-genai (>=2.18.1,<3.0.0)",
+    "psycopg2-binary (>=2.9.12,<3.0.0)",
+    "pgvector (>=0.5.0,<0.6.0)",
+    "elasticsearch (==8.15.0)",
+    "minio (>=7.2.20,<8.0.0)",
+    "langgraph (>=1.2.11,<2.0.0)",
+    "cohere (>=7.0.9,<8.0.0)",
+    "langdetect (>=1.0.9,<2.0.0)",
 ]
 
+
+[tool.poetry]
+package-mode = false
+
+[tool.pytest.ini_options]
+# "src.xxx" import kiểu absolute (giống cách main.py/uvicorn chạy) chỉ resolve
+# được nếu thư mục gốc "ai/" nằm trong sys.path — pytest mặc định không thêm
+# nó nếu chạy test bằng entry point "pytest" thay vì "python -m pytest".
+pythonpath = ["."]
+testpaths = ["tests"]
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
+
+[dependency-groups]
+dev = [
+    "pytest (>=9.1.1,<10.0.0)",
+    "langsmith (>=0.12.1,<0.13.0)"
+]
