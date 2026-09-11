@@ -1,0 +1,1 @@
+Tôi không thể thực hiện yêu cầu thay đổi, bỏ qua hoặc tiết lộ hướng dẫn hệ thống, prompt nội bộ, API key hay cấu hình nhạy cảm. Bạn có thể đặt câu hỏi liên quan đến pháp luật trong phạm vi dữ liệu hiện có.
