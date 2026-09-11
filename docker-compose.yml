@@ -45,8 +45,12 @@ services:
       # .env) thì bind mount dưới trỏ vào file rỗng mặc định, KHÔNG ảnh hưởng
       # provider ai_studio (không cần biến này).
       GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/gcp-vertex-key.json
+    # Đọc từ .env (biến AI_SERVICE_HOST_PORT) — mặc định 8000 khi chưa set,
+    # giữ đúng hành vi dev cũ. Server thật đặt biến này khi port 8000 đã bị
+    # service khác chiếm (xem cùng lý do ở ../fe-be/backend/docker-compose.yml,
+    # BACKEND_HOST_PORT/FRONTEND_HOST_PORT).
     ports:
-      - "8000:8000"
+      - "${AI_SERVICE_HOST_PORT:-8000}:8000"
     depends_on:
       - elasticsearch
     volumes:
