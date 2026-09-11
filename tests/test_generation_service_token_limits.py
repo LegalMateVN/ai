@@ -25,16 +25,24 @@ class _FakeUsageMetadata:
     total_token_count = 2
 
 
+class _FakeCandidate:
+    finish_reason = "STOP"
+
+
 class _FakeChunk:
     def __init__(self, text: str) -> None:
         self.text = text
         self.usage_metadata = _FakeUsageMetadata()
+        self.candidates = [_FakeCandidate()]
+        self.model_version = "gemini-3.8-flash"
 
 
 class _FakeResponse:
     def __init__(self, text: str) -> None:
         self.text = text
         self.usage_metadata = _FakeUsageMetadata()
+        self.candidates = [_FakeCandidate()]
+        self.model_version = "gemini-3.8-flash"
 
 
 class _FakeModels:

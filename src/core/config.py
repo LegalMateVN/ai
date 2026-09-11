@@ -55,7 +55,12 @@ class Settings(BaseSettings):
     minio_bucket: str = "legal-documents"
     minio_secure: bool = False
 
-    generation_model: str = "gemini-3.8-flash"
+    # Model dùng khi caller (NestJS) không gửi field gemini_model trong
+    # request — giá trị thật do admin chọn RIÊNG cho từng provider ở trang
+    # quản trị (GeminiProviderSettings.aiStudioModel/vertexAiModel), gửi kèm
+    # mỗi request /ask, /titles, có hiệu lực ngay không cần redeploy AI
+    # service — xem GenerationService/IntentGuardService.
+    default_gemini_model: str = "gemini-3.8-flash"
     generation_temperature: float = 0.3
     chat_history_max_turns: int = 5
 
