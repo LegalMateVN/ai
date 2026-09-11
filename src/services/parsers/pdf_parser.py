@@ -1,3 +1,4 @@
+import subprocess
 from io import BytesIO
 from pathlib import Path
 from typing import Callable
@@ -28,13 +29,13 @@ class PdfParser:
 
         pages: list[ParsedPage] = []
 
-        for index, page in enumerate(reader.pages, start=1):
+        for index in range(1, total_pages + 1):
             # Gọi trước khi xử lý trang (không phải sau) để việc hủy dừng
             # ngay, không tốn thêm 1 lượt OCR nữa trước khi dừng hẳn.
             if progress_callback:
                 progress_callback(index, total_pages)
 
-            text = page.extract_text() or ""
+            text = self._extract_page_text(document_bytes, index)
 
             if len(text.strip()) < self.settings.pdf_text_min_chars:
                 ocr_text = self._ocr_page(document_bytes, index)
@@ -55,6 +56,30 @@ class PdfParser:
             text=full_text,
             pages=pages,
         )
+
+    # pypdf's PageObject.extract_text() (dùng trước đây) có bug đã biết: với
+    # 1 số font/kerning table (kể cả font phổ biến trong văn bản pháp luật VN
+    # scan/xuất từ Word), nó chèn nhầm khoảng trắng NGAY GIỮA 1 từ có dấu
+    # (vd "đất" -> "đ ất") — đã test trực tiếp và xác nhận: cùng 1 file PDF,
+    # `pdftotext` (poppler, cùng binary pdf2image/_ocr_page bên dưới đã dùng)
+    # trích ra đúng "đất" liền, không hề chèn khoảng trắng lạ. Lỗi khoảng
+    # trắng này lan tới tận citation.content hiển thị cho người dùng và làm
+    # sai luôn cả việc so khớp cuộn-tới-đúng-vị-trí ở FE (xem citation-match.ts
+    # bên fe-be) — không liên quan gì tới LibreOffice/font Docker của
+    # DocumentConversionService bên NestJS (2 pipeline hoàn toàn tách biệt).
+    def _extract_page_text(self, document_bytes: bytes, page_number: int) -> str:
+        binary = (
+            str(Path(self.settings.poppler_path) / "pdftotext")
+            if self.settings.poppler_path
+            else "pdftotext"
+        )
+        result = subprocess.run(
+            [binary, "-f", str(page_number), "-l", str(page_number), "-", "-"],
+            input=document_bytes,
+            capture_output=True,
+            check=False,
+        )
+        return result.stdout.decode("utf-8", errors="replace")
 
     def _ocr_page(self, document_bytes: bytes, page_number: int) -> str:
         images = convert_from_bytes(
