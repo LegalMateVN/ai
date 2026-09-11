@@ -3,8 +3,10 @@ from pathlib import Path
 from typing import Callable
 
 from docx import Document
+from docx.oxml.ns import qn
 
 from src.schemas.ingestion import ParsedDocument, ParsedPage
+from src.services.parsers.docx_list_numbering import DocxListNumberer
 
 
 class DocxParser:
@@ -15,7 +17,27 @@ class DocxParser:
     ) -> ParsedDocument:
         document_source = BytesIO(source) if isinstance(source, bytes) else Path(source)
         document = Document(document_source)
-        paragraphs = [p.text.strip() for p in document.paragraphs if p.text.strip()]
+        numberer = DocxListNumberer(document)
+
+        paragraphs: list[str] = []
+        for p in document.paragraphs:
+            text = p.text.strip()
+            if not text:
+                continue
+
+            # `p.text` KHÔNG bao giờ chứa số của Word auto-numbered list (vd
+            # "1." của 1 "Khoản" dùng Numbered List thay vì gõ tay) — số đó
+            # Word tự vẽ lúc hiển thị dựa vào numbering.xml, không nằm trong
+            # text thật của đoạn văn. Thiếu số này khiến LegalStructureDetector
+            # không nhận ra Khoản/Điểm -> citation mất "Khoản", không cuộn
+            # được tới đúng chỗ (xem docx_list_numbering.py). Dựng lại và
+            # chèn vào trước, đúng định dạng người đọc thấy trên Word.
+            marker = self._list_marker(p, numberer)
+            if marker:
+                text = f"{marker} {text}"
+
+            paragraphs.append(text)
+
         text = "\n".join(paragraphs)
 
         return ParsedDocument(
@@ -27,3 +49,21 @@ class DocxParser:
                 )
             ],
         )
+
+    def _list_marker(self, paragraph, numberer: DocxListNumberer) -> str | None:
+        p_pr = paragraph._p.pPr
+        num_pr = p_pr.numPr if p_pr is not None else None
+        if num_pr is None:
+            return None
+
+        num_id_el = num_pr.find(qn("w:numId"))
+        ilvl_el = num_pr.find(qn("w:ilvl"))
+        if num_id_el is None or ilvl_el is None:
+            return None
+
+        num_id = num_id_el.get(qn("w:val"))
+        ilvl_raw = ilvl_el.get(qn("w:val"))
+        if num_id is None or ilvl_raw is None:
+            return None
+
+        return numberer.next_marker(num_id, int(ilvl_raw))
