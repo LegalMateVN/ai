@@ -15,6 +15,9 @@ class GenerateTitleRequest(BaseModel):
     # dùng cho lượt /ask tương ứng, để 1 lượt hỏi-đáp không lỡ tách ra 2 kênh
     # billing khác nhau nếu admin đổi setting đúng lúc giữa 2 lệnh gọi.
     gemini_provider: GeminiProvider | None = None
+    # Xem AskRequest.gemini_model — NestJS truyền lại đúng model đã dùng cho
+    # lượt /ask tương ứng, cùng lý do nhất quán như trên.
+    gemini_model: str | None = None
 
 
 class GenerateTitleResponse(BaseModel):
