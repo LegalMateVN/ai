@@ -81,7 +81,7 @@ class IntentGuardService:
     ) -> None:
         self.settings = get_settings()
         self.client = build_genai_client(
-            self.settings, provider or self.settings.default_gemini_provider
+            provider or self.settings.default_gemini_provider
         )
         self.model = model or self.settings.default_gemini_model
         self.last_usage = TokenUsage()
