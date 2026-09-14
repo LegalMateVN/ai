@@ -1,1 +1,323 @@
-# ai
+# LegalMateVN — AI Service
+
+FastAPI service that answers legal questions over a Vietnamese legal corpus
+using a LangGraph RAG pipeline (Gemini for embeddings/generation, hybrid
+BM25+vector search on Elasticsearch, optional Cohere reranking). It also
+ingests raw legal documents (PDF/DOCX/TXT) into that search index.
+
+This service has **no UI and no user accounts** — it's called exclusively
+by the [`fe-be`](../fe-be) repo's NestJS backend, which is a sibling
+directory (`LegalMateVN/fe-be` + `LegalMateVN/ai`). It shares that repo's
+PostgreSQL instance and MinIO bucket (see [Shared infrastructure](#shared-infrastructure-with-fe-be)
+below) — you generally want both repos running together, not this one in
+isolation.
+
+For the deeper background/diagrams, see [`ai-service-architecture.md`](ai-service-architecture.md)
+(high-level; a few details below are more current/precise than that doc —
+noted inline). This README is the practical "get it running and call it"
+reference.
+
+## Prerequisites
+
+- Python 3.12+ and [Poetry](https://python-poetry.org/)
+- Docker Desktop (for Elasticsearch either way, and for the "run via
+  Docker" path)
+- `tesseract-ocr` (with the Vietnamese language pack) and `poppler` if
+  running outside Docker and you need OCR for scanned PDFs — set
+  `TESSERACT_CMD` / `POPPLER_PATH` in `.env` if they're not on `PATH`
+  (common on Windows)
+- The [`fe-be`](../fe-be) repo checked out as a sibling directory, with its
+  Postgres + MinIO running (`docker compose up -d db minio` from
+  `fe-be/backend`, or the full stack) — this service depends on both
+
+## Environment variables
+
+Copy `.env.example` to `.env` and fill in what you need. Full reference
+(all variables live in `src/core/config.py`, a single `pydantic-settings`
+class):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `APP_NAME`, `APP_ENV` | "LegalMateVN AI Service" / "development" | reported by `GET /health` |
+| `APP_HOST`, `APP_PORT` | localhost / 8000 | informational only — the actual bind host/port comes from the `uvicorn` command/Dockerfile `CMD` |
+| `OCR_LANG` | `vie+eng` | Tesseract language packs used for OCR |
+| `PDF_TEXT_MIN_CHARS` | 20 | below this many extracted chars, a PDF page is treated as scanned/image-only and OCR'd |
+| `TESSERACT_CMD`, `POPPLER_PATH` | (unset) | explicit binary paths, for local (non-Docker, non-PATH) installs |
+| `GEMINI_API_KEY` | (unset) | **required** for the `ai_studio` provider |
+| `DEFAULT_GEMINI_PROVIDER` | `ai_studio` | fallback only — the real provider choice is admin-configured in the NestJS backend and sent on every request (see [LLM provider/model selection](#llm-provider--model-selection)) |
+| `GCP_PROJECT_ID`, `GCP_LOCATION` | unset / `us-central1` | required only for the `vertex_ai` provider |
+| `GCP_KEY_HOST_PATH` | (unset) | **Docker only**, not read by the app itself — absolute host path to a Vertex AI service-account key JSON, bind-mounted read-only into the container at `/run/secrets/gcp-vertex-key.json` (`GOOGLE_APPLICATION_CREDENTIALS` already points there in `docker-compose.yml`; Google's SDK reads it implicitly). **Never commit the real key file or set a real value in `.env.example`.** Leave unset if you only use `ai_studio` |
+| `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS` | `gemini-embedding-001` / 768 | must match the `dense_vector`/`vector(N)` dimensions already configured in Elasticsearch/Postgres — don't change without re-indexing |
+| `EMBEDDING_MAX_RETRIES`, `EMBEDDING_INITIAL_RETRY_SECONDS` | 5 / 20 | backoff on embedding-call 429/503 |
+| `GUARD_MAX_RETRIES`, `GUARD_INITIAL_RETRY_SECONDS` | 3 / 5 | backoff on the intent-guard Gemini call |
+| `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | localhost / **5433** / legalmate / postgres / postgres | **must point at the same Postgres instance/DB as `fe-be/backend`** (5433 is fe-be's host-mapped port, not Postgres's default 5432) — this service writes ingestion-progress fields directly into the backend's `documents` table, see [Shared infrastructure](#shared-infrastructure-with-fe-be) |
+| `POSTGRES_VECTOR_DIMENSIONS` | 768 | pgvector column width, backup chunk store |
+| `ELASTICSEARCH_URL`, `ELASTICSEARCH_INDEX` | `http://localhost:9200` / `legal_hybrid_index` | primary retrieval store (hybrid BM25 + KNN) |
+| `RERANK_ENABLED`, `COHERE_API_KEY`, `RERANK_MODEL`, `RERANK_CANDIDATE_POOL_SIZE`, `RERANK_TIMEOUT_SECONDS`, `RERANK_MIN_RELEVANCE_SCORE` | false / … | optional Cohere reranking pass over retrieved chunks; `COHERE_API_KEY` only required when enabled |
+| `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET`, `MINIO_SECURE` | localhost:9000 / minioadmin / minioadmin123 / legal-documents / false | **same MinIO bucket `fe-be` uploads to** — this service reads document bytes by `object_key`, it's never sent file contents over HTTP |
+| `DEFAULT_GEMINI_MODEL` | `gemini-3.8-flash` | fallback only, same override pattern as `DEFAULT_GEMINI_PROVIDER` |
+| `GENERATION_TEMPERATURE` | 0.3 | main answer-generation call |
+| `CHAT_HISTORY_MAX_TURNS` | 5 | recent turns included in the prompt |
+| `RETRIEVAL_TOP_K`, `RETRIEVAL_KNN_K`, `RETRIEVAL_NUM_CANDIDATES`, `RETRIEVAL_RRF_K`, `RETRIEVAL_MIN_RRF_SCORE` | 5 / 10 / 50 / 60 / 0.015 | hybrid-search tuning, see [Retrieval mechanics](#retrieval-mechanics) |
+| `INTENT_GUARD_MAX_OUTPUT_TOKENS`, `INTENT_GUARD_THINKING_BUDGET`, `REWRITE_MAX_OUTPUT_TOKENS`, `TITLE_MAX_OUTPUT_TOKENS`, `REFORMAT_MAX_OUTPUT_TOKENS`, `TRANSLATE_FIXED_ANSWER_MAX_OUTPUT_TOKENS` | various | token/thinking-budget caps for the smaller, non-main-answer Gemini calls |
+| `NODE_METRICS_ENABLED`, `NODE_METRICS_LOG_PATH`, `NODE_METRICS_MAX_BYTES`, `NODE_METRICS_BACKUP_COUNT` | true / `logs/node_metrics.jsonl` / 5MB / 5 | per-node latency logging (request id + node name + duration only, no question/answer content) — see [scripts/](#debuggingops-scripts) for tools to read it |
+| `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | unset / `legalmate` | **only** used by `evals/run_eval.py` and `scripts/debug_ask.py` — tracing is deliberately never enabled on real traffic (data-privacy decision) |
+| `AI_SERVICE_HOST_PORT` | 8000 | **docker-compose only**, not an app setting — host-side published port, only needed if 8000 is already taken |
+
+**Secrets**: `.env` and `gcp-vertex-key.json` are gitignored and must never
+be committed. `.env.example` must only ever contain placeholder values.
+
+## Quick start — Docker
+
+```bash
+docker network create legalai_net   # once — shared with fe-be, skip if it already exists
+cp .env.example .env                # fill in GEMINI_API_KEY at minimum
+
+docker compose up --build -d
+```
+
+This starts `elasticsearch` and `ai-service` (container `legalai_ai_service`,
+port `8000`). It does **not** start Postgres/MinIO — those come from
+`fe-be/backend`'s compose file, on the same `legalai_net` network:
+
+```bash
+cd ../fe-be/backend && docker compose up -d db minio
+```
+
+Check it's up: `curl http://localhost:8000/health`. Interactive API docs:
+http://localhost:8000/docs.
+
+## Local development (without Docker)
+
+```bash
+poetry install
+cp .env.example .env   # point POSTGRES_HOST/MINIO_ENDPOINT/ELASTICSEARCH_URL at localhost, matching fe-be's docker-published ports
+poetry run uvicorn src.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+Elasticsearch, Postgres, and MinIO still need to be reachable — easiest is
+running them via Docker (`ai`'s compose for Elasticsearch, `fe-be/backend`'s
+for Postgres/MinIO) while running this service itself natively for fast
+reload.
+
+## Tests
+
+```bash
+poetry run pytest
+```
+
+`tests/conftest.py` monkeypatches all required env vars with dummy values,
+so this needs no real `.env`, credentials, or running infrastructure — pure
+unit tests (LangGraph shape, prompt token-limit configs, parsers, citation
+formatting, metrics aggregation, etc).
+
+## API surface
+
+Interactive, always-accurate reference: **http://localhost:8000/docs**
+(Swagger UI) once the service is running. Summary:
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | liveness/readiness check |
+| POST | `/ingestions/documents` | ingest a document already uploaded to MinIO by the backend (`{documentId, objectKey, originalFileName?, title?}`) — runs parse → normalize → chunk → embed → store, returns chunk counts |
+| DELETE | `/ingestions/documents/{document_id}/chunks` | delete all chunks for a document (both stores) |
+| PATCH | `/ingestions/documents/{document_id}/metadata` | update the stored document title on existing chunks (e.g. after a rename) |
+| POST | `/ask` | non-streaming RAG answer (`{question, history, target_words, max_output_tokens, style_key, attachments, gemini_provider?, gemini_model?}` → `{answer, citations, status, token_usage, language}`) |
+| POST | `/ask/stream` | same as `/ask`, but `text/event-stream` (SSE) — see [Streaming](#streaming) |
+| POST | `/titles` | generate a short conversation title from a question+answer pair |
+| POST | `/titles/stream` | streaming variant of `/titles` |
+| POST | `/attachments/resolve` | eagerly parse/OCR a chat attachment the moment the user picks it (before Send), so the extracted text is ready without re-downloading at send-time |
+
+### LLM provider / model selection
+
+`/ask`, `/ask/stream`, `/titles`, `/titles/stream` all accept optional
+`gemini_provider` (`ai_studio` | `vertex_ai`) and `gemini_model` fields.
+The NestJS backend resolves these from its own admin-configurable
+`GeminiProviderSettings` table and sends them on every request — changes
+take effect immediately, no restart/redeploy of this service needed.
+`DEFAULT_GEMINI_PROVIDER`/`DEFAULT_GEMINI_MODEL` in `.env` are only a
+fallback for callers that omit these fields (e.g. `scripts/debug_ask.py`).
+
+### "Thinking level"
+
+This service has **no admin-configurable "thinking level" of its own** —
+that concept lives entirely in the `fe-be` backend (a `ThinkingLevel`
+entity). The backend resolves an admin-chosen preset into two plain numbers
+sent on every request: `target_words` (drives a length/depth instruction in
+the system prompt) and `max_output_tokens` (hard ceiling passed to Gemini).
+Gemini's own internal "thinking" (extended reasoning) is set to
+`thinking_budget=-1` (AUTOMATIC) for the main answer — an earlier attempt
+to derive an explicit thinking cap from the token budget caused truncated
+answers and was abandoned. Minor calls (rewrite/title/reformat/translate)
+explicitly disable thinking (`thinking_budget=0`); the intent-guard call
+uses a small fixed budget instead.
+
+### Streaming
+
+`/ask/stream` doesn't run through LangGraph's `invoke()` (which blocks
+until the whole graph finishes) — it re-implements the same node sequence
+manually so it can stream Gemini's output as it arrives. SSE event types
+(`data: {json}\n\n`):
+
+- `{"type": "status", ...}` — e.g. "reading attachments"
+- `{"type": "chunk", "text": ...}` — answer text, as generated
+- `{"type": "citations", "citations": [...]}` — sent once, **after** the
+  full answer, since only then is it known which citation markers actually
+  made it into the text
+- `{"type": "done", "status": ..., "token_usage": ..., "language": ...}`
+
+## Ingestion pipeline
+
+Triggered by `POST /ingestions/documents` after `fe-be`'s backend has
+already uploaded the raw file to MinIO (this service pulls the bytes
+itself by `object_key`; it's never sent file contents over HTTP).
+
+1. **Parse** — one of `TxtParser` / `DocxParser` / `PdfParser`
+   (`src/services/parsers/`), picked by file extension. PDFs fall back to
+   Tesseract OCR per page when extracted text is below
+   `PDF_TEXT_MIN_CHARS`; OCR progress and a cancellation flag are checked
+   against Postgres as it runs.
+2. **Normalize** — `LegalTextNormalizer` cleans the raw text; the
+   normalized text is also written back to MinIO (`normalized/{document_id}.txt`)
+   so the frontend can preview it.
+3. **Chunk** — `LegalChunker`, structure-aware (not just size-based):
+   `LegalStructureDetector` detects Vietnamese legal document headings
+   (Part/Chapter/Section/Article "Điều"/Clause "Khoản"/Point "Điểm"), one
+   chunk per Article by default, recursively split into Clause- then
+   Point-level chunks if an Article is too long. Each chunk carries
+   hierarchical metadata (`document_title`, `part`, `chapter`, `section`,
+   `article`, `clause`, `point`, `chunk_level`, `parent_id`, `source_file`).
+4. **Embed** — Gemini embeddings (`EMBEDDING_MODEL`), one call per chunk,
+   sequentially, with per-chunk progress written back to Postgres so the
+   frontend can poll real ingestion progress.
+5. **Store, dual-write, per document (old chunks deleted and rewritten on
+   re-ingest)**:
+   - **Elasticsearch** (`legal_hybrid_index`) — the actual retrieval store
+     used by `/ask`.
+   - **Postgres/pgvector** (`document_chunks` table, created by this
+     service) — a backup/audit copy. `/ask` never queries this directly;
+     don't assume it's involved in live retrieval.
+
+## Ask / RAG flow
+
+`AskService` is a LangGraph `StateGraph`. Regenerate an always-accurate
+diagram any time with `poetry run python scripts/generate_graph_diagram.py`
+(writes [`graph_diagram.mmd`](graph_diagram.mmd), checked into the repo —
+re-run the script if you suspect it's gone stale).
+
+```
+START -> intent_guard -> retrieve -> generate -> END
+                       -> reformat -> END
+                       -> safety_fallback / out_of_scope_fallback /
+                          security_fallback / service_unavailable_fallback -> END
+retrieve -> fallback -> END   (no chunks found)
+```
+
+1. **`intent_guard`** — a keyword blocklist catches obvious prompt-injection
+   attempts without calling the LLM; otherwise Gemini classifies the
+   question (JSON mode) into `LEGAL` / `UNSAFE` / `OUT_OF_SCOPE` /
+   `PROMPT_INJECTION` / `SERVICE_UNAVAILABLE` (fails closed after repeated
+   Gemini errors), and also returns whether it's reformat-only, a greeting,
+   the detected language, and a Vietnamese translation of the question
+   (the corpus is Vietnamese-only, so retrieval always searches in
+   Vietnamese regardless of the question's language).
+2. **`retrieve`** — optionally rewrites the query (for context-dependent
+   follow-ups like "vậy còn..."), embeds it, runs hybrid search (see
+   below), optionally reranks with Cohere, builds the numbered reference
+   block + `Citation` list for the prompt.
+3. **`generate`** — calls Gemini with a system prompt combining a fixed
+   template (`src/prompts/generation/system.md`) and a dynamic
+   length/depth guidance string derived from `target_words`.
+4. **Fallback nodes** return fixed, pre-written multilingual templates
+   (`src/prompts/messages/`) instead of a fresh generation call — translated
+   on the fly if the detected language isn't Vietnamese.
+5. **`reformat`** handles "restate/shorten/translate the previous answer"
+   without a new retrieval pass, reusing the last real assistant answer
+   from `history`.
+
+### Retrieval mechanics
+
+`ElasticsearchChunkStore.hybrid_search()` runs a KNN (cosine) vector search
+and a BM25 keyword search in parallel and fuses the two rankings with
+**Reciprocal Rank Fusion** (`score = Σ 1 / (RRF_K + rank)`), then filters
+out anything below `RETRIEVAL_MIN_RRF_SCORE`.
+
+### Citations
+
+Each retrieved chunk is numbered `TÀI LIỆU n` in the prompt; the model is
+instructed to inline a `[[n]]` marker right after any sentence that relies
+on that chunk. After generation, only the citations whose marker actually
+appears in the final answer are returned — **the backend/frontend should
+rely on this filtered list, not assume every retrieved chunk becomes a
+citation.**
+
+## Debugging/ops scripts
+
+None of these are part of the request-serving path:
+
+| Script | Purpose |
+|---|---|
+| `scripts/debug_ask.py "question"` | run one real question through `AskService` with LangSmith tracing enabled just for that process (`--with-history "q1" "q2"` for multi-turn) |
+| `scripts/print_node_metrics.py` | aggregate `logs/node_metrics.jsonl` into a per-node avg/median/min/max latency table |
+| `scripts/print_request_trace.py [request_id]` | print the node-by-node timeline for one request (defaults to the most recent) |
+| `scripts/reset_node_metrics_window.py` | rotate the metrics log so a fresh measurement window can start |
+| `scripts/generate_graph_diagram.py` | regenerate `graph_diagram.mmd` from the live compiled graph |
+
+## Evals
+
+`evals/` is an offline LangSmith-based evaluation of answer quality, not a
+CI gate. `evals/dataset.py` has ~13 hand-written questions against the
+Vietnamese Criminal Code (Điều 1–7); running it meaningfully requires that
+document already ingested in your DB via `POST /ingestions/documents` —
+**the exact source file/provenance for that ingested document wasn't
+tracked down as part of this handoff; confirm with the team before relying
+on it.** Evaluators: `status_matches_expected` (routing correctness),
+`citations_are_grounded` (checks citations aren't fabricated), and
+`answer_addresses_question` (LLM-as-judge via Gemini). Run:
+
+```bash
+poetry run python evals/run_eval.py   # requires LANGSMITH_API_KEY in .env
+```
+
+## Shared infrastructure with fe-be
+
+This service is tightly coupled to `fe-be` in two ways worth knowing before
+changing either repo:
+
+- **Same Postgres database.** Not just "reachable" — `PostgresChunkStore`
+  writes ingestion-progress fields (`totalChunks`, `processedChunks`,
+  `totalPages`, `processedPages`, `normalizedObjectKey`, `cancelRequested`)
+  **directly into `fe-be`'s own `documents` table** via raw SQL, so the
+  NestJS-side document list can show live progress. A schema change to
+  that table on the `fe-be` side will silently break ingestion progress
+  here with no compile-time warning (different language, different repo).
+- **Same MinIO bucket.** Documents, normalized text, and attachments are
+  all read/written by object key in the one bucket `fe-be` also uses —
+  there's no ownership boundary enforced between the two services at the
+  storage layer.
+
+## Known gaps in `ai-service-architecture.md`
+
+That doc is a good high-level starting point but has drifted in a few
+places — trust this README/the code over it for:
+
+- The LLM is **Gemini** (via `google-genai`, AI Studio or Vertex AI), not
+  OpenAI as the diagram states.
+- The API surface is larger than the two endpoints shown (see
+  [API surface](#api-surface) above).
+- Ingestion is structure-aware (Article/Clause/Point), not generic
+  size-based chunking.
+- PostgreSQL is correctly "backup", but the diagram doesn't show it also
+  being written to for cross-service progress tracking (see above).
+
+## Future improvements
+
+Not tracked as tickets anywhere else at time of writing — worth revisiting
+post-handoff:
+
+- No CI test gate — `pytest`/`evals` are run manually; consider wiring unit
+  tests into whatever CI the org adopts.
+- No retry/circuit-breaker around Elasticsearch/Postgres calls in the
+  request path (only Gemini calls have retry/backoff).
+- `evals/dataset.py` depends on a specific pre-ingested document with no
+  setup script to reproduce that state from scratch (see [Evals](#evals)).
