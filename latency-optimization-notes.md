@@ -363,12 +363,107 @@ can't be trusted to judge the fix's effect one way or the other — needs a
 re-test on a fresh quota window (next day, or a different API key) for a
 clean before/after read on that specific node.
 
+## Production deploy + the real bottleneck (found after deploy, not in dev)
+
+All of the above (`intent_guard_model`, client caching, retrieve sub-metrics)
+shipped to production (`legalai_ai_service` + `legalai_backend` rebuilt and
+restarted via the usual manual SSH deploy — this repo has no CI/CD). First
+production test (10 real questions, corpus-matched, 3s apart) came back far
+worse than any dev measurement — **median total 50s, worst case 81s** — and
+the cause was immediately visible in the container logs, unrelated to any
+code changed in this task:
+
+```
+Lỗi generate answer: 429 RESOURCE_EXHAUSTED... vertex-ai/generative-ai/docs/error-code-429
+[intent_guard] Gemini classify failed on attempt 1/3. Retrying after 5s...
+[intent_guard] Gemini classify failed on attempt 2/3. Retrying after 10s...
+```
+
+Checked `GeminiProviderSettings` in Postgres: production was running on
+**`vertex_ai`** (GCP project `gen-lang-client-0438246962`, likely on trial/
+Cloud-credit quota — these typically ship with very low default rate
+limits, sometimes just a few requests/minute). Ten sequential questions
+3 seconds apart — really not aggressive traffic — was enough to exhaust it
+and trigger repeated 429-retry-storms on top of already-slow calls. **This
+dwarfs every code-level optimization in this document combined**: the
+~1.5–2s saved by `intent_guard_model` + client caching is noise next to a
+single 429 retry cycle costing 15-40s.
+
+**Fix applied (config change, zero code):** switched the active provider to
+`ai_studio` via the admin UI (`/admin/ai-management`). Re-tested with 1 real
+question immediately after:
+
+| | `vertex_ai` (production, hit quota) | `ai_studio` (production, after switch) |
+|---|---|---|
+| intent_guard | 4.3s median (worst: 22.7s) | 2.7s, clean, no retries |
+| retrieve | ~10s median (retry-inflated) | 0.42s |
+| generate | 47s median (retry-inflated) | 21s |
+| **Total** | **~50s median, up to 81s** | **~26s, zero 429s in logs** |
+
+**This is the single highest-impact change made in this entire task**, and
+it's a config toggle, not a code change. If Vertex AI is ever switched back
+to (e.g. to spend GCP trial credit intentionally), get the project's quota
+raised first — see recommendation #3 above ("nâng cấp gói/quota") — or
+expect this same failure mode to recur.
+
+## `target_words` measurably affects `generate` time — real evidence, not just theory
+
+Recommendation #15 ("shorten `generate`'s output") was flagged earlier as
+unproven, with one data point casting doubt on it (a `max_output_tokens=4096`
+test was still slow). A real user test on production settled it: same kind
+of question ("so sánh Điều 1 và Điều 2 Bộ luật Hình sự"), different
+`ThinkingLevel` preset —
+
+| Preset | `targetWords` | Observed total time |
+|---|---|---|
+| Thấp (Low) | ~150 | **13s** |
+| Trung bình (Medium, current default) | ~300 | ~21-26s (see table above) |
+
+Roughly halving `targetWords` roughly halved the observed time. So
+`target_words` — not just the `maxOutputTokens` ceiling — measurably drives
+how long Gemini spends "thinking" even with `thinking_budget=-1` unchanged.
+This makes recommendation #15 the **most promising remaining lever that
+doesn't touch `thinking_budget` directly** and has actual (if small-sample)
+evidence behind it, unlike most of the other untried options in this
+document. Two ways to act on it, neither implemented yet:
+- Product/UX: make a shorter preset the default instead of "Trung bình", or
+  nudge users toward it when speed matters more than depth.
+- No forced change: this only helps if fewer users pick long presets —
+  doesn't fix the floor for anyone who genuinely wants a detailed answer.
+
+## Where this leaves the 5-second target
+
+**Not met.** Best case observed (Low preset, quota-healthy `ai_studio`,
+production): **13s**. Typical case (default Medium preset): **21-26s**. Both
+are well over 5s, and the dominant remaining cost in every measurement is
+`generate` itself (`thinking_budget=-1`), which this task deliberately did
+not touch — see the "Requires a product decision" section above for why,
+and what the options are if the team decides to revisit it.
+
+What *was* achieved: the two real, fixable engineering issues found this
+session — `intent_guard` unnecessarily sharing the heavy generation model,
+and a quota-exhausted provider silently causing 40-70s retry storms — are
+both resolved. Response times went from "occasionally 50-80s and visibly
+broken" to "consistently 13-26s and functioning", which is a real
+improvement even though it falls short of the 5s target stated in the
+ticket.
+
 ## What this doesn't cover yet
 
 - No isolated measurement of embed-call vs. ES-query time within
-  `retrieve` (see recommendation #2).
-- No data on how often the `intent_guard` retry path actually fires (would
-  need attempt-count logging).
-- No before/after re-measurement — the above are all recommendations, not
-  yet applied. Re-run `scripts/print_node_metrics.py` after any change to
-  confirm real impact rather than trusting the theory.
+  `retrieve` (see recommendation #2) — now that the sub-metrics exist,
+  this is trivial to pull from `node_metrics.jsonl` whenever needed, just
+  wasn't the focus of the analysis above.
+- No data on how often the `intent_guard` retry path actually fires under
+  real (non-quota-exhausted) traffic (would need attempt-count logging).
+- Recommendations #1, #2 (partially — sub-metrics exist, embed-vs-search
+  split from real traffic still unexamined), #4-8, #10, #12-14 in the
+  sections above remain untried — this document reflects what was
+  *investigated and reasoned about*, not a promise that every listed idea
+  works. Re-run `scripts/print_node_metrics.py` (or pull
+  `logs/node_metrics.jsonl` from the production container, as done above)
+  after any future change to confirm real impact rather than trusting
+  theory — this task's biggest lesson was that the theoretical bottleneck
+  (`generate`/`thinking_budget`) and the *actual* biggest bottleneck
+  encountered in practice (provider quota) were completely different
+  things, only found by testing against real infrastructure.
