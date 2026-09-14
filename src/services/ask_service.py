@@ -139,7 +139,13 @@ class AskService:
         model: str | None = None,
     ) -> None:
         self.settings = get_settings()
-        self.guard = IntentGuardService(provider, model)
+        # KHÔNG truyền `model` xuống guard nữa — guard tự dùng model riêng
+        # (settings.intent_guard_model, nhanh hơn model trả lời chính) trừ
+        # khi có nhu cầu override rõ ràng sau này. Vẫn truyền `provider`
+        # (ai_studio/vertex_ai) — đó là lựa chọn hạ tầng/xác thực, không phải
+        # lựa chọn CHẤT LƯỢNG như model, nên giữ đồng bộ với phần còn lại của
+        # request. Xem latency-optimization-notes.md.
+        self.guard = IntentGuardService(provider)
         # EmbeddingService không nhận model — luôn dùng model embedding riêng
         # (settings.embedding_model, vd "gemini-embedding-001"), không liên
         # quan tới model TRẢ LỜI admin chọn cho AI Studio/Vertex AI.
@@ -504,10 +510,29 @@ class AskService:
             question = state.get("question_vi") or state["question"]
             history_text = state["history_text"]
 
+            # Ghi riêng từng bước con của "retrieve" (rewrite/embed/search/
+            # rerank) vào node_metrics thay vì chỉ có tổng "retrieve" —
+            # trước đây chỉ in ra stdout (dòng "[latency] hybrid_search=...")
+            # nên không tổng hợp được qua scripts/print_node_metrics.py, phải
+            # đoán bước nào chiếm phần lớn thời gian. Xem
+            # latency-optimization-notes.md.
+            request_id = state.get("request_id", "")
+
+            rewrite_started = time.perf_counter()
             retrieval_query, rewrite_usage = self._resolve_retrieval_query(
                 question, history_text
             )
+            self.metrics.record(
+                request_id,
+                "retrieve.rewrite",
+                (time.perf_counter() - rewrite_started) * 1000,
+            )
+
+            embed_started = time.perf_counter()
             query_vector = self.embedder.embed_text(retrieval_query)
+            self.metrics.record(
+                request_id, "retrieve.embed", (time.perf_counter() - embed_started) * 1000
+            )
             embed_usage = self.embedder.last_usage
 
             # Rerank tắt: lấy đúng retrieval_top_k như cũ, không đổi hành vi.
@@ -526,12 +551,14 @@ class AskService:
                 query_vector, retrieval_query, pool_size=pool_size
             )
             search_elapsed_ms = (time.perf_counter() - search_started) * 1000
+            self.metrics.record(request_id, "retrieve.search", search_elapsed_ms)
 
             rerank_elapsed_ms = 0.0
             if rerank_enabled:
                 rerank_started = time.perf_counter()
                 hits = self.reranker.rerank(retrieval_query, hits)
                 rerank_elapsed_ms = (time.perf_counter() - rerank_started) * 1000
+                self.metrics.record(request_id, "retrieve.rerank", rerank_elapsed_ms)
 
                 # Lọc theo relevance_score CỦA COHERE (thang 0-1, khác thang
                 # RRF thô đã lọc ở hybrid_search) — phải lọc trước
