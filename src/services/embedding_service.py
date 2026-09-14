@@ -12,7 +12,7 @@ class EmbeddingService:
     def __init__(self, provider: GeminiProvider | None = None) -> None:
         self.settings = get_settings()
         self.client = build_genai_client(
-            self.settings, provider or self.settings.default_gemini_provider
+            provider or self.settings.default_gemini_provider
         )
         self.last_usage = TokenUsage()
 

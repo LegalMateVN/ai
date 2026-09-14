@@ -59,8 +59,18 @@ class Settings(BaseSettings):
     # request — giá trị thật do admin chọn RIÊNG cho từng provider ở trang
     # quản trị (GeminiProviderSettings.aiStudioModel/vertexAiModel), gửi kèm
     # mỗi request /ask, /titles, có hiệu lực ngay không cần redeploy AI
-    # service — xem GenerationService/IntentGuardService.
+    # service — xem GenerationService.
     default_gemini_model: str = "gemini-3.8-flash"
+    # Model RIÊNG cho intent_guard — trước đây dùng chung default_gemini_model
+    # (model admin chọn cho CHẤT LƯỢNG câu trả lời), nhưng phân loại
+    # LEGAL/UNSAFE/OUT_OF_SCOPE + dịch câu hỏi không cần model mạnh bằng model
+    # sinh câu trả lời chính, mà node này chạy trên 100% request và luôn đứng
+    # đầu pipeline (chặn mọi node sau) — xem latency-optimization-notes.md,
+    # đo thật intent_guard chiếm ~2.8s (p50)/8.1s (p90) mỗi request. Đổi sang
+    # bản "-lite" nhanh hơn đáng kể, không ảnh hưởng chất lượng câu trả lời
+    # cuối (model đó không đụng vào). AskService vẫn cho phép override qua
+    # tham số model của IntentGuardService nếu sau này cần.
+    intent_guard_model: str = "gemini-3.5-flash-lite"
     generation_temperature: float = 0.3
     chat_history_max_turns: int = 5
 
