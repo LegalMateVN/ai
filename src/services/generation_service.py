@@ -171,7 +171,7 @@ class GenerationService:
     ) -> None:
         self.settings = get_settings()
         self.client = build_genai_client(
-            self.settings, provider or self.settings.default_gemini_provider
+            provider or self.settings.default_gemini_provider
         )
         # Model dùng cho MỌI lệnh gọi Gemini của instance này (generate_answer,
         # rewrite_query, generate_title...) — admin chọn riêng theo từng
