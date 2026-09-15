@@ -68,7 +68,7 @@ graph TD
 
     PG[("PostgreSQL<br/>(Backup / Documents)")]:::external
 
-    LLM(("OpenAI API<br/>(LLM)")):::external
+    LLM(("Gemini API<br/>(LLM)")):::external
 
     %% ==========================================
     %% Document Ingestion Flow
@@ -160,4 +160,4 @@ The AI Service communicates with:
 - **NestJS Backend** through HTTP APIs.
 - **Elasticsearch** for hybrid text and vector search.
 - **PostgreSQL** for document/backup storage.
-- **OpenAI API** for LLM-based response generation.
+- **Gemini API** for LLM-based response generation.
