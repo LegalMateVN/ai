@@ -1,11 +1,13 @@
-"""Test IntentGuardService.classify parse đúng field mới "retrieval_query_vi"
-(câu hỏi tiếng Việt đã giải quyết ngữ cảnh, tính sẵn TRONG CÙNG lệnh Gemini
-với classify — xem guard.md, latency-optimization-notes.md mục #10) — dùng
-thay cho lệnh generator.rewrite_query riêng trước đây.
+"""Tests that IntentGuardService.classify correctly parses the new
+"retrieval_query_vi" field (the Vietnamese question with context already
+resolved, computed WITHIN THE SAME Gemini call as classify — see guard.md,
+latency-optimization-notes.md item #10) — used instead of the old separate
+generator.rewrite_query call.
 
-Dùng dummy_settings_env (xem conftest.py) nên KHÔNG cần key Gemini thật. Thay
-self.client bằng fake client trả JSON hợp lệ, không gọi Gemini thật — cùng
-pattern với test_intent_guard_service_token_limits.py.
+Uses dummy_settings_env (see conftest.py) so it needs NO real Gemini key.
+Replaces self.client with a fake client that returns valid JSON, never
+calling real Gemini — same pattern as
+test_intent_guard_service_token_limits.py.
 """
 
 import json
@@ -66,8 +68,9 @@ def test_classify_parses_retrieval_query_vi_from_response(dummy_settings_env):
 def test_classify_defaults_retrieval_query_vi_to_question_vi_when_missing(
     dummy_settings_env,
 ):
-    """Model bỏ trống field mới (chưa nâng cấp prompt, hoặc model lỡ quên) ->
-    default an toàn về question_vi, không phải chuỗi rỗng.
+    """The model leaves the new field empty (an outdated prompt, or the
+    model simply forgot) -> safely defaults to question_vi, not an empty
+    string.
     """
     service = IntentGuardService()
     fake_text = json.dumps(
@@ -90,8 +93,9 @@ def test_classify_defaults_retrieval_query_vi_to_question_vi_when_missing(
 def test_injection_keyword_block_sets_retrieval_query_vi_to_question(
     dummy_settings_env,
 ):
-    """Chặn rule-based (không qua LLM) -> retrieval_query_vi = question gốc,
-    khớp với question_vi ở cùng nhánh này (không dịch/rewrite gì cả).
+    """Rule-based block (never went through the LLM) -> retrieval_query_vi
+    = the original question, matching question_vi on this same branch (no
+    translation/rewrite at all).
     """
     service = IntentGuardService()
 

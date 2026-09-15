@@ -16,19 +16,22 @@ class Settings(BaseSettings):
     tesseract_cmd: str | None = None
     poppler_path: str | None = None
 
-    # Bắt buộc khi có request dùng provider AI_STUDIO (mặc định). Provider
-    # VERTEX_AI không cần key này — xác thực bằng ADC (gcloud auth
-    # application-default login) hoặc GOOGLE_APPLICATION_CREDENTIALS — xem
-    # build_genai_client (src/core/genai_client.py).
+    # Required when a request uses the AI_STUDIO provider (the default).
+    # The VERTEX_AI provider doesn't need this key — it authenticates via
+    # ADC (gcloud auth application-default login) or
+    # GOOGLE_APPLICATION_CREDENTIALS — see build_genai_client
+    # (src/core/genai_client.py).
     gemini_api_key: str | None = None
-    # Provider dùng khi caller (NestJS) không gửi field gemini_provider —
-    # bảo toàn hành vi cũ cho các request/script chưa cập nhật. NestJS resolve
-    # provider thật từ bảng GeminiProviderSettings (admin đổi live, không cần
-    # redeploy AI service) rồi gửi kèm mỗi request /ask, /titles — xem
+    # Provider used when the caller (NestJS) doesn't send a gemini_provider
+    # field — preserves old behavior for requests/scripts that haven't been
+    # updated. NestJS resolves the real provider from the
+    # GeminiProviderSettings table (admin changes it live, no AI service
+    # redeploy needed) and sends it with every /ask, /titles request — see
     # AskRequest.gemini_provider, GenerateTitleRequest.gemini_provider.
     default_gemini_provider: GeminiProvider = GeminiProvider.AI_STUDIO
-    # Chỉ cần khi có request dùng provider VERTEX_AI — project đã bật Vertex
-    # AI API + xác thực ADC trên máy/server chạy service này.
+    # Only needed when a request uses the VERTEX_AI provider — the project
+    # must have the Vertex AI API enabled + ADC auth on the machine/server
+    # running this service.
     gcp_project_id: str | None = None
     gcp_location: str = "us-central1"
     embedding_model: str = "gemini-embedding-001"
@@ -55,53 +58,62 @@ class Settings(BaseSettings):
     minio_bucket: str = "legal-documents"
     minio_secure: bool = False
 
-    # Model dùng khi caller (NestJS) không gửi field gemini_model trong
-    # request — giá trị thật do admin chọn RIÊNG cho từng provider ở trang
-    # quản trị (GeminiProviderSettings.aiStudioModel/vertexAiModel), gửi kèm
-    # mỗi request /ask, /titles, có hiệu lực ngay không cần redeploy AI
-    # service — xem GenerationService.
+    # Model used when the caller (NestJS) doesn't send a gemini_model field
+    # in the request — the real value is chosen SEPARATELY per provider by
+    # the admin on the management page
+    # (GeminiProviderSettings.aiStudioModel/vertexAiModel), sent with every
+    # /ask, /titles request, taking effect immediately without an AI
+    # service redeploy — see GenerationService.
     default_gemini_model: str = "gemini-3.8-flash"
-    # Model RIÊNG cho intent_guard — trước đây dùng chung default_gemini_model
-    # (model admin chọn cho CHẤT LƯỢNG câu trả lời), nhưng phân loại
-    # LEGAL/UNSAFE/OUT_OF_SCOPE + dịch câu hỏi không cần model mạnh bằng model
-    # sinh câu trả lời chính, mà node này chạy trên 100% request và luôn đứng
-    # đầu pipeline (chặn mọi node sau) — xem latency-optimization-notes.md,
-    # đo thật intent_guard chiếm ~2.8s (p50)/8.1s (p90) mỗi request. Đổi sang
-    # bản "-lite" nhanh hơn đáng kể, không ảnh hưởng chất lượng câu trả lời
-    # cuối (model đó không đụng vào). AskService vẫn cho phép override qua
-    # tham số model của IntentGuardService nếu sau này cần.
+    # A DEDICATED model for intent_guard — it used to share
+    # default_gemini_model (the model the admin picks for answer QUALITY),
+    # but classifying LEGAL/UNSAFE/OUT_OF_SCOPE + translating the question
+    # doesn't need a model as strong as the main answer model, while this
+    # node runs on 100% of requests and always sits at the front of the
+    # pipeline (blocking every node after it) — see
+    # latency-optimization-notes.md, which measured intent_guard taking
+    # ~2.8s (p50)/8.1s (p90) per request. Switching to the "-lite" version
+    # is significantly faster, with no effect on final answer quality
+    # (that model is untouched). AskService still allows overriding this
+    # via IntentGuardService's model parameter if ever needed later.
     intent_guard_model: str = "gemini-3.5-flash-lite"
     generation_temperature: float = 0.3
     chat_history_max_turns: int = 5
 
-    # Trần max_output_tokens cho các node LLM PHỤ (không phải node sinh câu
-    # trả lời chính — node đó dùng ThinkingLevel.maxOutputTokens do admin cấu
-    # hình runtime, xem GenerationService.generate_answer). Chỉ cần một trần
-    # tĩnh để chặn Gemini sinh output vượt kỳ vọng (tốn token/tiền/latency)
-    # khi model đi lệch hướng — không cần admin tune runtime như node chính.
+    # max_output_tokens cap for the SECONDARY LLM nodes (not the main
+    # answer-generation node — that one uses ThinkingLevel.maxOutputTokens,
+    # admin-configured at runtime, see GenerationService.generate_answer).
+    # Just needs a static cap to stop Gemini producing more output than
+    # expected (wasting tokens/money/latency) if the model drifts off track
+    # — no need for the admin to tune it at runtime like the main node.
     #
-    # intent_guard trả JSON có field question_vi CHỨA NGUYÊN VĂN bản dịch câu
-    # hỏi người dùng (không phải output ngắn cố định) — FE không giới hạn độ
-    # dài câu hỏi, nên cần trần rộng để câu hỏi dài (mô tả tình huống nhiều
-    # câu) không bị cắt giữa JSON. Cắt giữa chừng -> json.loads() lỗi -> rơi
-    # vào nhánh fail-closed (SERVICE_UNAVAILABLE) ngay cả khi câu hỏi hợp lệ.
+    # intent_guard's JSON response has a question_vi field containing the
+    # user's question translated VERBATIM (not a short fixed output) — the
+    # FE doesn't limit question length, so a generous cap is needed so a
+    # long question (a multi-sentence description of a situation) doesn't
+    # get cut off mid-JSON. A mid-cut -> json.loads() fails -> falls into
+    # the fail-closed branch (SERVICE_UNAVAILABLE) even for a valid
+    # question.
     intent_guard_max_output_tokens: int = 2048
-    # intent_guard là node duy nhất trong nhóm này KHÔNG tắt hẳn thinking
-    # (thinking_budget=0) — trước đây (khi chưa giới hạn max_output_tokens)
-    # node luôn ngầm dùng thinking mặc định của Gemini, có thể đã góp phần
-    # vào độ chính xác phân loại các câu hỏi mập mờ (vd câu hỏi luật lao động
-    # hỏi kiểu thân mật — xem commit fix(intent_guard) cũ). Đặt một ngân sách
-    # NHỎ thay vì 0 để vẫn giữ được phần đó, nhưng đủ nhỏ so với
-    # intent_guard_max_output_tokens để không tái diễn bug JSON bị cắt giữa
-    # chừng (thinking ăn hết trần) từng gây fail-closed nhầm câu hỏi hợp lệ.
+    # intent_guard is the only node in this group that does NOT fully
+    # disable thinking (thinking_budget=0) — before max_output_tokens was
+    # capped, this node always implicitly used Gemini's default thinking,
+    # which may have contributed to classification accuracy on ambiguous
+    # questions (e.g. a casually-phrased labor-law question — see the old
+    # fix(intent_guard) commit). A SMALL budget is set instead of 0 to keep
+    # that benefit, while staying small enough relative to
+    # intent_guard_max_output_tokens to avoid repeating the bug where JSON
+    # got cut off mid-way (thinking eating the whole cap), which once
+    # caused a valid question to fail closed.
     intent_guard_thinking_budget: int = 256
-    # Tương tự: câu hỏi viết lại có thể dài nếu gộp nhiều ngữ cảnh lịch sử
-    # hội thoại, không chỉ là 1 câu ngắn.
+    # Same idea: a rewritten question can be long if it folds in a lot of
+    # conversation history context, not just a short single sentence.
     rewrite_max_output_tokens: int = 1024
     title_max_output_tokens: int = 64
-    # Reformat có thể dài tương đương câu trả lời gốc (người dùng chỉ đổi
-    # định dạng/ngôn ngữ, không đổi độ dài nội dung) nên dùng chung mức trần
-    # với default của generate_answer thay vì giới hạn ngắn như các node khác.
+    # A reformat can be as long as the original answer (the user is only
+    # changing format/language, not the content's length), so it shares
+    # the same cap as generate_answer's default instead of the short limit
+    # used by other nodes.
     reformat_max_output_tokens: int = 2048
     translate_fixed_answer_max_output_tokens: int = 512
 
@@ -111,36 +123,40 @@ class Settings(BaseSettings):
     retrieval_rrf_k: int = 60
     retrieval_min_rrf_score: float = 0.015
 
-    # Tắt mặc định (opt-in) — bật bằng RERANK_ENABLED=true sau khi có
-    # COHERE_API_KEY và đã test xong chất lượng/latency.
+    # Disabled by default (opt-in) — turn on with RERANK_ENABLED=true once
+    # COHERE_API_KEY is set and quality/latency testing is done.
     rerank_enabled: bool = False
     cohere_api_key: str | None = None
     rerank_model: str = "rerank-v3.5"
-    # Số chunk lấy thô từ hybrid_search trước khi rerank — rộng hơn
-    # retrieval_top_k để reranker có nhiều lựa chọn hơn RRF thô.
+    # Number of chunks fetched raw from hybrid_search before reranking —
+    # wider than retrieval_top_k so the reranker has more candidates to
+    # choose from than raw RRF.
     rerank_candidate_pool_size: int = 20
     rerank_timeout_seconds: float = 4.0
-    # Ngưỡng relevance_score (thang 0-1 của Cohere) tối thiểu để giữ lại một
-    # chunk sau rerank — mặc định 0.0 (không lọc gì, giữ hành vi cũ). Chỉ có
-    # tác dụng khi rerank_enabled=true.
+    # Minimum relevance_score (Cohere's 0-1 scale) for a chunk to be kept
+    # after reranking — defaults to 0.0 (no filtering, preserves old
+    # behavior). Only takes effect when rerank_enabled=true.
     rerank_min_relevance_score: float = 0.0
 
-    # Ghi thời gian chạy thật của từng node trong graph LangGraph ra file
-    # JSONL cục bộ (KHÔNG chứa nội dung câu hỏi/câu trả lời) để tổng hợp số
-    # liệu vận hành thật cho báo cáo — xem scripts/print_node_metrics.py.
-    # Không gọi dịch vụ ngoài nào (không LangSmith), tắt được nếu cần.
+    # Logs each LangGraph node's real running time to a local JSONL file
+    # (contains NO question/answer content) to aggregate real operational
+    # metrics for reporting — see scripts/print_node_metrics.py. Doesn't
+    # call any external service (not LangSmith), can be turned off if
+    # needed.
     node_metrics_enabled: bool = True
     node_metrics_log_path: str = "logs/node_metrics.jsonl"
-    # Tự xoay vòng khi vượt dung lượng này — tránh phình to vô hạn theo thời
-    # gian (xem NodeMetricsRecorder._rotate). Tổng dung lượng tối đa trên đĩa
-    # ~ node_metrics_max_bytes * (node_metrics_backup_count + 1).
+    # Rotates automatically once this size is exceeded — prevents unbounded
+    # growth over time (see NodeMetricsRecorder._rotate). Max total disk
+    # usage ~ node_metrics_max_bytes * (node_metrics_backup_count + 1).
     node_metrics_max_bytes: int = 5 * 1024 * 1024
     node_metrics_backup_count: int = 5
 
-    # Chỉ dùng cho eval offline bằng dataset TỰ SOẠN (evals/run_eval.py) —
-    # khác hẳn quyết định KHÔNG bật LangSmith tracing trên traffic thật vì lý
-    # do bảo mật dữ liệu khách hàng (xem evals/dataset.py). Không set thì
-    # evals/run_eval.py tự báo lỗi rõ ràng thay vì chạy rồi lỗi giữa chừng.
+    # Only used for offline evals with a HAND-WRITTEN dataset
+    # (evals/run_eval.py) — completely separate from the decision NOT to
+    # enable LangSmith tracing on real traffic, for customer data privacy
+    # reasons (see evals/dataset.py). Leaving it unset makes
+    # evals/run_eval.py fail with a clear error up front instead of running
+    # and failing partway through.
     langsmith_api_key: str | None = None
     langsmith_project: str | None = None
 

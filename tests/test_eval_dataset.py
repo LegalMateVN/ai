@@ -1,8 +1,9 @@
-"""Test cấu trúc bộ dataset eval (evals/dataset.py) — không test nội dung
-pháp lý có đúng luật hay không (đó là việc của con người soát khi thêm case
-mới), chỉ test bất biến về CẤU TRÚC: mỗi case "answered" phải có đủ
-expected_article + expected_answer_summary để 2 evaluator kia chấm được,
-case không phải "answered" thì không được set nhầm 2 trường đó.
+"""Tests the STRUCTURE of the eval dataset (evals/dataset.py) — doesn't
+test whether the legal content is actually correct (that's for a human to
+review when adding a new case), only tests structural invariants: every
+"answered" case must have both expected_article + expected_answer_summary
+so the other two evaluators can grade it, and a non-"answered" case must
+not mistakenly set either of those two fields.
 """
 
 from evals.dataset import build_examples

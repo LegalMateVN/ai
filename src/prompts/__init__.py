@@ -4,17 +4,19 @@ _PROMPTS_ROOT = Path(__file__).resolve().parent
 
 
 def load_prompt(relative_path: str) -> str:
-    """Đọc nội dung 1 file .md trong src/prompts/ (vd "generation/system.md").
-    Chỉ gọi ở module-level lúc import — kết quả gán thẳng vào hằng số, nên tự
-    nhiên chỉ đọc file 1 lần cho suốt vòng đời process, không cần cache riêng.
+    """Reads the content of one .md file under src/prompts/ (e.g.
+    "generation/system.md"). Only called at module level during import —
+    the result is assigned straight to a constant, so it naturally only
+    reads the file once for the process's whole lifetime, no separate
+    cache needed.
     """
     return (_PROMPTS_ROOT / relative_path).read_text(encoding="utf-8").strip()
 
 
 def load_prompt_dir(relative_dir: str) -> dict[str, str]:
-    """Đọc toàn bộ file .md trong 1 thư mục con thành dict {tên_file: nội
-    dung} — dùng cho các bộ bản dịch tĩnh theo mã ngôn ngữ (vd
-    messages/security_answer_translations/vi.md -> key "vi").
+    """Reads every .md file in a subdirectory into a dict {file_name:
+    content} — used for sets of static translations keyed by language code
+    (e.g. messages/security_answer_translations/vi.md -> key "vi").
     """
     directory = _PROMPTS_ROOT / relative_dir
     return {

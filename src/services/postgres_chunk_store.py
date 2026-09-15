@@ -102,11 +102,13 @@ class PostgresChunkStore:
         return updated_count
 
     def set_ingestion_progress(self, document_id: int, total_chunks: int) -> None:
-        """Khởi tạo tiến trình ingest cho FE poll qua GET /documents/:id.
+        """Initializes ingest progress for the FE to poll via
+        GET /documents/:id.
 
-        Ghi trực tiếp vào bảng "documents" — bảng này do NestJS/TypeORM quản
-        lý (không phải document_chunks), nhưng dùng chung 1 Postgres instance
-        nên ghi thẳng bằng SQL thô là đủ, không cần gọi ngược qua NestJS.
+        Writes directly into the "documents" table — a table owned by
+        NestJS/TypeORM (not document_chunks), but since it's the same
+        Postgres instance, writing straight through with raw SQL is enough,
+        no need to call back into NestJS.
         """
         conn = self._get_connection(register_pgvector=False)
         cur = conn.cursor()
@@ -125,9 +127,10 @@ class PostgresChunkStore:
         conn.close()
 
     def set_ocr_progress(self, document_id: int, total_pages: int) -> None:
-        """Khởi tạo tiến trình parse/OCR theo trang cho FE poll — cùng cơ
-        chế với set_ingestion_progress() nhưng cho pha parse (trước chunk),
-        chủ yếu có ý nghĩa với PDF scan cần OCR nhiều trang.
+        """Initializes per-page parse/OCR progress for the FE to poll —
+        same mechanism as set_ingestion_progress() but for the parse phase
+        (before chunking), mainly meaningful for scanned PDFs that need
+        OCR across many pages.
         """
         conn = self._get_connection(register_pgvector=False)
         cur = conn.cursor()
@@ -163,11 +166,12 @@ class PostgresChunkStore:
         conn.close()
 
     def set_normalized_object_key(self, document_id: int, object_key: str) -> None:
-        """Lưu vị trí MinIO của bản text đã chuẩn hóa (trước khi chunk/embed).
+        """Saves the MinIO location of the normalized text (before
+        chunking/embedding).
 
-        Ghi trực tiếp vào bảng "documents" do NestJS/TypeORM quản lý — cùng
-        cơ chế với set_ingestion_progress() ở trên, dùng chung 1 Postgres
-        instance nên không cần gọi ngược qua NestJS.
+        Writes directly into the "documents" table owned by NestJS/TypeORM
+        — same mechanism as set_ingestion_progress() above, same Postgres
+        instance so there's no need to call back into NestJS.
         """
         conn = self._get_connection(register_pgvector=False)
         cur = conn.cursor()
@@ -203,11 +207,13 @@ class PostgresChunkStore:
         conn.close()
 
     def is_cancel_requested(self, document_id: int) -> bool:
-        """Cờ hủy do NestJS đặt qua PATCH /documents/:id/cancel-ingestion.
+        """Cancellation flag set by NestJS via PATCH
+        /documents/:id/cancel-ingestion.
 
-        Đọc trực tiếp bảng "documents" (cùng cơ chế với các hàm ghi tiến
-        trình ở trên) — kiểm tra mỗi vòng lặp embed 1 chunk để việc hủy có
-        hiệu lực gần như ngay lập tức, không cần cơ chế IPC riêng.
+        Reads directly from the "documents" table (same mechanism as the
+        progress-writing functions above) — checked on every embed-one-chunk
+        loop iteration so cancellation takes effect almost immediately,
+        without needing a separate IPC mechanism.
         """
         conn = self._get_connection(register_pgvector=False)
         cur = conn.cursor()
@@ -231,10 +237,11 @@ class PostgresChunkStore:
         self,
         chunks_with_embeddings: list[tuple[LegalChunk, list[float]]],
     ) -> int:
-        """Insert theo batch, dùng 1 connection duy nhất — trước đây mở/đóng
-        1 connection Postgres riêng cho MỖI chunk, với tài liệu vài trăm Điều
-        thì phần này một mình cũng mất hàng chục giây, xảy ra sau khi
-        processedChunks đã báo 100% (embedding xong) nên nhìn như bị treo.
+        """Batched insert, using a single connection — it used to open/close
+        a separate Postgres connection for EACH chunk, which alone took tens
+        of seconds for a document with a few hundred Điều; this happened
+        right after processedChunks already reported 100% (embedding done),
+        so it looked like it had hung.
         """
         if not chunks_with_embeddings:
             return 0

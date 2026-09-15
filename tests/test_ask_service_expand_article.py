@@ -1,16 +1,19 @@
-"""Test AskService._expand_hits_to_full_articles / _merge_article_chunks —
-bước ráp lại đủ nội dung 1 Điều đã bị LegalChunker chia nhỏ (khoản/điểm)
-trước khi build reference_text đưa vào prompt (xem legal_chunker.py và
-ask_service.py::_retrieve_node).
+"""Tests AskService._expand_hits_to_full_articles / _merge_article_chunks
+— the step that reassembles the full content of an Điều that LegalChunker
+split up (khoản/điểm) before building the reference_text that goes into
+the prompt (see legal_chunker.py and ask_service.py::_retrieve_node).
 
-Trước khi có bước này, hybrid_search chỉ trả về TOP-K mảnh rời rạc của 1
-Điều dài (vd Điều 3 Bộ luật Hình sự bị chia thành ~8-10 chunk cấp
-khoản/điểm) — model nhận thiếu ngữ cảnh và báo "tài liệu không đầy đủ" dù
-văn bản gốc đủ. Test này khoá lại hành vi ráp nối đúng, không cần Elasticsearch
-thật (mock ElasticsearchChunkStore.get_chunks_by_parent_ids).
+Before this step existed, hybrid_search only returned the TOP-K
+disjointed fragments of a long Điều (e.g. Điều 3 of the Penal Code split
+into ~8-10 khoản/điểm-level chunks) — the model received incomplete
+context and reported "incomplete documents" even though the source text
+was complete. This test locks in the correct reassembly behavior, with no
+need for real Elasticsearch (mocks
+ElasticsearchChunkStore.get_chunks_by_parent_ids).
 
-Dùng dummy_settings_env (xem conftest.py) nên KHÔNG cần key Gemini/Postgres/
-Minio thật — mọi service con chỉ tạo client, không gọi mạng lúc __init__.
+Uses dummy_settings_env (see conftest.py) so it needs NO real
+Gemini/Postgres/Minio key — every sub-service only constructs a client, no
+network call at __init__.
 """
 
 from src.services.ask_service import AskService
@@ -35,9 +38,10 @@ def _chunk(content: str, chunk_index: int, chunk_level: str, parent_id: str) -> 
 def test_merge_article_chunks_dedupes_repeated_article_and_clause_heading(
     dummy_settings_env,
 ):
-    """Mỗi chunk con tự lặp lại dòng tiêu đề Điều (và Khoản, nếu là chunk cấp
-    "point") ở đầu content — ráp lại phải chỉ giữ đúng 1 lần mỗi tiêu đề,
-    không lặp lại "Điều 3..." hay "1. Đối với người phạm tội:" nhiều lần.
+    """Each child chunk repeats the Điều heading line (and the Khoản one
+    too, for a "point"-level chunk) at the start of its content —
+    reassembly must keep each heading exactly once, not repeat "Điều 3..."
+    or "1. Đối với người phạm tội:" multiple times.
     """
     service = AskService()
 
@@ -129,8 +133,9 @@ def test_merge_article_chunks_falls_back_when_all_chunks_empty(dummy_settings_en
 
 
 def test_expand_hits_without_parent_id_pass_through_unchanged(dummy_settings_env):
-    """Hit không có parent_id (dữ liệu cũ trước khi có field này, hoặc chunk
-    không thuộc kiến trúc Điều/Khoản/Điểm) -> giữ nguyên, không gọi ES thêm.
+    """A hit without a parent_id (old data from before this field existed,
+    or a chunk that isn't part of the Điều/Khoản/Điểm structure) -> passed
+    through unchanged, no extra ES call.
     """
     service = AskService()
     source = {"content": "Một đoạn không thuộc điều luật nào cụ thể.", "metadata": {}}
@@ -144,11 +149,12 @@ def test_expand_hits_without_parent_id_pass_through_unchanged(dummy_settings_env
 def test_expand_hits_collapses_multiple_hits_of_same_article_into_one(
     dummy_settings_env, monkeypatch
 ):
-    """2 hit khác nhau (2 điểm khác nhau của cùng Điều 3) lọt top-k -> sau khi
-    expand chỉ còn ĐÚNG 1 khối đã ráp đủ cho Điều 3, không lặp lại 2 lần, và
-    get_chunks_by_parent_ids chỉ được gọi ĐÚNG 1 LẦN (gộp batch) dù có 2 hit
-    cùng parent_id -- đây là điểm mấu chốt giữ latency không tăng đáng kể
-    (xem latency-optimization-notes.md).
+    """2 different hits (2 different points of the same Điều 3) make the
+    top-k -> after expanding, only EXACTLY 1 fully-assembled block for
+    Điều 3 remains, not duplicated twice, and get_chunks_by_parent_ids is
+    called EXACTLY ONCE (batched) despite 2 hits sharing the same
+    parent_id -- this is the key point that keeps latency from increasing
+    noticeably (see latency-optimization-notes.md).
     """
     service = AskService()
     parent_id = "bo_luat_hinh_su.pdf::Điều 3"
@@ -181,9 +187,10 @@ def test_expand_hits_collapses_multiple_hits_of_same_article_into_one(
 
     def fake_get_chunks_by_parent_ids(parent_ids):
         call_count["n"] += 1
-        # get_chunks_by_parent_ids (ES thật) tự dedupe bằng set() bên trong
-        # (xem elasticsearch_chunk_store.py) -- caller không cần tự lọc
-        # trùng trước khi gọi, chỉ cần đảm bảo ĐÚNG 1 lượt gọi duy nhất.
+        # get_chunks_by_parent_ids (the real ES version) dedupes itself
+        # via set() internally (see elasticsearch_chunk_store.py) -- the
+        # caller doesn't need to filter duplicates before calling, it just
+        # needs to guarantee EXACTLY ONE call.
         assert set(parent_ids) == {parent_id}
         return {parent_id: all_siblings}
 
@@ -197,12 +204,12 @@ def test_expand_hits_collapses_multiple_hits_of_same_article_into_one(
     assert call_count["n"] == 1
     assert len(result) == 1
     merged_source, score = result[0]
-    assert score == 0.95  # giữ điểm của hit xuất hiện trước (thứ hạng cao hơn)
+    assert score == 0.95  # keeps the score of the first-appearing hit (higher rank)
     assert "d) Nghiêm trị" in merged_source["content"]
     assert "đ) Đối với người lần đầu" in merged_source["content"]
     assert "e) Đối với người bị phạt tù" in merged_source["content"]
-    # "1. Đối với người phạm tội:" chỉ xuất hiện đúng 1 lần dù cả 3 sibling
-    # đều lặp lại dòng này trong content gốc.
+    # "1. Đối với người phạm tội:" appears exactly once even though all 3
+    # siblings repeat this line in their original content.
     assert merged_source["content"].count("1. Đối với người phạm tội:") == 1
 
 

@@ -17,10 +17,10 @@ def _make_parser(monkeypatch, poppler_path=None):
 
 
 def test_extract_page_text_uses_pdftotext_not_pypdf(monkeypatch):
-    # pypdf's PageObject.extract_text() chèn nhầm khoảng trắng giữa 1 số ký
-    # tự có dấu (vd "đất" -> "đ ất") - test này chỉ cần xác nhận
-    # _extract_page_text KHÔNG gọi qua pypdf nữa, gọi đúng pdftotext (poppler)
-    # với đúng trang cần trích.
+    # pypdf's PageObject.extract_text() inserts a stray space between some
+    # accented characters (e.g. "đất" -> "đ ất") - this test just needs to
+    # confirm _extract_page_text no longer goes through pypdf, and instead
+    # calls pdftotext (poppler) correctly with the right page to extract.
     parser = _make_parser(monkeypatch)
 
     calls = []

@@ -5,23 +5,26 @@ from pydantic import BaseModel
 
 class TokenUsage(BaseModel):
     prompt_tokens: int = 0
-    # Chỉ token của phần chữ thật sự hiển thị cho người dùng — KHÔNG gồm
-    # thinking_tokens (xem field bên dưới). Trước đây gộp chung vào 1 field
-    # "completion_tokens" theo đúng cách OpenAI tính phí reasoning model,
-    # nhưng tách riêng cho rõ ràng vì dự án đang phát triển, chưa có dữ liệu
-    # cũ cần giữ tương thích.
+    # Only tokens of the text actually shown to the user — does NOT
+    # include thinking_tokens (see the field below). Used to be folded
+    # into one "completion_tokens" field, matching how OpenAI bills
+    # reasoning models, but split out separately for clarity since the
+    # project is still under active development with no old data that
+    # needs to stay compatible.
     answer_tokens: int = 0
-    # Token model dùng để "suy nghĩ" nội bộ trước khi trả lời (Gemini
-    # thinking_config.thinking_budget) — không hiện trong answer nhưng vẫn bị
-    # tính phí như output token. 0 nếu thinking bị tắt hoặc model không hỗ trợ.
+    # Tokens the model uses to "think" internally before answering
+    # (Gemini's thinking_config.thinking_budget) — not shown in the
+    # answer, but still billed like an output token. 0 if thinking is
+    # disabled or the model doesn't support it.
     thinking_tokens: int = 0
-    # Lấy thẳng total_token_count từ API, KHÔNG tự cộng 3 field trên lại — để
-    # không lệch nếu Gemini tính thêm loại token khác (cache, tool-call...)
-    # sau này mà code ở đây chưa kịp cập nhật.
+    # Taken directly from the API's total_token_count, NOT computed by
+    # summing the 3 fields above — so it doesn't drift if Gemini starts
+    # billing some other token type (cache, tool-call...) later that this
+    # code hasn't been updated to handle yet.
     total_tokens: int = 0
-    # Embedding API của Gemini không trả token count, chỉ trả số ký tự được
-    # tính phí — giữ riêng field này, không gộp lẫn vào total_tokens để
-    # tránh hiểu nhầm là cùng đơn vị.
+    # Gemini's embedding API doesn't return a token count, only a billed
+    # character count — kept as its own field, not folded into
+    # total_tokens, to avoid the impression that they're the same unit.
     embedding_characters: int = 0
 
     def __add__(self, other: "TokenUsage") -> "TokenUsage":
@@ -35,8 +38,8 @@ class TokenUsage(BaseModel):
 
 
 def usage_from_response(usage_metadata: Any) -> TokenUsage:
-    """Chuyển usage_metadata trả về từ generate_content/generate_content_stream
-    của Gemini thành TokenUsage.
+    """Converts the usage_metadata returned by Gemini's
+    generate_content/generate_content_stream into a TokenUsage.
     """
     if usage_metadata is None:
         return TokenUsage()

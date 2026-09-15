@@ -1,16 +1,18 @@
-"""In timeline CỦA MỘT REQUEST CỤ THỂ (node nào chạy, mất bao nhiêu giây,
-theo đúng thứ tự thực thi) — đọc từ file JSONL do NodeMetricsRecorder ghi lúc
-chạy traffic thật (xem ask_service.py: _timed_node). Khác với
-print_node_metrics.py (thống kê TRUNG BÌNH qua nhiều request), script này chỉ
-tập trung vào 1 request_id để xem đúng thứ tự + thời gian của 1 lượt hỏi cụ
-thể. Không gọi dịch vụ ngoài nào (không LangSmith) — file log chỉ có tên
-node + thời gian, không có nội dung câu hỏi/câu trả lời, nên an toàn dùng bất
-kỳ lúc nào, kể cả trên server thật (khác scripts/debug_ask.py).
+"""Prints the timeline OF ONE SPECIFIC REQUEST (which node ran, how long it
+took, in actual execution order) — reads the JSONL file written by
+NodeMetricsRecorder while running real traffic (see ask_service.py:
+_timed_node). Unlike print_node_metrics.py (AVERAGE statistics across many
+requests), this script focuses on a single request_id to see the exact
+order + timing of one specific question turn. Calls no external service
+(not LangSmith) — the log file only has node name + duration, no
+question/answer content, so it's safe to use anytime, even against a real
+server (unlike scripts/debug_ask.py).
 
-Không truyền request_id: mặc định lấy request GẦN NHẤT ghi trong file — tiện
-để chạy thử 1 câu hỏi qua API xong, gọi ngay script này xem breakdown.
+No request_id given: defaults to the MOST RECENT request in the file —
+convenient for running a test question through the API and immediately
+calling this script to see the breakdown.
 
-Chạy: poetry run python scripts/print_request_trace.py [request_id]
+Run: poetry run python scripts/print_request_trace.py [request_id]
 """
 
 import json
@@ -47,8 +49,9 @@ def main() -> None:
         print("Hãy chạy thử 1 câu hỏi thật qua hệ thống trước, rồi chạy lại script này.")
         return
 
-    # Mặc định: request_id của dòng CUỐI CÙNG trong file — record() ghi ngay
-    # khi 1 node chạy xong nên dòng cuối luôn thuộc request mới nhất.
+    # Default: the request_id of the LAST line in the file — record()
+    # writes as soon as a node finishes, so the last line always belongs
+    # to the most recent request.
     request_id = sys.argv[1] if len(sys.argv) > 1 else records[-1]["request_id"]
 
     rows = [r for r in records if r["request_id"] == request_id]

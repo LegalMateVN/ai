@@ -2,10 +2,12 @@ from src.services.citation_formatter import CitationFormatter
 
 
 def test_format_label_point_without_clause_is_not_dropped():
-    # Bug thật: nhiều điều liệt kê thẳng "a) b) c)..." dưới article, không
-    # qua "Khoản" trung gian — clause=None nhưng point vẫn có giá trị. Trước
-    # fix, nhánh cũ rơi thẳng xuống "chỉ có article", làm mất point khiến 2
-    # điểm khác nhau của cùng 1 điều hiện ra nhãn giống hệt nhau.
+    # A real bug: many articles list "a) b) c)..." directly under the
+    # article, with no intermediate "Khoản" level — clause=None but point
+    # still has a value. Before the fix, the old branching fell straight
+    # through to "article only", dropping the point and making two
+    # different points of the same article show up with the exact same
+    # label.
     formatter = CitationFormatter()
 
     label_d = formatter.format_label(

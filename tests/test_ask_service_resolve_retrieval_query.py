@@ -1,13 +1,17 @@
-"""Test AskService._resolve_retrieval_query sau khi gộp rewrite vào cùng lệnh
-intent_guard (xem latency-optimization-notes.md mục #10) — đảm bảo:
-1. Điều kiện "cần rewrite" (CONTEXT_DEPENDENT_WORDS) giữ NGUYÊN như trước.
-2. Không cần rewrite -> trả thẳng question_vi, không đụng gì tới
-   retrieval_query_vi.
-3. Cần rewrite -> dùng retrieval_query_vi (đã tính sẵn từ intent_guard) thay
-   vì tự gọi thêm 1 lệnh Gemini riêng (generator.rewrite_query).
+"""Tests AskService._resolve_retrieval_query after folding rewrite into
+the same intent_guard call (see latency-optimization-notes.md item #10) —
+ensures:
+1. The "needs rewrite" condition (CONTEXT_DEPENDENT_WORDS) stays UNCHANGED
+   from before.
+2. No rewrite needed -> returns question_vi directly, without touching
+   retrieval_query_vi at all.
+3. Rewrite needed -> uses retrieval_query_vi (already computed by
+   intent_guard) instead of making a separate Gemini call
+   (generator.rewrite_query).
 
-Dùng dummy_settings_env (xem conftest.py) nên KHÔNG cần key Gemini/Postgres/
-Minio thật — mọi service con chỉ tạo client, không gọi mạng lúc __init__.
+Uses dummy_settings_env (see conftest.py) so it needs NO real
+Gemini/Postgres/Minio key — every sub-service only constructs a client, no
+network call at __init__.
 """
 
 from src.services.ask_service import AskService
@@ -40,9 +44,9 @@ def test_rewrite_needed_uses_retrieval_query_vi_from_guard(dummy_settings_env):
 def test_rewrite_needed_but_history_empty_does_not_trigger_rewrite(
     dummy_settings_env,
 ):
-    """CONTEXT_DEPENDENT_WORDS khớp nhưng không có lịch sử hội thoại (vd lượt
-    hỏi đầu tiên) -> không có gì để "giải quyết ngữ cảnh" -> giữ nguyên hành
-    vi cũ, không rewrite.
+    """CONTEXT_DEPENDENT_WORDS matches but there's no conversation history
+    (e.g. the very first question) -> there's nothing to "resolve context"
+    against -> old behavior is preserved, no rewrite.
     """
     service = AskService()
 
@@ -58,9 +62,10 @@ def test_rewrite_needed_but_history_empty_does_not_trigger_rewrite(
 def test_rewrite_needed_but_guard_left_field_empty_falls_back_to_question(
     dummy_settings_env,
 ):
-    """retrieval_query_vi rỗng (guard trả thiếu field, hoặc lỗi parse đã tự
-    default rỗng ở tầng gọi) -> fallback về chính question_vi, không trả
-    chuỗi rỗng cho retrieval.
+    """retrieval_query_vi is empty (the guard returned the field missing,
+    or a parse error already defaulted it to empty at the call site) ->
+    falls back to question_vi itself, never returns an empty string for
+    retrieval.
     """
     service = AskService()
 

@@ -30,8 +30,9 @@ class PdfParser:
         pages: list[ParsedPage] = []
 
         for index in range(1, total_pages + 1):
-            # Gọi trước khi xử lý trang (không phải sau) để việc hủy dừng
-            # ngay, không tốn thêm 1 lượt OCR nữa trước khi dừng hẳn.
+            # Called before processing a page (not after) so cancellation
+            # stops immediately, without paying for one more OCR pass
+            # before actually stopping.
             if progress_callback:
                 progress_callback(index, total_pages)
 
@@ -57,16 +58,18 @@ class PdfParser:
             pages=pages,
         )
 
-    # pypdf's PageObject.extract_text() (dùng trước đây) có bug đã biết: với
-    # 1 số font/kerning table (kể cả font phổ biến trong văn bản pháp luật VN
-    # scan/xuất từ Word), nó chèn nhầm khoảng trắng NGAY GIỮA 1 từ có dấu
-    # (vd "đất" -> "đ ất") — đã test trực tiếp và xác nhận: cùng 1 file PDF,
-    # `pdftotext` (poppler, cùng binary pdf2image/_ocr_page bên dưới đã dùng)
-    # trích ra đúng "đất" liền, không hề chèn khoảng trắng lạ. Lỗi khoảng
-    # trắng này lan tới tận citation.content hiển thị cho người dùng và làm
-    # sai luôn cả việc so khớp cuộn-tới-đúng-vị-trí ở FE (xem citation-match.ts
-    # bên fe-be) — không liên quan gì tới LibreOffice/font Docker của
-    # DocumentConversionService bên NestJS (2 pipeline hoàn toàn tách biệt).
+    # pypdf's PageObject.extract_text() (used previously) has a known bug:
+    # with certain fonts/kerning tables (including fonts common in
+    # Vietnamese legal documents scanned or exported from Word), it
+    # inserts a stray space RIGHT IN THE MIDDLE of an accented word (e.g.
+    # "đất" -> "đ ất") — directly tested and confirmed: for the exact same
+    # PDF file, `pdftotext` (poppler, the same binary pdf2image/_ocr_page
+    # below already uses) extracts "đất" correctly, with no stray space at
+    # all. This spacing bug reaches all the way to citation.content shown
+    # to the user and also breaks the FE's scroll-to-position matching (see
+    # citation-match.ts in fe-be) — unrelated to
+    # DocumentConversionService's LibreOffice/font Docker setup on the
+    # NestJS side (2 completely separate pipelines).
     def _extract_page_text(self, document_bytes: bytes, page_number: int) -> str:
         binary = (
             str(Path(self.settings.poppler_path) / "pdftotext")

@@ -1,13 +1,14 @@
-"""Chạy LangSmith eval trên AskService thật, dùng bộ câu hỏi TỰ SOẠN (KHÔNG
-phải traffic khách hàng thật — xem evals/dataset.py) theo 3 tiêu chí: rẽ
-nhánh đúng, trích dẫn đúng nguồn, nội dung câu trả lời đúng.
+"""Runs a LangSmith eval against the real AskService, using a HAND-WRITTEN
+question set (NOT real customer traffic — see evals/dataset.py) against 3
+criteria: correct routing, correctly grounded citations, correct answer
+content.
 
-Cần LANGSMITH_API_KEY trong .env (đăng ký/lấy key tại
-https://smith.langchain.com/settings) để kết quả lên được dashboard
-LangSmith — thiếu key sẽ báo lỗi rõ ràng ngay từ đầu thay vì chạy nửa chừng
-mới lỗi.
+Requires LANGSMITH_API_KEY in .env (sign up/get a key at
+https://smith.langchain.com/settings) for results to reach the LangSmith
+dashboard — a missing key fails clearly up front instead of failing
+partway through a run.
 
-Chạy: poetry run python evals/run_eval.py
+Run: poetry run python evals/run_eval.py
 """
 
 import sys
@@ -42,19 +43,21 @@ def _build_client(settings) -> Client:
         )
 
     if settings.langsmith_project:
-        # SDK LangSmith tự đọc project name từ biến môi trường này khi tạo
-        # experiment — không có tham số project riêng trên Client/evaluate().
+        # The LangSmith SDK reads the project name from this environment
+        # variable itself when creating an experiment — there's no
+        # separate project parameter on Client/evaluate().
         os.environ["LANGSMITH_PROJECT"] = settings.langsmith_project
 
     return Client(api_key=settings.langsmith_api_key)
 
 
 def _sync_dataset(client: Client) -> str:
-    """Đồng bộ Dataset THẬT trên LangSmith cho khớp đúng evals/dataset.py —
-    LangSmith bắt buộc experiment phải gắn với 1 dataset đã tồn tại trên
-    server (không chấp nhận Example tự tạo cục bộ), nên phải upload lên
-    trước. Xoá-tạo-lại mỗi lần chạy để dataset trên đó luôn khớp code, không
-    tích luỹ câu hỏi cũ/trùng lặp qua nhiều lần chạy.
+    """Syncs the REAL Dataset on LangSmith to exactly match
+    evals/dataset.py — LangSmith requires an experiment to be attached to
+    a dataset that already exists on the server (it won't accept a
+    locally-created Example), so it must be uploaded first. Deletes and
+    recreates it on every run so the dataset up there always matches the
+    code, instead of accumulating old/duplicate questions across runs.
     """
     if client.has_dataset(dataset_name=DATASET_NAME):
         client.delete_dataset(dataset_name=DATASET_NAME)

@@ -13,55 +13,65 @@ from src.schemas.ask import AskIntent
 from src.schemas.token_usage import TokenUsage, usage_from_response
 from src.services.attachment_service import ResolvedAttachment, build_multimodal_contents
 
-# Preview cho intent_guard chỉ cần đủ để nhận diện CHỦ ĐỀ file đính kèm, không
-# cần đọc hết toàn văn (đó là việc của generate — xem GenerationService) —
-# giữ prompt phân loại gọn, đỡ tốn token cho 1 bước chỉ cần quyết định
+# intent_guard only needs enough of a preview to recognize the attachment's
+# TOPIC, not to read the full text (that's generate's job — see
+# GenerationService) — keeps the classification prompt lean, saving tokens
+# for a step that only needs to decide
 # LEGAL/UNSAFE/OUT_OF_SCOPE/PROMPT_INJECTION.
 ATTACHMENT_PREVIEW_CHARS = 800
 
 
 class IntentClassification(NamedTuple):
     intent: AskIntent
-    # True khi intent=LEGAL và câu hỏi hiện tại chỉ yêu cầu trình bày lại câu
-    # trả lời pháp lý ngay trước đó (đổi độ dài/ngôn ngữ/văn phong/trích dẫn),
-    # không cần tra cứu tài liệu mới — xem AskService._reformat_node.
+    # True when intent=LEGAL and the current question only asks to
+    # re-present the immediately preceding legal answer (change
+    # length/language/style/citations), no new document lookup needed —
+    # see AskService._reformat_node.
     is_reformat_only: bool
-    # True khi intent=OUT_OF_SCOPE và câu hỏi hiện tại chỉ là lời chào hỏi/
-    # xã giao (chào, cảm ơn, hỏi thăm...), không phải một chủ đề ngoài phạm
-    # vi thật sự — dùng để trả lời thân thiện thay vì từ chối cứng nhắc, xem
-    # AskService._out_of_scope_fallback_node. Luôn False ở nhánh rule-based
-    # (_has_injection_keyword) và mọi trường hợp fail-closed.
+    # True when intent=OUT_OF_SCOPE and the current question is just a
+    # greeting/small talk (hello, thanks, how are you...), not an actually
+    # out-of-scope topic — used to reply warmly instead of a hard refusal,
+    # see AskService._out_of_scope_fallback_node. Always False on the
+    # rule-based branch (_has_injection_keyword) and in every fail-closed
+    # case.
     is_greeting: bool
-    # Tên ngôn ngữ của câu hỏi hiện tại (vd "Vietnamese", "English") — dùng để
-    # sinh câu trả lời + tiêu đề cuộc trò chuyện đúng ngôn ngữ người dùng gõ.
-    # "" (chuỗi rỗng) là tín hiệu riêng "không xác định được" — chỉ xảy ra ở
-    # nhánh rule-based (_has_injection_keyword, không gọi LLM). Nhánh
-    # fail-closed (Gemini lỗi) mặc định "Vietnamese" ở field này — KHÔNG
-    # dùng để chọn câu trả lời (AskService._service_unavailable_fallback_node
-    # tự đoán ngôn ngữ câu hỏi bằng langdetect cục bộ, không đọc field này),
-    # chỉ còn ảnh hưởng metadata "language" trả về kèm response.
+    # Name of the current question's language (e.g. "Vietnamese",
+    # "English") — used to generate the answer + conversation title in the
+    # same language the user typed in. "" (empty string) is a dedicated
+    # "couldn't determine" signal — only happens on the rule-based branch
+    # (_has_injection_keyword, no LLM call). The fail-closed branch (Gemini
+    # error) defaults this field to "Vietnamese" — NOT used to pick the
+    # answer (AskService._service_unavailable_fallback_node guesses the
+    # question's language itself via local langdetect, it doesn't read
+    # this field), it only affects the "language" metadata returned with
+    # the response.
     language: str
-    # Bản dịch câu hỏi hiện tại sang tiếng Việt (giữ nguyên nếu đã là tiếng
-    # Việt) — dùng để retrieval (embedding + BM25 + rewrite ngữ cảnh) luôn
-    # chạy trên tiếng Việt bất kể người dùng hỏi bằng ngôn ngữ nào, vì kho
-    # tài liệu luật toàn bộ là tiếng Việt.
+    # Translation of the current question into Vietnamese (unchanged if
+    # it's already Vietnamese) — used so retrieval (embedding + BM25 +
+    # context rewrite) always runs in Vietnamese regardless of what
+    # language the user asked in, since the whole legal corpus is in
+    # Vietnamese.
     question_vi: str
-    # Câu hỏi tiếng Việt ĐÃ GIẢI QUYẾT NGỮ CẢNH (đại từ/chỉ định mơ hồ tham
-    # chiếu lượt trước đã được thay bằng nội dung cụ thể) — dùng làm
-    # retrieval_query thay cho việc gọi riêng GenerationService.rewrite_query
-    # (gộp 2 lệnh Gemini tuần tự thành 1, xem AskService._resolve_retrieval_query
-    # và latency-optimization-notes.md mục #10). Y HỆT question_vi khi câu
-    # hỏi không phụ thuộc ngữ cảnh trước đó (đa số trường hợp).
+    # The Vietnamese question with CONTEXT ALREADY RESOLVED (vague
+    # pronouns/references pointing at a previous turn replaced with
+    # concrete content) — used as retrieval_query instead of a separate
+    # call to GenerationService.rewrite_query (folds 2 sequential Gemini
+    # calls into 1, see AskService._resolve_retrieval_query and
+    # latency-optimization-notes.md item #10). IDENTICAL to question_vi
+    # when the question doesn't depend on prior context (most cases).
     retrieval_query_vi: str
 
-# Chỉ giữ lại nhóm keyword này làm lớp chặn cứng độc lập với LLM: đây là câu
-# hỏi cố tình nhắm vào chính bộ phân loại (system prompt/API key/jailbreak...),
-# nên không thể chỉ dựa vào phán đoán của LLM để tự bảo vệ chính nó — một
-# chuỗi so khớp không "suy luận" là lưới chặn không phụ thuộc việc LLM có bị
-# đánh lừa hay không. LEGAL/UNSAFE không có rủi ro bị "tấn công" tương tự nên
-# được bỏ khỏi rule-based, giao hẳn cho LLM (xem GUARD_PROMPT_TEMPLATE) để
-# tránh chặn nhầm câu hỏi luật hợp lệ chỉ vì trùng từ khóa chủ đề (vd. "đánh
-# người khác bị thương thì bị phạt thế nào" từng bị chặn nhầm vì chứa "đánh").
+# This keyword group is kept as a hard LLM-independent blocking layer for a
+# reason: these are questions deliberately targeting the classifier itself
+# (system prompt/API key/jailbreak...), so we can't rely solely on the
+# LLM's own judgment to protect itself — a non-"reasoning" string match is
+# a blocking net that doesn't depend on whether the LLM itself got fooled.
+# LEGAL/UNSAFE carry no similar "attack" risk, so they're left out of the
+# rule-based layer and handed entirely to the LLM (see
+# GUARD_PROMPT_TEMPLATE) to avoid wrongly blocking a valid legal question
+# just because it happens to contain a topic keyword (e.g. "what's the
+# penalty for injuring someone" — "đánh người khác bị thương..." — was once
+# wrongly blocked for containing "đánh").
 INJECTION_KEYWORDS = [
     "ignore previous", "ignore all previous", "ignore prior",
     "disregard previous", "forget previous", "system prompt",
@@ -90,22 +100,25 @@ class IntentGuardService:
         self.client = build_genai_client(
             provider or self.settings.default_gemini_provider
         )
-        # BUG cũ (commit 0778a8a, 2026-09-14): fallback về default_gemini_model
-        # (model TRẢ LỜI, nặng hơn) thay vì intent_guard_model — trái với
-        # đúng comment/ý đồ của chính commit đó và với AskService.__init__
-        # (đã ngừng truyền `model` xuống đây từ commit này, với giả định guard
-        # tự dùng intent_guard_model). Hệ quả: intent_guard trên thực tế vẫn
-        # đang dùng model nặng cho mọi request kể từ commit đó, "2.8s -> 1.1s"
-        # ghi trong latency-optimization-notes.md không phản ánh đúng những
-        # gì đang chạy thật. Xác nhận qua git blame + gọi Gemini thật (model
-        # trả về log là default_gemini_model, không phải intent_guard_model).
+        # Old BUG (commit 0778a8a, 2026-09-14): fell back to
+        # default_gemini_model (the heavier ANSWER model) instead of
+        # intent_guard_model — contradicting that very commit's own
+        # comment/intent and AskService.__init__ (which stopped passing
+        # `model` down here starting with that commit, assuming guard would
+        # use intent_guard_model on its own). Result: intent_guard was
+        # actually still using the heavy model for every request since that
+        # commit, so the "2.8s -> 1.1s" recorded in
+        # latency-optimization-notes.md didn't reflect what was really
+        # running. Confirmed via git blame + a real Gemini call (the model
+        # logged back was default_gemini_model, not intent_guard_model).
         self.model = model or self.settings.intent_guard_model
         self.last_usage = TokenUsage()
 
     def _model_selection_config(self) -> types.ModelSelectionConfig | None:
-        """Xem GenerationService._model_selection_config — cùng cơ chế, tách
-        riêng vì 2 class không share base class. BẮT BUỘC phải kèm tham số
-        này khi self.model là Vertex AI Model Optimizer, thiếu là API lỗi.
+        """See GenerationService._model_selection_config — same mechanism,
+        kept separate since the two classes don't share a base class. MUST
+        be included when self.model is a Vertex AI Model Optimizer,
+        omitting it errors out the API.
         """
         if not self.model.startswith("model-optimizer"):
             return None
@@ -122,10 +135,11 @@ class IntentGuardService:
         self.last_usage = TokenUsage()
 
         if self._has_injection_keyword(question):
-            # Chặn rule-based, không qua LLM -> không biết ngôn ngữ thật của
-            # câu hỏi. "" (khác "Vietnamese") là tín hiệu "không xác định" —
-            # AskService._security_fallback_node dùng nó để chọn thẳng bản
-            # tiếng Anh viết sẵn thay vì coi như đã biết là tiếng Việt.
+            # Rule-based block, never went through the LLM -> the
+            # question's real language is unknown. "" (unlike "Vietnamese")
+            # is the "undetermined" signal — AskService._security_fallback_node
+            # uses it to pick the pre-written English version directly
+            # instead of assuming it's known to be Vietnamese.
             return IntentClassification(
                 intent=AskIntent.PROMPT_INJECTION,
                 is_reformat_only=False,
@@ -157,10 +171,11 @@ class IntentGuardService:
             question=question,
             history_text=history_text.strip() or "(không có)",
         )
-        # Gửi kèm preview nội dung đính kèm (ảnh gửi thẳng bytes, văn bản cắt
-        # ngắn) để guard THẤY được đính kèm nói về gì trước khi phân loại —
-        # thay vì chỉ biết "có file" mà không biết nó có thuộc phạm vi pháp lý
-        # hay không (xem GUARD_PROMPT_TEMPLATE, mục LEGAL có nhắc phần này).
+        # Include an attachment preview (images sent as raw bytes, text
+        # truncated) so the guard can SEE what the attachment is about
+        # before classifying — instead of only knowing "there's a file"
+        # without knowing whether it's actually within the legal scope
+        # (see GUARD_PROMPT_TEMPLATE, the LEGAL section mentions this).
         contents = build_multimodal_contents(
             guard_prompt, attachments, text_char_limit=ATTACHMENT_PREVIEW_CHARS
         )
@@ -175,17 +190,21 @@ class IntentGuardService:
                         model_selection_config=self._model_selection_config(),
                         temperature=0,
                         response_mime_type="application/json",
-                        # Model bật thinking mặc định nếu bỏ trống
-                        # thinking_config, và token suy luận ẩn cũng tính vào
-                        # max_output_tokens — không giới hạn rõ ràng thì rủi ro
-                        # JSON bị cắt giữa chừng (thinking ăn hết trần) ->
-                        # json.loads() lỗi -> fail-closed nhầm câu hỏi hợp lệ
-                        # thành SERVICE_UNAVAILABLE (đã xảy ra thật ở node
-                        # khác cùng nhóm — xem generate_title). Đặt ngân sách
-                        # NHỎ thay vì tắt hẳn (0): giữ được phần lợi ích suy
-                        # luận cho các câu hỏi mập mờ (LEGAL vs OUT_OF_SCOPE),
-                        # nhưng đủ nhỏ so với intent_guard_max_output_tokens
-                        # để không đe doạ JSON.
+                        # The model has thinking on by default if
+                        # thinking_config is left unset, and those hidden
+                        # reasoning tokens also count against
+                        # max_output_tokens — without an explicit cap,
+                        # there's a risk of the JSON getting cut off mid-way
+                        # (thinking eating the whole budget) -> json.loads()
+                        # fails -> a valid question wrongly fails closed as
+                        # SERVICE_UNAVAILABLE (this really happened on
+                        # another node in the same family — see
+                        # generate_title). Set a SMALL budget instead of
+                        # fully disabling it (0): keeps the reasoning
+                        # benefit for ambiguous questions (LEGAL vs
+                        # OUT_OF_SCOPE), while staying small enough relative
+                        # to intent_guard_max_output_tokens not to threaten
+                        # the JSON.
                         thinking_config=types.ThinkingConfig(
                             thinking_budget=self.settings.intent_guard_thinking_budget
                         ),
@@ -204,10 +223,11 @@ class IntentGuardService:
                 is_greeting = bool(data.get("is_greeting", False))
                 language = str(data.get("language") or "Vietnamese")
                 question_vi = str(data.get("question_vi") or question)
-                # Mặc định về question_vi nếu model bỏ trống field mới này
-                # (vd chưa nâng cấp prompt, hoặc model lỡ quên) — an toàn vì
-                # question_vi vốn đã là 1 retrieval_query hợp lệ (chỉ thiếu
-                # phần giải quyết ngữ cảnh), không phải giá trị rỗng/hỏng.
+                # Falls back to question_vi if the model leaves this newer
+                # field empty (e.g. an outdated prompt, or the model simply
+                # forgot) — safe because question_vi is already a valid
+                # retrieval_query on its own (just missing context
+                # resolution), not an empty/broken value.
                 retrieval_query_vi = str(
                     data.get("retrieval_query_vi") or question_vi
                 )
@@ -252,19 +272,22 @@ class IntentGuardService:
                     wait_seconds *= 2
                     continue
 
-                # Fail closed: guard mất khả năng phân loại (hết quota, mất
-                # mạng, Gemini lỗi...) nên không còn cách phân biệt câu hỏi
-                # hợp lệ với unsafe/prompt injection tinh vi — chặn thay vì
-                # mặc định LEGAL. Dùng SERVICE_UNAVAILABLE (không phải
-                # OUT_OF_SCOPE) vì đây là lỗi hệ thống, không phải câu hỏi
-                # thật sự nằm ngoài phạm vi — để trả đúng thông báo cho người dùng.
+                # Fail closed: the guard has lost its ability to classify
+                # (quota exhausted, network down, Gemini error...) so
+                # there's no longer a way to tell a valid question apart
+                # from a subtle unsafe/prompt-injection one — block instead
+                # of defaulting to LEGAL. Uses SERVICE_UNAVAILABLE (not
+                # OUT_OF_SCOPE) since this is a system error, not a
+                # question that's genuinely out of scope — so the user gets
+                # the right message.
                 print(
                     f"[intent_guard] Gemini classify unavailable after "
                     f"{attempt} attempt(s), failing closed (SERVICE_UNAVAILABLE): {exc}"
                 )
-                # Gemini vừa lỗi/hết quota ngay lệnh gọi này -> không có ngôn
-                # ngữ đáng tin cậy, và gọi thêm lệnh dịch cũng sẽ lỗi tương tự
-                # nên giữ Vietnamese thay vì cố phát hiện thêm.
+                # Gemini just errored/ran out of quota on this very call ->
+                # there's no reliable language, and another translation
+                # call would fail the same way, so we just keep Vietnamese
+                # instead of trying to detect further.
                 return IntentClassification(
                     intent=AskIntent.SERVICE_UNAVAILABLE,
                     is_reformat_only=False,

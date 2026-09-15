@@ -1,16 +1,19 @@
-"""Test _build_length_guidance (generation_service.py) — hướng dẫn độ dài
-dựa trực tiếp trên `target_words` (số từ mục tiêu, gắn theo preset độ dài
-admin chọn — xem ThinkingLevel.targetWords bên backend), CỘNG THÊM đoạn
-phong cách cố định theo `style_key` enum (không thay thế).
+"""Tests _build_length_guidance (generation_service.py) — length guidance
+based directly on `target_words` (the target word count, set from the
+admin-chosen length preset — see ThinkingLevel.targetWords on the
+backend), PLUS a fixed style fragment from the `style_key` enum (never
+replacing it).
 
-Đã bỏ hẳn việc quy đổi từ (max_output_tokens - thinking_budget) — thinking
-giờ dùng AUTOMATIC (thinking_budget=-1, xem generate_answer), không còn
-thinking_budget cụ thể để trừ ra nữa. Đã benchmark thật: ép trần cứng cho
-thinking dễ khiến model bị cắt suy nghĩ giữa chừng hơn là để tự động + trần
-max_output_tokens đủ rộng.
+The old (max_output_tokens - thinking_budget) derivation is completely
+gone — thinking now uses AUTOMATIC (thinking_budget=-1, see
+generate_answer), so there's no specific thinking_budget left to subtract.
+Really benchmarked: forcing a hard cap on thinking makes the model more
+likely to get its thinking cut off mid-way than letting it be automatic
+with a generous enough max_output_tokens cap.
 
-Dùng dummy_settings_env (xem conftest.py) cho phần test qua GenerationService
-— KHÔNG cần key Gemini thật, dùng fake client như các test token-limit khác.
+Uses dummy_settings_env (see conftest.py) for the part testing through
+GenerationService — needs NO real Gemini key, uses a fake client like the
+other token-limit tests.
 """
 
 from src.services.generation_service import (
@@ -45,8 +48,8 @@ def test_length_guidance_includes_depth_guidance():
 
     assert "đi thẳng vào trọng tâm" in guidance_low
     assert "Phân tích sâu" in guidance_high
-    # 2 mức khác targetWords -> câu hướng dẫn phải khác nhau (không chỉ khác
-    # số từ, còn khác cả phần độ sâu).
+    # 2 different targetWords levels -> the guidance sentence must differ
+    # (not just the word count, the depth part too).
     assert guidance_low != guidance_high
 
 
@@ -59,7 +62,8 @@ def test_length_guidance_scales_with_target_words():
 
 def test_length_guidance_range_brackets_target_words():
     # words_low = round(300*0.8) = 240, words_high = round(300*1.3) = 390 —
-    # khớp đúng benchmark thật (model thường vượt nhẹ target, không thiếu).
+    # matches real benchmarking (the model usually slightly exceeds the
+    # target, never falls short).
     guidance = _build_length_guidance(target_words=300, style_key=None)
 
     assert "240-390 từ" in guidance
@@ -81,8 +85,8 @@ def test_length_guidance_appends_formal_style_fragment():
     guidance = _build_length_guidance(target_words=300, style_key="formal")
 
     assert STYLE_PROMPT_FRAGMENTS["formal"] in guidance
-    # Phần định lượng (số từ) vẫn phải còn — style CỘNG THÊM chứ không
-    # thay thế.
+    # The quantitative part (word count) must still be there — style ADDS
+    # ON TOP, it doesn't replace it.
     assert "từ" in guidance
 
 
@@ -93,9 +97,9 @@ def test_length_guidance_appends_friendly_style_fragment():
 
 
 def test_length_guidance_unknown_style_key_falls_back_to_neutral():
-    # style_key lạ/hỏng (dữ liệu cũ, bug FE...) không được làm crash cả câu
-    # trả lời — coi như neutral, chỉ mất phần phong cách, không mất phần
-    # định lượng.
+    # An unknown/broken style_key (old data, an FE bug...) must not crash
+    # the whole answer — treated as neutral, only losing the style part,
+    # not the quantitative part.
     guidance = _build_length_guidance(target_words=300, style_key="nonsense")
 
     assert "từ" in guidance
@@ -206,10 +210,10 @@ def test_generate_answer_without_style_key_still_has_length_guidance(
 def test_generate_answer_always_uses_automatic_thinking_budget(
     dummy_settings_env,
 ):
-    # Bug đã benchmark thật: ép thinking_budget cụ thể (kể cả tỉ lệ "an
-    # toàn") dễ khiến model bị cắt suy nghĩ giữa chừng hơn AUTOMATIC (-1) +
-    # max_output_tokens đủ rộng — node generate chính LUÔN phải dùng -1,
-    # không phụ thuộc input nào.
+    # A really-benchmarked issue: forcing a specific thinking_budget (even
+    # a "safe" ratio) is more likely to cut the model's thinking off
+    # mid-way than AUTOMATIC (-1) + a generous enough max_output_tokens —
+    # the main generate node must ALWAYS use -1, regardless of any input.
     service = GenerationService()
     service.client = _FakeClient("câu trả lời")
 

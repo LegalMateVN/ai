@@ -1,20 +1,22 @@
-"""Sinh sơ đồ Mermaid THẬT của graph LangGraph đang chạy trong AskService —
-đọc trực tiếp từ StateGraph đã compile trong ask_service.py, không phải hình
-vẽ tay, nên code đổi thì sơ đồ đổi theo.
+"""Generates the REAL Mermaid diagram of the LangGraph graph running inside
+AskService — reads directly from the compiled StateGraph in
+ask_service.py, not a hand-drawn picture, so the diagram changes whenever
+the code does.
 
-Chỉ dùng draw_mermaid() (trả về text) — KHÔNG dùng draw_mermaid_png(), vì
-biến thể đó gọi ra dịch vụ public mermaid.ink để rasterize ảnh. Ở đây build
-xong text thì mermaid được render local (VS Code preview, hoặc dán vào
-artifact) — không có request mạng nào ra ngoài.
+Only uses draw_mermaid() (returns text) — NOT draw_mermaid_png(), since
+that variant calls out to the public mermaid.ink service to rasterize an
+image. Here, once the text is built, mermaid gets rendered locally (VS
+Code preview, or pasted into an artifact) — no outbound network request.
 
-Chạy: poetry run python scripts/generate_graph_diagram.py
+Run: poetry run python scripts/generate_graph_diagram.py
 """
 
 import sys
 from pathlib import Path
 
-# Console mặc định trên Windows dùng codepage cp1252, không encode được tiếng
-# Việt có dấu -> ép UTF-8 để print() không crash khi chạy ngoài terminal.
+# Windows' default console uses the cp1252 codepage, which can't encode
+# accented Vietnamese text -> force UTF-8 so print() doesn't crash when run
+# outside a terminal.
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))

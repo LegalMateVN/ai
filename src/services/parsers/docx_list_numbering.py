@@ -41,27 +41,31 @@ def _format_counter(value: int, num_fmt: str | None) -> str | None:
         return _roman(value, upper=False)
     if num_fmt == "upperRoman":
         return _roman(value, upper=True)
-    # "bullet", "none", hoặc numFmt lạ khác — không có "số" nào để chèn vào
-    # text (bullet là 1 ký hiệu cố định, không mang thông tin cấu trúc điều
-    # luật như Khoản/Điểm), giữ nguyên hành vi cũ (không chèn gì).
+    # "bullet", "none", or some other unrecognized numFmt — there's no
+    # "number" to insert into the text (a bullet is a fixed symbol, it
+    # carries no article-structure information like Khoản/Điểm), preserves
+    # the old behavior (insert nothing).
     return None
 
 
 class DocxListNumberer:
-    """Dựng lại số thứ tự Word auto-numbered list (vd "1.", "a)") mà
-    python-docx's `paragraph.text` KHÔNG bao giờ trả về — số đó do Word tự
-    tính lúc hiển thị dựa trên numbering.xml (w:numPr/w:numId/w:ilvl trỏ tới
-    w:abstractNum), không phải ký tự nằm trong nội dung đoạn văn. Nếu bỏ qua,
-    các điều luật dùng Numbered List cho cấp Khoản (thay vì gõ tay "1.") sẽ
-    mất trắng số Khoản trong text trích xuất -> LegalStructureDetector không
-    nhận diện được -> citation thiếu "Khoản", DocumentCitationViewer không
-    cuộn được tới đúng khoản/điểm (xem góp ý người dùng dẫn tới file này).
+    """Reconstructs Word auto-numbered list markers (e.g. "1.", "a)") that
+    python-docx's `paragraph.text` NEVER returns — that number is computed
+    by Word itself at display time from numbering.xml (w:numPr/w:numId/
+    w:ilvl pointing to w:abstractNum), it's not a character present in the
+    paragraph's actual content. If ignored, articles that use a Numbered
+    List for the Khoản level (instead of typing "1." by hand) lose their
+    Khoản number entirely in the extracted text -> LegalStructureDetector
+    can't recognize it -> the citation is missing "Khoản", and
+    DocumentCitationViewer can't scroll to the right khoản/điểm (see the
+    user feedback that led to this file).
 
-    CHỈ áp dụng cho đoạn văn CÓ numPr — đoạn nào tác giả đã gõ tay số/chữ cái
-    thành text thật (như nhiều điểm trong bộ luật hiện tại, xem ví dụ "đ)"/
-    "g)" bị tác giả gõ tay thay vì dùng list cấp 2 — có lẽ để né lỗi Word chỉ
-    biết bảng chữ cái tiếng Anh, không có "đ" hay bỏ qua "e/f" theo đúng thứ
-    tự tiếng Việt) thì giữ nguyên, không đụng vào.
+    ONLY applies to paragraphs that HAVE numPr — a paragraph where the
+    author already typed the number/letter as real text (like many points
+    in the current legal code, e.g. "đ)"/"g)" typed by hand instead of
+    using a level-2 list — likely to work around Word only knowing the
+    English alphabet, having no "đ", or skipping "e/f" per correct
+    Vietnamese ordering) is left untouched.
     """
 
     def __init__(self, document: DocumentObject) -> None:
@@ -71,8 +75,9 @@ class DocxListNumberer:
         try:
             numbering_element = document.part.numbering_part.element
         except (AttributeError, KeyError):
-            # Không có numbering.xml (docx không chứa list nào) — mọi lookup
-            # sau đó trả None, DocxParser giữ nguyên hành vi cũ.
+            # No numbering.xml (the docx contains no list at all) — every
+            # lookup afterward returns None, DocxParser keeps its old
+            # behavior.
             numbering_element = None
 
         if numbering_element is not None:
@@ -111,9 +116,9 @@ class DocxListNumberer:
             if num_id is None or abstract_id not in abstract_by_id:
                 continue
 
-            # copy() vì lvlOverride bên dưới chỉnh riêng cho từng numId cụ
-            # thể — không được sửa chung vào abstract_by_id (nhiều numId có
-            # thể tái dùng cùng 1 abstractNum).
+            # copy() because lvlOverride below customizes per specific
+            # numId — must not mutate abstract_by_id directly (multiple
+            # numIds can reuse the same abstractNum).
             lvls = {ilvl: dict(cfg) for ilvl, cfg in abstract_by_id[abstract_id].items()}
 
             for override_el in num_el.findall(qn("w:lvlOverride")):
@@ -136,9 +141,9 @@ class DocxListNumberer:
         current = counters.get(ilvl, lvls[ilvl]["start"] - 1) + 1
         counters[ilvl] = current
 
-        # Word reset đếm của các cấp SÂU HƠN mỗi khi cấp nông hơn tăng (vd
-        # sang Khoản 2 thì Điểm lại bắt đầu từ "a" — không phải tiếp tục từ
-        # điểm cuối của Khoản 1).
+        # Word resets the counters of DEEPER levels whenever a shallower
+        # level increments (e.g. moving to Khoản 2 resets Điểm back to "a"
+        # — it doesn't continue from Khoản 1's last point).
         for deeper_ilvl in list(counters.keys()):
             if deeper_ilvl > ilvl:
                 del counters[deeper_ilvl]
@@ -146,10 +151,11 @@ class DocxListNumberer:
         lvl_text = lvls[ilvl]["lvl_text"]
         num_fmt = lvls[ilvl]["num_fmt"]
 
-        # numFmt của CHÍNH cấp này không phải 1 định dạng đếm được (bullet,
-        # none...) -> lvlText (vd "•") chỉ là 1 ký hiệu cố định, không mang
-        # thông tin cấu trúc điều luật nào để chèn vào text (khác nhánh lỗi
-        # ở dưới, nơi 1 cấp CHA được %N tham chiếu tới lại là bullet).
+        # This level's OWN numFmt isn't a countable format (bullet,
+        # none...) -> lvlText (e.g. "•") is just a fixed symbol, carrying
+        # no article-structure information to insert into the text
+        # (different from the failure branch below, where a PARENT level
+        # referenced via %N turns out to be a bullet).
         if _format_counter(current, num_fmt) is None:
             return None
 

@@ -22,19 +22,22 @@ class FakePart:
 
 
 class FakeDocument:
-    """Đứng thay docx.Document — DocxListNumberer chỉ cần
-    `document.part.numbering_part.element`, không cần cả bộ máy python-docx
-    thật (style/paragraph builder không tạo numPr cấp-đoạn-văn khi dựng docx
-    mới hoàn toàn trong test, xem thảo luận khi debug — chỉ file docx THẬT có
-    numPr trực tiếp trên từng đoạn mới phản ánh đúng hành vi cần test)."""
+    """Stands in for docx.Document — DocxListNumberer only needs
+    `document.part.numbering_part.element`, not the whole real python-docx
+    machinery (the style/paragraph builder doesn't produce
+    paragraph-level numPr when building a brand-new docx in a test, see
+    the debugging discussion — only a REAL docx file with numPr directly
+    on each paragraph reflects the behavior that actually needs
+    testing)."""
 
     def __init__(self, numbering_xml: str) -> None:
         self.part = FakePart(parse_xml(numbering_xml))
 
 
-# Mô phỏng đúng cấu trúc numbering.xml thật của bộ luật đang gặp bug: numId=5
-# -> abstractNumId=2, cấp 0 = "Khoản" (decimal, "%1."), cấp 1 = "Điểm"
-# (lowerLetter, "%2)") — xem docx_list_numbering.py.
+# Mirrors the exact real numbering.xml structure of the legal code that
+# hit the bug: numId=5 -> abstractNumId=2, level 0 = "Khoản" (decimal,
+# "%1."), level 1 = "Điểm" (lowerLetter, "%2)") — see
+# docx_list_numbering.py.
 KHOAN_DIEM_XML = _numbering_xml(
     """
     <w:abstractNum w:abstractNumId="2">
@@ -73,7 +76,7 @@ def test_deeper_level_counter_resets_when_shallower_level_advances():
     numberer.next_marker("5", 1)  # "b)"
 
     assert numberer.next_marker("5", 0) == "2."
-    # Sang Khoản 2 -> Điểm phải quay lại "a)", không tiếp tục "c)".
+    # Moving to Khoản 2 -> Điểm must reset to "a)", not continue with "c)".
     assert numberer.next_marker("5", 1) == "a)"
 
 

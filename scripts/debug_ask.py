@@ -1,18 +1,20 @@
-"""Chạy 1 câu hỏi qua AskService thật, bật LangSmith tracing CHỈ trong tiến
-trình này để xem trực quan trên dashboard LangSmith: request đi qua node nào,
-mỗi node mất bao nhiêu giây, input/output từng bước — LangGraph tự sinh 1
-span lồng nhau cho mỗi node trong graph, không cần thêm code nào khác.
+"""Runs one question through the real AskService, enabling LangSmith
+tracing ONLY within this process to visualize it on the LangSmith
+dashboard: which node the request went through, how long each node took,
+input/output at each step — LangGraph automatically generates a nested
+span for each node in the graph, no extra code needed.
 
-CHỈ dùng câu hỏi TỰ NGHĨ RA để test, KHÔNG dùng câu hỏi/dữ liệu khách hàng
-thật — cùng nguyên tắc với evals/dataset.py. Biến môi trường bật tracing chỉ
-set trong tiến trình chạy script này, KHÔNG ghi vào .env/main.py/server thật
-— xem src/core/config.py (langsmith_api_key) để biết lý do KHÔNG bật
-LangSmith tracing trên traffic thật (bảo mật dữ liệu khách hàng).
+ONLY use MADE-UP questions for testing, NEVER real customer
+questions/data — same principle as evals/dataset.py. The environment
+variable enabling tracing is only set within this script's own process,
+NEVER written to .env/main.py/the real server — see src/core/config.py
+(langsmith_api_key) for why LangSmith tracing is NOT enabled on real
+traffic (customer data privacy).
 
-Cần LANGSMITH_API_KEY trong .env (đăng ký/lấy key tại
+Requires LANGSMITH_API_KEY in .env (sign up/get a key at
 https://smith.langchain.com/settings).
 
-Chạy: poetry run python scripts/debug_ask.py "Bộ luật Hình sự có nhiệm vụ gì?"
+Run: poetry run python scripts/debug_ask.py "Bộ luật Hình sự có nhiệm vụ gì?"
 """
 
 import argparse
@@ -27,8 +29,9 @@ import os  # noqa: E402
 
 from src.core.config import get_settings  # noqa: E402
 
-# Project riêng cho debug thủ công, tách khỏi project của evals/run_eval.py
-# — dễ dọn/lọc trên dashboard, không lẫn với các đợt eval tự động.
+# A dedicated project for manual debugging, separate from evals/run_eval.py's
+# project — easier to clean up/filter on the dashboard, doesn't mix with
+# automated eval runs.
 DEBUG_PROJECT_SUFFIX = "-debug"
 
 EPILOG = """\
@@ -87,18 +90,21 @@ def main() -> None:
 
     service = AskService()
 
-    # Lượt mở đầu (nếu có) chạy THẬT nhưng KHÔNG trace — chỉ để dựng lịch sử
-    # hội thoại thật cho lượt chính, không phải request đang cần debug.
+    # The opening turn (if any) runs FOR REAL but is NOT traced — it's only
+    # there to build real conversation history for the main turn, it isn't
+    # the request being debugged.
     #
-    # QUAN TRỌNG: bản thân việc GỌI graph 1 lần lúc tracing đang tắt (dù
-    # không nằm trong `with trace(...)`) làm SDK ghi nhớ "tracing disabled"
-    # vào 1 biến toàn cục nội bộ (langsmith._internal._context
-    # .GLOBAL_TRACING_ENABLED) — biến này KHÔNG tự reset theo từng lệnh gọi,
-    # nên bật lại LANGSMITH_TRACING=true sau đó cho lượt chính KHÔNG đủ, SDK
-    # vẫn coi tracing đang tắt (đã test thật: root run không hề được POST
-    # lên server dù code chạy không lỗi gì). Phải ép bật lại tường minh bằng
-    # `tracing_context(enabled=True)` (context manager công khai của SDK,
-    # tự khôi phục trạng thái cũ sau khi thoát khối) bao quanh lượt chính.
+    # IMPORTANT: simply CALLING the graph once while tracing is off (even
+    # outside `with trace(...)`) makes the SDK remember "tracing disabled"
+    # in an internal global variable (langsmith._internal._context
+    # .GLOBAL_TRACING_ENABLED) — this variable does NOT reset itself
+    # between calls, so just turning LANGSMITH_TRACING=true back on
+    # afterward for the main turn is NOT enough, the SDK still treats
+    # tracing as disabled (really tested: the root run never got POSTed to
+    # the server even though the code ran with no errors). Must explicitly
+    # force it back on with `tracing_context(enabled=True)` (the SDK's
+    # public context manager, which restores the previous state on exit)
+    # wrapped around the main turn.
     history: list[ChatTurn] = []
     if args.with_history:
         print(f"Đang chạy lượt mở đầu (không trace): {args.with_history}")
@@ -109,9 +115,10 @@ def main() -> None:
             ChatTurn(role=ChatRole.ASSISTANT, content=opening.answer),
         ]
 
-    # Chỉ set trong tiến trình này (không ghi vào .env, không ảnh hưởng server
-    # thật) — set NGAY TRƯỚC lượt chính (không phải đầu hàm main()), dù như
-    # giải thích ở trên, biến môi trường thôi vẫn chưa đủ cho lượt thứ 2.
+    # Only set within this process (not written to .env, doesn't affect
+    # the real server) — set RIGHT BEFORE the main turn (not at the top of
+    # main()), though as explained above, the environment variable alone
+    # still isn't enough for the second turn.
     os.environ["LANGSMITH_TRACING"] = "true"
     os.environ["LANGSMITH_API_KEY"] = settings.langsmith_api_key
     project = (settings.langsmith_project or "legalmate") + DEBUG_PROJECT_SUFFIX
@@ -139,12 +146,15 @@ def main() -> None:
             }
         )
 
-    # trace() tự resolve 1 client mặc định (đọc từ biến môi trường vừa set) và
-    # gán vào run_tree.client — dùng ĐÚNG client đó để flush (không tự tạo
-    # Client() riêng: đã test thật và thấy tạo client riêng làm trace bị rớt
-    # âm thầm, khả năng do xung đột với client mà LangGraph tự dùng để trace
-    # từng node con). Client gom lệnh ghi vào hàng đợi nền, gửi bất đồng bộ —
-    # script ngắn, thoát ngay sau khi in kết quả nên cần đợi gửi xong hẳn.
+    # trace() resolves its own default client (reading the environment
+    # variables just set) and assigns it to run_tree.client — flush using
+    # THAT EXACT client (don't create a separate Client(): really tested
+    # and found that creating a separate client silently dropped traces,
+    # likely from conflicting with the client LangGraph uses internally to
+    # trace each child node). The client batches writes into a background
+    # queue, sent asynchronously — this is a short script that exits right
+    # after printing the result, so it needs to wait for the send to
+    # actually finish.
     run_tree.client.flush()
 
     print(f"status: {response.status.value}")

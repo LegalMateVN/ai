@@ -15,63 +15,74 @@ from src.services.language_detection import detect_language_offline
 
 FALLBACK_ANSWER = load_prompt("messages/fallback_answer.md")
 
-# Xảy ra đúng lúc gọi Gemini lỗi (mạng/quota/timeout...) nên KHÔNG thể gọi
-# thêm Gemini để dịch câu báo lỗi này (sẽ lỗi tiếp) — bản dịch tĩnh viết sẵn
-# theo mã ISO 639-1 + đoán ngôn ngữ câu hỏi bằng langdetect cục bộ (xem
-# _pick_generation_error_answer), cùng cơ chế với
+# Happens exactly when a Gemini call fails (network/quota/timeout...), so
+# we CANNOT call Gemini again to translate this error message (it would
+# just fail again) — pre-written static translations keyed by ISO 639-1
+# code + guessing the question's language locally via langdetect (see
+# _pick_generation_error_answer), same mechanism as
 # AskService._service_unavailable_fallback_node/_security_fallback_node.
 GENERATION_ERROR_ANSWER_TRANSLATIONS: dict[str, str] = load_prompt_dir(
     "messages/generation_error_translations"
 )
-# Hằng số gốc — giữ lại để AskService._is_generation_error nhận diện sentinel
-# này trong lịch sử hội thoại cũ (lưu trước khi có bản dịch đa ngôn ngữ) và
-# làm giá trị fallback khi không đoán được ngôn ngữ.
+# Original constant — kept so AskService._is_generation_error can recognize
+# this sentinel in old conversation history (saved before multilingual
+# translations existed) and as the fallback value when the language can't
+# be guessed.
 GENERATION_ERROR_ANSWER = GENERATION_ERROR_ANSWER_TRANSLATIONS["en"]
 
-# Model luôn mở đầu bằng đúng mã này (không dịch, không thêm gì trước nó) khi
-# rơi vào trường hợp "không có dữ liệu liên quan" — code chỉ cần kiểm tra
-# tiền tố này, không quan tâm câu sau nó viết bằng ngôn ngữ gì. Trước đây
-# code so khớp NGUYÊN VĂN cả câu tiếng Việt cố định, nên hỏng ngay khi câu
-# trả lời cần viết bằng ngôn ngữ khác (model dịch luôn cả câu đó) — dùng 1
-# mã cố định, ngôn ngữ nào cũng giữ nguyên được, giải quyết tận gốc, và còn
-# an toàn cho streaming (phát hiện được ngay từ đầu, trước khi hiện chữ nào
-# ra cho người dùng — xem AskService.ask_stream).
+# The model always opens with exactly this marker (untranslated, nothing
+# added before it) when it hits the "no relevant data" case — the code only
+# needs to check for this prefix, it doesn't care what language the
+# sentence after it is written in. Previously the code matched the WHOLE
+# fixed Vietnamese sentence VERBATIM, so it broke as soon as the answer
+# needed to be written in another language (the model would translate that
+# whole sentence too) — using one fixed marker that survives any language
+# fixes this at the root, and is also safe for streaming (detected right
+# away, before any text is shown to the user — see AskService.ask_stream).
 NO_CONTEXT_MARKER = "<<NO_CONTEXT>>"
 
-# TỪNG quy đổi ngược từ (max_output_tokens - thinking_budget) — bỏ từ khi đổi
-# sang thinking_budget=-1 (AUTOMATIC, để Gemini tự quyết định suy nghĩ bao
-# nhiêu, không ép trần riêng cho thinking nữa — xem generate_answer). Lý do:
-# đã benchmark thật, thinking_budget=-1 khiến model có thể dùng tới 95%+
-# max_output_tokens cho suy nghĩ với câu hỏi khó, làm công thức trừ ra số âm/
-# vô nghĩa. NestJS giờ gửi thẳng `target_words` (đã gắn cứng theo preset độ
-# dài admin chọn — xem ThinkingLevel.targetWords bên backend), không cần quy
-# đổi từ token nữa.
+# This USED TO derive a value back from (max_output_tokens -
+# thinking_budget) — dropped once we switched to thinking_budget=-1
+# (AUTOMATIC, letting Gemini decide how much to think on its own, no
+# separate thinking cap enforced anymore — see generate_answer). Why: real
+# benchmarking showed thinking_budget=-1 can let the model use 95%+ of
+# max_output_tokens on thinking for a hard question, making that
+# subtraction formula produce negative/meaningless numbers. NestJS now
+# sends `target_words` directly (hardcoded per the admin-chosen length
+# preset — see ThinkingLevel.targetWords on the backend), so there's no
+# more need to derive it from tokens.
 #
-# Cũng đã benchmark: chỉ dẫn số từ CỤ THỂ (không phải chỉ dẫn định tính như
-# "ngắn gọn") thực sự điều khiển được độ dài câu trả lời cuối, kể cả khi
-# thinking không bị ép trần — model bám đúng hướng target (lệch ~20-30% dư,
-# luôn hoàn chỉnh, không bị cắt) MIỄN LÀ max_output_tokens đủ rộng (xem
-# ThinkingLevel.maxOutputTokens, đã nâng sàn lên >= 4096 cho mọi mức).
+# Also benchmarked: a SPECIFIC word-count instruction (as opposed to a
+# qualitative one like "be brief") really does control the final answer's
+# length, even when thinking isn't capped — the model tracks the target
+# closely (~20-30% over, always complete, never truncated) AS LONG AS
+# max_output_tokens is generous enough (see ThinkingLevel.maxOutputTokens,
+# whose floor was raised to >= 4096 for every level).
 def _depth_guidance_for_words(target_words: int) -> str:
-    """Câu hướng dẫn ĐỘ SÂU phân tích, chọn tự động theo target_words — nội
-    dung y hệt promptGuidance dev đã viết tay tốt sẵn cho low/medium/high
-    trước đây (xem lịch sử migration ThinkingLevels), nhưng giờ suy ra TỰ
-    ĐỘNG từ 1 số nguyên (targetWords) thay vì admin gõ tay — không mở lại rủi
-    ro tiêm prompt qua text tự do. Cùng mục đích với STYLE_PROMPT_FRAGMENTS
-    (enum cố định) nhưng khác trục: style là VĂN PHONG, đây là ĐỘ SÂU phân
-    tích — 2 trục cộng dồn, không thay thế nhau.
+    """The ANALYSIS-DEPTH guidance sentence, chosen automatically from
+    target_words — the content is identical to the promptGuidance devs had
+    already hand-written well for low/medium/high before (see the
+    ThinkingLevels migration history), just now derived AUTOMATICALLY from
+    a single integer (targetWords) instead of typed by an admin — avoids
+    reopening the prompt-injection risk of free text. Serves the same
+    purpose as STYLE_PROMPT_FRAGMENTS (a fixed enum) but on a different
+    axis: style is TONE, this is ANALYSIS DEPTH — the two axes stack, they
+    don't replace each other.
 
-    Ngưỡng 200/600 GIỮ NGUYÊN như bản gốc (khớp đúng 3 mức seed sẵn cũ:
-    150/300/1200 từ) — không đụng vào 2 nhánh đầu vì đã benchmark thật từ
-    trước. Chỉ thêm 1 ngưỡng mới 900 (xem preset "Chuyên sâu" —
-    frontend/app/admin/(protected)/thinking-levels/page.tsx) để tách nó khỏi
-    nhánh cuối (>600, trước đây dùng chung cho cả 900 lẫn 1200) — mục tiêu
-    giảm mức độ "đối chiếu toàn diện" yêu cầu ở 900 từ so với 1200, qua đó hạ
-    bớt lượng thinking tự động Gemini dùng (đã benchmark thật: câu hỏi 1200
-    từ từng ghi nhận thinking ăn 15728/16384 token — 96% trần cũ, gây đứt
-    đoạn câu trả lời mức "Cao"/1200 — xem finish_reason=MAX_TOKENS trong log
-    thực tế). Mức nào admin tự thêm ngoài 5 preset chuẩn vẫn tự rơi đúng 1
-    trong 4 nhóm theo target_words của nó, không cần cấu hình thêm.
+    The 200/600 thresholds are UNCHANGED from the original (matching the 3
+    old seeded presets exactly: 150/300/1200 words) — the first two
+    branches are untouched since they were already real-benchmarked before.
+    Only one new threshold, 900, was added (see the "In-depth" preset —
+    frontend/app/admin/(protected)/thinking-levels/page.tsx) to split it off
+    from the last branch (>600, previously shared by both 900 and 1200) —
+    the goal is to ask for less "comprehensive cross-referencing" at 900
+    words than at 1200, which in turn lowers how much automatic thinking
+    Gemini spends (real benchmark: a 1200-word question was once observed
+    with thinking eating 15728/16384 tokens — 96% of the old cap, causing a
+    truncated "High"/1200 answer — see finish_reason=MAX_TOKENS in the real
+    logs). Any level an admin adds beyond the 5 standard presets still
+    falls into exactly one of these 4 groups based on its own target_words,
+    no extra configuration needed.
     """
     if target_words <= 200:
         return (
@@ -103,12 +114,13 @@ def _depth_guidance_for_words(target_words: int) -> str:
 
 
 def _build_length_guidance(target_words: int, style_key: str | None) -> str:
-    """Sinh câu hướng dẫn độ dài + độ sâu phân tích + phong cách trả lời,
-    chèn vào GENERATION_SYSTEM_PROMPT. Luôn có phần định lượng (target_words,
-    dev/admin set sẵn theo preset độ dài) và phần độ sâu (tự suy ra từ cùng
-    target_words, xem _depth_guidance_for_words) — không tắt được. `style_key`
-    (enum cố định, KHÔNG phải text tự do — xem STYLE_PROMPT_FRAGMENTS) chỉ
-    CỘNG THÊM, không bao giờ thay thế 2 phần trên.
+    """Builds the length + analysis-depth + answer-style guidance sentence,
+    inserted into GENERATION_SYSTEM_PROMPT. Always includes a quantitative
+    part (target_words, set by dev/admin per length preset) and a depth
+    part (auto-derived from that same target_words, see
+    _depth_guidance_for_words) — neither can be turned off. `style_key` (a
+    fixed enum, NOT free text — see STYLE_PROMPT_FRAGMENTS) only ADDS ON
+    TOP, it never replaces the two parts above.
     """
     words_low = max(round(target_words * 0.8), 1)
     words_high = max(round(target_words * 1.3), words_low + 1)
@@ -123,10 +135,11 @@ def _build_length_guidance(target_words: int, style_key: str | None) -> str:
     return guidance
 
 
-# Phong cách trả lời — ENUM CỐ ĐỊNH do dev viết (không phải text tự do từ
-# admin) để tránh rủi ro tiêm prompt qua field này (xem thảo luận đổi
-# promptGuidance free-text -> enum). "neutral" cố tình để rỗng — không thêm
-# gì ngoài phần định lượng ở trên.
+# Answer style — a FIXED enum written by devs (not free text from an
+# admin) to avoid the prompt-injection risk of this field (see the
+# discussion on switching promptGuidance from free text to an enum).
+# "neutral" is deliberately left empty — adds nothing beyond the
+# quantitative part above.
 STYLE_PROMPT_FRAGMENTS: dict[str, str] = {
     "neutral": "",
     "formal": (
@@ -142,11 +155,12 @@ STYLE_PROMPT_FRAGMENTS: dict[str, str] = {
 
 GENERATION_SYSTEM_PROMPT = load_prompt("generation/system.md")
 
-# Dịch nhanh 1 câu cố định (không phải do model tự sinh ra trong lúc trả lời
-# chính) sang ngôn ngữ đã phát hiện — dùng cho các fallback trả thẳng bằng
-# Python, không đi qua GENERATION_SYSTEM_PROMPT (an toàn/ngoài phạm vi/không
-# có citation nào). Không có "mã đánh dấu" nào ở đây vì đây không phải câu
-# model tự quyết định sinh ra, không cần code nhận diện lại nó.
+# Quickly translates one fixed sentence (not something the model generates
+# itself during the main answer) into the detected language — used for
+# fallbacks that Python returns directly, without going through
+# GENERATION_SYSTEM_PROMPT (unsafe/out-of-scope/no citations at all).
+# There's no "marker" here since this isn't a sentence the model decided to
+# generate on its own, so the code doesn't need to recognize it again.
 TRANSLATE_FIXED_ANSWER_PROMPT_TEMPLATE = load_prompt(
     "generation/translate_fixed_answer.md"
 )
@@ -157,9 +171,10 @@ ANSWER_PROMPT_TEMPLATE = load_prompt("generation/answer.md")
 
 TITLE_PROMPT_TEMPLATE = load_prompt("generation/title.md")
 
-# Dùng khi người dùng chỉ yêu cầu trình bày lại câu trả lời pháp lý NGAY
-# TRƯỚC ĐÓ (đổi độ dài/ngôn ngữ/văn phong/có trích nguồn hay không) — không
-# tra cứu tài liệu mới, chỉ biến đổi đúng nội dung đã có sẵn trong lịch sử.
+# Used when the user just asks to re-present the IMMEDIATELY PRECEDING
+# legal answer (change length/language/style/whether sources are cited) —
+# no new document lookup, just transforming the content already in
+# history.
 REFORMAT_PROMPT_TEMPLATE = load_prompt("generation/reformat.md")
 
 
@@ -173,22 +188,26 @@ class GenerationService:
         self.client = build_genai_client(
             provider or self.settings.default_gemini_provider
         )
-        # Model dùng cho MỌI lệnh gọi Gemini của instance này (generate_answer,
-        # rewrite_query, generate_title...) — admin chọn riêng theo từng
-        # provider (xem GeminiProviderSettings.aiStudioModel/vertexAiModel
-        # bên NestJS), gửi kèm mỗi request, không cần redeploy để đổi model.
+        # Model used for EVERY Gemini call on this instance (generate_answer,
+        # rewrite_query, generate_title...) — chosen separately per provider
+        # by the admin (see GeminiProviderSettings.aiStudioModel/vertexAiModel
+        # on the NestJS side), sent with every request, no redeploy needed
+        # to change the model.
         self.model = model or self.settings.default_gemini_model
-        # Usage của lệnh gọi Gemini gần nhất trên instance này — caller đọc
-        # ngay sau khi gọi method tương ứng (single-threaded, không có race).
+        # Usage from the most recent Gemini call on this instance — the
+        # caller reads it right after calling the matching method
+        # (single-threaded, no race).
         self.last_usage = TokenUsage()
 
     def _log_finish_reason(self, node: str, candidates) -> None:
-        """Ghi lại lý do Gemini dừng sinh chữ (finish_reason) cho node — CHỈ
-        quan sát (print), không đổi hành vi/lưu DB. Dùng để phân biệt câu trả
-        lời bị cắt vì hết max_output_tokens (finish_reason=MAX_TOKENS) với các
-        lý do khác (SAFETY, RECITATION, model tự dừng=STOP...) — token_usage
-        hiện có không phân biệt được các trường hợp này (vd đã thấy thật: câu
-        trả lời mức Thấp bị cắt dù answer_tokens còn cách xa trần).
+        """Logs why Gemini stopped generating text (finish_reason) for a
+        node — OBSERVATION ONLY (print), doesn't change behavior/persist to
+        DB. Used to tell apart an answer truncated by running out of
+        max_output_tokens (finish_reason=MAX_TOKENS) from other reasons
+        (SAFETY, RECITATION, the model stopping itself=STOP...) — the
+        existing token_usage can't distinguish these cases (e.g. a real
+        case seen: a "Low" preset answer got truncated even though
+        answer_tokens was still well under the cap).
         """
         try:
             finish_reason = candidates[0].finish_reason
@@ -197,28 +216,30 @@ class GenerationService:
         print(f"[{node}] finish_reason={finish_reason}")
 
     def _log_model_version(self, node: str, model_version: str | None) -> None:
-        """Ghi lại model THẬT SỰ đã trả lời (response.model_version) — CHỈ
-        quan sát (print). Bình thường trùng với self.model (tên cố định admin
-        chọn), nhưng khi self.model là Vertex AI Model Optimizer (endpoint tự
-        chọn model theo từng câu hỏi, xem _model_selection_config) thì đây là
-        CÁCH DUY NHẤT biết được model nào thực sự được dùng cho câu hỏi đó.
+        """Logs the model that ACTUALLY answered (response.model_version)
+        — OBSERVATION ONLY (print). Normally identical to self.model (the
+        fixed name the admin chose), but when self.model is a Vertex AI
+        Model Optimizer (an endpoint that picks a model per question, see
+        _model_selection_config), this is the ONLY WAY to know which model
+        was actually used for that question.
         """
         print(f"[{node}] model={self.model} model_version={model_version}")
 
     def _model_selection_config(self) -> types.ModelSelectionConfig | None:
-        """Chỉ áp dụng khi self.model là Vertex AI Model Optimizer — endpoint
-        đặc biệt (model id bắt đầu "model-optimizer", vd
-        "model-optimizer-exp-04-09") tự chọn model Gemini phù hợp nhất
-        (Pro/Flash...) cho TỪNG câu hỏi thay vì dùng 1 model cố định — xem
-        admin chọn "Tự động" cho Vertex AI ở trang Quản lý AI
-        (GeminiProviderSettings.vertexAiModel). BẮT BUỘC phải kèm tham số
-        này trong MỌI request dùng model-optimizer (thiếu thì API lỗi) —
-        None cho mọi model cố định bình thường, vô hại vì field này mặc định
-        None trong GenerateContentConfig.
+        """Only applies when self.model is a Vertex AI Model Optimizer — a
+        special endpoint (model id starting with "model-optimizer", e.g.
+        "model-optimizer-exp-04-09") that picks the best-fitting Gemini
+        model (Pro/Flash...) for EACH question instead of using one fixed
+        model — see the admin picking "Automatic" for Vertex AI on the AI
+        Management page (GeminiProviderSettings.vertexAiModel). This
+        parameter MUST be included on EVERY request that uses
+        model-optimizer (missing it errors out the API) — None for every
+        normal fixed model, harmless since this field already defaults to
+        None in GenerateContentConfig.
 
-        Google hiện chỉ hỗ trợ Model Optimizer qua Vertex AI, không có trên
-        AI Studio — FE chỉ hiện lựa chọn "Tự động" trong dropdown của thẻ
-        Vertex AI, không hiện ở AI Studio.
+        Google currently only supports Model Optimizer through Vertex AI,
+        not on AI Studio — the FE only shows the "Automatic" option in the
+        Vertex AI card's dropdown, not on AI Studio.
         """
         if not self.model.startswith("model-optimizer"):
             return None
@@ -245,13 +266,16 @@ class GenerationService:
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     model_selection_config=self._model_selection_config(),
-                    # Tắt hẳn thinking (không phải chỉ giới hạn ngân sách) —
-                    # model có "thinking" BẬT MẶC ĐỊNH nếu bỏ trống
-                    # thinking_config, và token suy luận ẩn cũng tính vào
-                    # max_output_tokens. Việc viết lại câu hỏi không cần suy
-                    # luận nhiều bước, để mặc định sẽ ăn hết trần vừa thêm ở
-                    # trên trước khi kịp sinh chữ hiển thị (từng gây bug thật:
-                    # title bị cắt còn đúng 1 từ, xem generate_title).
+                    # Fully disables thinking (not just capping the
+                    # budget) — the model has "thinking" ON BY DEFAULT if
+                    # thinking_config is left unset, and those hidden
+                    # reasoning tokens also count against
+                    # max_output_tokens. Rewriting a question doesn't need
+                    # multi-step reasoning; leaving it at default would eat
+                    # up the cap set above before it gets a chance to
+                    # produce visible text (this really caused a bug: a
+                    # title got truncated to exactly 1 word, see
+                    # generate_title).
                     thinking_config=types.ThinkingConfig(thinking_budget=0),
                     max_output_tokens=self.settings.rewrite_max_output_tokens,
                 ),
@@ -304,10 +328,11 @@ class GenerationService:
                         language, target_words, style_key
                     ),
                     temperature=self.settings.generation_temperature,
-                    # AUTOMATIC — không ép trần riêng cho thinking nữa, xem
-                    # comment ở _build_length_guidance. max_output_tokens vẫn
-                    # là trần AN TOÀN duy nhất, phải đủ rộng (>= 4096, xem
-                    # ThinkingLevel bên backend) để không bị cắt cụt.
+                    # AUTOMATIC — no separate thinking cap enforced
+                    # anymore, see the comment on _build_length_guidance.
+                    # max_output_tokens is still the only SAFETY cap, and
+                    # must be generous enough (>= 4096, see ThinkingLevel
+                    # on the backend) to avoid truncation.
                     thinking_config=types.ThinkingConfig(thinking_budget=-1),
                     max_output_tokens=max_output_tokens,
                 ),
@@ -321,16 +346,18 @@ class GenerationService:
             return self._pick_generation_error_answer(question)
 
     def translate_fixed_answer(self, text: str, language: str) -> str:
-        """Dịch 1 câu fallback cố định (an toàn/ngoài phạm vi/không có dữ
-        liệu) sang ngôn ngữ đã phát hiện được từ câu hỏi. Bỏ qua, trả về y
-        nguyên nếu ngôn ngữ đích đã là tiếng Việt — đỡ tốn 1 lệnh gọi Gemini
-        cho phần lớn lưu lượng thực tế (đa số câu hỏi vẫn bằng tiếng Việt).
+        """Translates one fixed fallback sentence (unsafe/out-of-scope/no
+        data) into the language detected from the question. Skips
+        translation and returns as-is if the target language is already
+        Vietnamese — saves a Gemini call for most real-world traffic (most
+        questions are still in Vietnamese).
         """
         if language.strip().lower() in ("vietnamese", "tiếng việt", "vi"):
-            # Phải reset last_usage dù không gọi Gemini — nếu không, caller
-            # đọc last_usage ngay sau lời gọi này sẽ nhặt nhầm usage của lần
-            # gọi Gemini TRƯỚC ĐÓ (không liên quan) trên cùng instance, cộng
-            # hai lần vào tổng token_usage của request.
+            # Must reset last_usage even when Gemini isn't called — otherwise
+            # a caller reading last_usage right after this call would
+            # mistakenly pick up the usage from the PREVIOUS (unrelated)
+            # Gemini call on the same instance, double-counting it into the
+            # request's total token_usage.
             self.last_usage = TokenUsage()
             return text
 
@@ -346,8 +373,9 @@ class GenerationService:
                 config=types.GenerateContentConfig(
                     model_selection_config=self._model_selection_config(),
                     temperature=0,
-                    # Tắt thinking — xem comment ở rewrite_query, dịch 1 câu
-                    # cố định không cần suy luận, để mặc định sẽ ăn hết trần.
+                    # Disable thinking — see the comment on rewrite_query,
+                    # translating a fixed sentence needs no reasoning;
+                    # leaving it at default would eat the whole cap.
                     thinking_config=types.ThinkingConfig(thinking_budget=0),
                     max_output_tokens=self.settings.translate_fixed_answer_max_output_tokens,
                 ),
@@ -374,10 +402,11 @@ class GenerationService:
                 config=types.GenerateContentConfig(
                     model_selection_config=self._model_selection_config(),
                     temperature=0.3,
-                    # Tắt thinking — xem comment ở rewrite_query. Đặt tiêu đề
-                    # 6 từ không cần suy luận; đây chính là node từng bị bug
-                    # thật: "Nhiệm" (cắt còn 1 từ) vì thinking ăn hết 64 token
-                    # trần trước khi tắt thinking.
+                    # Disable thinking — see the comment on rewrite_query.
+                    # A 6-word title needs no reasoning; this is the exact
+                    # node that once had a real bug: "Nhiệm" (truncated to
+                    # 1 word) because thinking ate the whole 64-token cap
+                    # before thinking was disabled.
                     thinking_config=types.ThinkingConfig(thinking_budget=0),
                     max_output_tokens=self.settings.title_max_output_tokens,
                 ),
@@ -418,16 +447,17 @@ class GenerationService:
                         language, target_words, style_key
                     ),
                     temperature=self.settings.generation_temperature,
-                    # AUTOMATIC — xem comment ở generate_answer.
+                    # AUTOMATIC — see the comment on generate_answer.
                     thinking_config=types.ThinkingConfig(thinking_budget=-1),
                     max_output_tokens=max_output_tokens,
                 ),
             )
-            # Gemini gửi usage_metadata TÍCH LŨY trên mỗi chunk (không phải
-            # delta) — chunk cuối cùng có usage_metadata là số liệu đầy đủ.
-            # finish_reason/model_version tương tự — chỉ chunk cuối mới có
-            # giá trị thật (model_version đặc biệt quan trọng khi self.model
-            # là Vertex AI Model Optimizer — xem _model_selection_config).
+            # Gemini sends CUMULATIVE usage_metadata on every chunk (not a
+            # delta) — the last chunk's usage_metadata holds the complete
+            # figures. Same for finish_reason/model_version — only the last
+            # chunk has a real value (model_version matters especially when
+            # self.model is a Vertex AI Model Optimizer — see
+            # _model_selection_config).
             last_usage_metadata = None
             last_candidates = None
             last_model_version = None
@@ -462,7 +492,8 @@ class GenerationService:
                 config=types.GenerateContentConfig(
                     model_selection_config=self._model_selection_config(),
                     temperature=0.3,
-                    # Tắt thinking — xem comment ở rewrite_query/generate_title.
+                    # Disable thinking — see the comment on
+                    # rewrite_query/generate_title.
                     thinking_config=types.ThinkingConfig(thinking_budget=0),
                     max_output_tokens=self.settings.title_max_output_tokens,
                 ),
@@ -495,9 +526,10 @@ class GenerationService:
                 config=types.GenerateContentConfig(
                     model_selection_config=self._model_selection_config(),
                     temperature=self.settings.generation_temperature,
-                    # Tắt thinking — xem comment ở rewrite_query. Reformat chỉ
-                    # biến đổi câu trả lời có sẵn (đổi độ dài/ngôn ngữ/văn
-                    # phong), không cần suy luận pháp lý mới.
+                    # Disable thinking — see the comment on rewrite_query.
+                    # Reformatting only transforms an existing answer
+                    # (length/language/style), it needs no new legal
+                    # reasoning.
                     thinking_config=types.ThinkingConfig(thinking_budget=0),
                     max_output_tokens=self.settings.reformat_max_output_tokens,
                 ),
@@ -523,7 +555,7 @@ class GenerationService:
                 config=types.GenerateContentConfig(
                     model_selection_config=self._model_selection_config(),
                     temperature=self.settings.generation_temperature,
-                    # Tắt thinking — xem comment ở reformat_answer.
+                    # Disable thinking — see the comment on reformat_answer.
                     thinking_config=types.ThinkingConfig(thinking_budget=0),
                     max_output_tokens=self.settings.reformat_max_output_tokens,
                 ),
