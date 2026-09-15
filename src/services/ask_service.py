@@ -609,6 +609,14 @@ class AskService:
                 f"rerank={rerank_elapsed_ms:.0f}ms (enabled={rerank_enabled})"
             )
 
+            expand_started = time.perf_counter()
+            hits = self._expand_hits_to_full_articles(hits)
+            self.metrics.record(
+                request_id,
+                "retrieve.expand",
+                (time.perf_counter() - expand_started) * 1000,
+            )
+
             reference_text, citations = self._build_reference(hits)
 
             # Không còn rewrite_usage riêng — chi phí rewrite (khi cần) giờ
@@ -1100,6 +1108,118 @@ class AskService:
             return citations
 
         return used
+
+    def _expand_hits_to_full_articles(
+        self,
+        hits: list[tuple[dict, float]],
+    ) -> list[tuple[dict, float]]:
+        """Ráp lại ĐỦ nội dung 1 Điều cho mỗi hit thuộc cấp "clause"/"point"
+        (Điều dài đã bị LegalChunker chia nhỏ để embed chính xác hơn — xem
+        legal_chunker.py), thay vì đưa thẳng từng mảnh rời rạc mà
+        hybrid_search/rerank tình cờ xếp hạng cao vào prompt.
+
+        Chỉ chạy SAU khi hits đã qua rerank + lọc ngưỡng (tập cuối cùng, nhỏ,
+        cỡ đúng bằng retrieval_top_k) — nên chỉ cần ĐÚNG 1 lượt gọi
+        Elasticsearch (get_chunks_by_parent_ids gộp mọi Điều thành 1 query
+        `terms`) bất kể có bao nhiêu hit/Điều khớp, không nhân round-trip
+        theo số lượng. Xem latency-optimization-notes.md — chi phí thêm ở
+        đây chỉ là 1 query ES cục bộ (single-digit ms), không đáng kể so với
+        embed/generate.
+
+        Nhiều hit có thể cùng thuộc 1 Điều (vd 2 điểm khác nhau của Điều 3
+        cùng lọt top-k) — chỉ giữ lại ĐÚNG 1 khối đã ráp cho mỗi parent_id,
+        ở vị trí hit đầu tiên xuất hiện, để không lặp lại cùng nội dung 2 lần
+        trong prompt.
+        """
+        parent_ids = [
+            source.get("metadata", {}).get("parent_id")
+            for source, _ in hits
+            if source.get("metadata", {}).get("parent_id")
+        ]
+
+        if not parent_ids:
+            return hits
+
+        groups = self.es_store.get_chunks_by_parent_ids(parent_ids)
+
+        expanded: list[tuple[dict, float]] = []
+        seen_parent_ids: set[str] = set()
+
+        for source, score in hits:
+            parent_id = source.get("metadata", {}).get("parent_id")
+
+            if not parent_id:
+                expanded.append((source, score))
+                continue
+
+            if parent_id in seen_parent_ids:
+                continue
+
+            seen_parent_ids.add(parent_id)
+            siblings = groups.get(parent_id) or [source]
+            merged_source = self._merge_article_chunks(siblings, fallback=source)
+            expanded.append((merged_source, score))
+
+        return expanded
+
+    def _merge_article_chunks(self, chunks: list[dict], fallback: dict) -> dict:
+        """Ráp nội dung nhiều chunk con (cùng 1 `parent_id`) lại thành đúng
+        văn bản gốc của Điều, theo thứ tự `chunk_index` (thứ tự IngestionService
+        đánh số lúc ingest — TRÙNG thứ tự xuất hiện trong văn bản gốc vì
+        LegalChunker luôn emit chunk tuần tự, xem ingestion_service.py).
+
+        Mỗi chunk con (xem LegalChunker._split_article_into_child_chunks/
+        _split_clause_into_point_chunks) tự lặp lại dòng tiêu đề Điều (và
+        dòng tiêu đề Khoản, nếu là chunk cấp "point") ở đầu content — phải bỏ
+        các dòng lặp này khi ráp, chỉ giữ lại đúng 1 lần mỗi tiêu đề.
+        """
+        valid_chunks = [chunk for chunk in chunks if chunk.get("content")]
+
+        if not valid_chunks:
+            return fallback
+
+        sorted_chunks = sorted(
+            valid_chunks,
+            key=lambda chunk: chunk.get("metadata", {}).get("chunk_index", 0),
+        )
+
+        lines: list[str] = []
+        last_clause_heading: str | None = None
+
+        for chunk in sorted_chunks:
+            content_lines = chunk["content"].splitlines()
+
+            if not content_lines:
+                continue
+
+            if not lines:
+                lines.append(content_lines[0])
+
+            body_lines = content_lines[1:]
+            level = chunk.get("metadata", {}).get("chunk_level")
+
+            if level == "point" and body_lines:
+                clause_heading = body_lines[0]
+                rest_lines = body_lines[1:]
+
+                if clause_heading != last_clause_heading:
+                    lines.append(clause_heading)
+                    last_clause_heading = clause_heading
+
+                lines.extend(rest_lines)
+            else:
+                lines.extend(body_lines)
+                last_clause_heading = None
+
+        merged_metadata = sorted_chunks[0].get("metadata", {}).copy()
+        merged_metadata["clause"] = None
+        merged_metadata["point"] = None
+        merged_metadata["chunk_level"] = "article_full"
+
+        return {
+            "content": "\n".join(lines),
+            "metadata": merged_metadata,
+        }
 
     def _build_reference(
         self,
