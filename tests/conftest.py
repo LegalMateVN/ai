@@ -2,8 +2,8 @@ import pytest
 
 from src.core.config import get_settings
 
-# Các field Settings không có default (bắt buộc) — set giá trị giả để test
-# không phụ thuộc file .env thật/key Gemini thật của máy dev.
+# Settings fields with no default (required) — set to fake values so tests
+# don't depend on the dev machine's real .env file/real Gemini key.
 _REQUIRED_DUMMY_ENV = {
     "GEMINI_API_KEY": "test-gemini-key",
     "POSTGRES_DB": "test_db",
@@ -16,9 +16,10 @@ _REQUIRED_DUMMY_ENV = {
 
 @pytest.fixture
 def dummy_settings_env(monkeypatch):
-    """Set các biến môi trường bắt buộc bằng giá trị giả, không dùng .env thật
-    của máy dev — genai.Client(api_key=...) không gọi mạng lúc khởi tạo nên
-    key giả không sao, chỉ cần khác None/rỗng.
+    """Sets the required environment variables to fake values, without
+    using the dev machine's real .env — genai.Client(api_key=...) makes no
+    network call at construction, so a fake key is fine, it just needs to
+    be non-None/non-empty.
     """
     for key, value in _REQUIRED_DUMMY_ENV.items():
         monkeypatch.setenv(key, value)

@@ -25,13 +25,15 @@ class DocxParser:
             if not text:
                 continue
 
-            # `p.text` KHÔNG bao giờ chứa số của Word auto-numbered list (vd
-            # "1." của 1 "Khoản" dùng Numbered List thay vì gõ tay) — số đó
-            # Word tự vẽ lúc hiển thị dựa vào numbering.xml, không nằm trong
-            # text thật của đoạn văn. Thiếu số này khiến LegalStructureDetector
-            # không nhận ra Khoản/Điểm -> citation mất "Khoản", không cuộn
-            # được tới đúng chỗ (xem docx_list_numbering.py). Dựng lại và
-            # chèn vào trước, đúng định dạng người đọc thấy trên Word.
+            # `p.text` NEVER contains a Word auto-numbered list's number
+            # (e.g. the "1." of a "Khoản" using a Numbered List instead of
+            # being typed by hand) — that number is drawn by Word itself at
+            # display time based on numbering.xml, it isn't part of the
+            # paragraph's actual text. Missing this number makes
+            # LegalStructureDetector fail to recognize Khoản/Điểm ->
+            # citation loses "Khoản", can't scroll to the right spot (see
+            # docx_list_numbering.py). Reconstruct it and prepend it,
+            # matching exactly what a reader sees in Word.
             marker = self._list_marker(p, numberer)
             if marker:
                 text = f"{marker} {text}"

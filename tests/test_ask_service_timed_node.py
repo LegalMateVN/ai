@@ -1,6 +1,7 @@
-"""Test riêng AskService._timed_node — không khởi tạo AskService() thật (vốn
-cần Gemini/Elasticsearch/Postgres) vì _timed_node chỉ đụng tới self.metrics.
-Gọi thẳng hàm unbound trên một "self" giả chỉ có đúng thuộc tính cần thiết.
+"""Tests AskService._timed_node in isolation — doesn't construct a real
+AskService() (which would need Gemini/Elasticsearch/Postgres) since
+_timed_node only touches self.metrics. Calls the unbound method directly
+on a fake "self" that has exactly the attribute needed.
 """
 
 import pytest
@@ -17,7 +18,8 @@ class _FakeMetricsRecorder:
 
 
 class _FakeAskService:
-    """Đóng vai self cho AskService._timed_node — chỉ cần thuộc tính metrics."""
+    """Plays the role of self for AskService._timed_node — only needs the
+    metrics attribute."""
 
     def __init__(self) -> None:
         self.metrics = _FakeMetricsRecorder()

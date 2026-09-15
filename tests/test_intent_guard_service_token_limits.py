@@ -1,16 +1,19 @@
-"""Test IntentGuardService._classify_with_llm áp đúng trần
-intent_guard_max_output_tokens và ngân sách thinking nhỏ
-intent_guard_thinking_budget (config.py) khi gọi Gemini.
+"""Tests that IntentGuardService._classify_with_llm applies the correct
+intent_guard_max_output_tokens cap and the small intent_guard_thinking_budget
+(config.py) when calling Gemini.
 
-Node này (khác với rewrite/translate/title/reformat) KHÔNG tắt hẳn thinking
-(thinking_budget=0) mà để một ngân sách nhỏ — giữ lại phần lợi ích suy luận
-cho câu hỏi mập mờ, nhưng đủ nhỏ so với max_output_tokens để không tái diễn
-bug JSON bị cắt giữa chừng (thinking ăn hết trần -> json.loads() lỗi ->
-fail-closed nhầm câu hỏi hợp lệ) từng xảy ra thật ở node khác cùng nhóm.
+This node (unlike rewrite/translate/title/reformat) does NOT fully disable
+thinking (thinking_budget=0) but instead sets a small budget — keeping
+some reasoning benefit for ambiguous questions, while staying small enough
+relative to max_output_tokens to avoid repeating the bug where JSON got
+cut off mid-way (thinking eating the whole cap -> json.loads() fails ->
+a valid question wrongly fails closed), which really happened on another
+node in this same family.
 
-Dùng dummy_settings_env (xem conftest.py) nên KHÔNG cần key Gemini thật —
-genai.Client(api_key=...) không gọi mạng lúc khởi tạo. Thay self.client bằng
-fake client trả JSON hợp lệ, không gọi Gemini thật.
+Uses dummy_settings_env (see conftest.py) so it needs NO real Gemini key —
+genai.Client(api_key=...) makes no network call at construction. Replaces
+self.client with a fake client that returns valid JSON, never calling real
+Gemini.
 """
 
 import json
@@ -72,12 +75,13 @@ def test_classify_uses_intent_guard_max_output_tokens(dummy_settings_env):
 def test_default_model_is_intent_guard_model_not_default_gemini_model(
     dummy_settings_env,
 ):
-    """Bug thật đã xảy ra (commit 0778a8a, 2026-09-14): AskService ngừng
-    truyền `model` xuống IntentGuardService với giả định guard tự fallback về
-    settings.intent_guard_model (model NHẸ, riêng cho node này), nhưng
-    __init__ lại fallback nhầm về settings.default_gemini_model (model TRẢ
-    LỜI, nặng hơn) — khiến intent_guard âm thầm dùng lại model nặng suốt từ
-    lúc đó. Test này khoá lại đúng hành vi PHẢI có.
+    """A real bug that happened (commit 0778a8a, 2026-09-14): AskService
+    stopped passing `model` down to IntentGuardService, assuming the guard
+    would fall back to settings.intent_guard_model (a LIGHT model dedicated
+    to this node) on its own, but __init__ actually fell back to
+    settings.default_gemini_model (the heavier ANSWER model) — causing
+    intent_guard to silently keep using the heavy model ever since. This
+    test locks in the behavior that MUST hold.
     """
     service = IntentGuardService()
 
@@ -92,10 +96,11 @@ def test_explicit_model_argument_still_overrides_default(dummy_settings_env):
 
 
 def test_intent_guard_thinking_budget_leaves_enough_room_for_json(dummy_settings_env):
-    """Bảo vệ chống tái diễn bug JSON bị cắt giữa chừng: thinking_budget phải
-    luôn nhỏ hơn HẲN max_output_tokens (không phải chỉ nhỏ hơn), để phần JSON
-    hiển thị (label, is_reformat_only, language, question_vi, reason) luôn
-    còn đủ chỗ dù thinking dùng hết ngân sách được cấp.
+    """Guards against a repeat of the mid-way JSON truncation bug:
+    thinking_budget must always be SIGNIFICANTLY smaller than
+    max_output_tokens (not just smaller), so the visible JSON part (label,
+    is_reformat_only, language, question_vi, reason) always has enough
+    room left even if thinking uses its entire allotted budget.
     """
     service = IntentGuardService()
 

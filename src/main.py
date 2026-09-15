@@ -4,10 +4,11 @@ from fastapi import FastAPI
 
 from src.api.ask import router as ask_router
 
-# Console mặc định trên Windows dùng codepage (vd cp1252), không encode được
-# tiếng Việt trong các câu print() log lỗi rải rác trong codebase — không
-# reconfigure sẽ khiến chính lệnh print() trong except crash, nuốt mất lỗi
-# gốc và làm hỏng response đang stream dở.
+# Windows' default console uses a codepage (e.g. cp1252) that can't encode
+# the Vietnamese text in the print() error logs scattered across the
+# codebase — without reconfiguring, that very print() call inside an
+# except block would crash, swallowing the original error and breaking a
+# response that's mid-stream.
 if sys.stdout.encoding.lower() != "utf-8":
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")

@@ -11,14 +11,16 @@ class CitationFormatter:
         clause = metadata.get("clause")
         point = metadata.get("point")
 
-        # 4 nhánh riêng (không phải elif nối tiếp theo mức "đầy đủ nhất") vì
-        # point có thể tồn tại mà KHÔNG có clause — nhiều điều luật liệt kê
-        # thẳng "a) b) c)..." dưới article, không qua cấp "Khoản" trung gian
-        # (xem LegalStructureDetector). Nhánh cũ chỉ xử lý "có cả clause lẫn
-        # point" hoặc "chỉ có clause", nên citation có point nhưng không có
-        # clause bị rơi thẳng xuống nhánh "chỉ có article" — point bị bỏ mất,
-        # khiến 2 điểm khác nhau của cùng 1 điều (vd "Điểm đ" và "Điểm g")
-        # hiện ra với nhãn giống hệt nhau, trông như bị trích dẫn trùng lặp.
+        # 4 separate branches (not a chain of elifs from "most complete" on
+        # down) because a point can exist WITHOUT a clause — many legal
+        # articles list "a) b) c)..." directly under the article, with no
+        # intermediate "Khoản" level (see LegalStructureDetector). The old
+        # branching only handled "has both clause and point" or "has only
+        # clause", so a citation with a point but no clause fell straight
+        # through to the "article only" branch — the point got dropped,
+        # making two different points of the same article (e.g. "Điểm đ"
+        # and "Điểm g") show up with the exact same label, looking like a
+        # duplicate citation.
         if article and clause and point:
             parts.append(f"{point} {clause} {article}")
         elif article and clause:

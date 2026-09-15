@@ -1,18 +1,22 @@
-"""Test GenerationService áp đúng trần max_output_tokens tĩnh (config.py) cho
-từng node LLM PHỤ (rewrite, translate, title, reformat) — khác với node
-generate_answer chính, vốn nhận max_output_tokens qua tham số runtime do
-ThinkingLevel (admin CRUD) quyết định, không phải trần tĩnh ở đây.
+"""Tests that GenerationService applies the correct static max_output_tokens
+cap (config.py) to each SECONDARY LLM node (rewrite, translate, title,
+reformat) — unlike the main generate_answer node, which gets
+max_output_tokens via a runtime parameter decided by ThinkingLevel (admin
+CRUD), not a static cap here.
 
-Cũng assert thinking_config.thinking_budget == 0 cho các node này — bug thật
-đã xảy ra khi thêm max_output_tokens mà QUÊN tắt thinking: model bật thinking
-mặc định khi thiếu thinking_config, token suy luận ẩn ăn vào cùng ngân sách
-max_output_tokens, cắt cụt phần chữ hiển thị (title từng bị cắt còn 1 từ
-"Nhiệm" trong thực tế). Test này khoá lại để không tái diễn.
+Also asserts thinking_config.thinking_budget == 0 for these nodes — a real
+bug happened when max_output_tokens was added but disabling thinking was
+FORGOTTEN: the model enables thinking by default when thinking_config is
+missing, and those hidden reasoning tokens eat into the same
+max_output_tokens budget, truncating the visible text (a title was once
+really truncated to the single word "Nhiệm"). This test locks that in so
+it doesn't happen again.
 
-Dùng dummy_settings_env (xem conftest.py) nên KHÔNG cần key Gemini thật —
-genai.Client(api_key=...) không gọi mạng lúc khởi tạo. Thay self.client bằng
-fake client ghi lại kwargs được truyền vào generate_content/
-generate_content_stream để assert đúng config, không gọi Gemini thật.
+Uses dummy_settings_env (see conftest.py) so it needs NO real Gemini key —
+genai.Client(api_key=...) makes no network call at construction. Replaces
+self.client with a fake client that records the kwargs passed into
+generate_content/generate_content_stream, to assert the config is correct
+without calling real Gemini.
 """
 
 from src.services.generation_service import GenerationService
@@ -46,7 +50,8 @@ class _FakeResponse:
 
 
 class _FakeModels:
-    """Chỉ ghi lại kwargs của lệnh gọi gần nhất — không gọi Gemini thật."""
+    """Only records the most recent call's kwargs — never calls real
+    Gemini."""
 
     def __init__(self, text: str = "ok") -> None:
         self.text = text
@@ -82,8 +87,9 @@ def test_translate_fixed_answer_uses_translate_max_output_tokens(dummy_settings_
     service = GenerationService()
     service.client = _FakeClient("translated text")
 
-    # Ngôn ngữ khác Vietnamese để bắt buộc đi qua nhánh gọi Gemini (nhánh
-    # Vietnamese trả thẳng, không gọi client) — xem translate_fixed_answer.
+    # A non-Vietnamese language to force going through the Gemini-calling
+    # branch (the Vietnamese branch returns directly, without calling the
+    # client) — see translate_fixed_answer.
     result = service.translate_fixed_answer("văn bản gốc", "English")
 
     assert result == "translated text"

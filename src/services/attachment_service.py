@@ -8,38 +8,42 @@ from src.schemas.ask import AttachmentInput
 from src.services.minio_service import MinioService
 from src.services.parsers.parser_factory import DocumentParserFactory
 
-# Trần số file đính kèm xử lý song song trong 1 request — khớp
-# MAX_ATTACHMENTS_PER_MESSAGE bên NestJS (backend/.../create-message.dto.ts),
-# không cần rộng hơn vì BE đã chặn 1 tin nhắn tối đa 5 file.
+# Cap on how many attachments are processed in parallel per request —
+# matches MAX_ATTACHMENTS_PER_MESSAGE on the NestJS side
+# (backend/.../create-message.dto.ts), doesn't need to be any wider since
+# the BE already caps a message at 5 files max.
 MAX_PARALLEL_ATTACHMENTS = 5
 
-# Cắt bớt text trích từ file đính kèm nếu quá dài — tránh 1 file lớn (PDF
-# nhiều trang) chiếm hết ngân sách prompt, đè luôn cả [TÀI LIỆU CUNG CẤP] và
-# lịch sử hội thoại. Không cần chính xác tuyệt đối, chỉ cần đủ ngữ cảnh cho
-# phần lớn câu hỏi thực tế (hợp đồng/văn bản vài trang).
+# Truncates text extracted from an attachment if it's too long — prevents
+# one large file (a multi-page PDF) from eating the entire prompt budget,
+# crowding out both [PROVIDED DOCUMENTS] and the conversation history.
+# Doesn't need to be exact, just enough context for most real-world
+# questions (a contract/document a few pages long).
 MAX_ATTACHMENT_TEXT_CHARS = 20_000
 
-# Placeholder hiển thị cho model khi 1 file đính kèm đọc lỗi — KHÔNG dừng cả
-# câu trả lời chỉ vì 1 file hỏng (fail-soft, cùng triết lý với
-# generation_service.py/ask_service.py: lỗi cục bộ không được lan ra toàn bộ
-# response).
+# Placeholder shown to the model when an attachment fails to read — does
+# NOT stop the whole answer just because one file is broken (fail-soft,
+# the same philosophy as generation_service.py/ask_service.py: a local
+# failure must not propagate to the whole response).
 _UNREADABLE_TEXT_TEMPLATE = "(Không đọc được nội dung tệp này: {reason})"
 
 
 class ResolvedAttachment(NamedTuple):
     file_name: str
     mime_type: str
-    # Có giá trị nếu là ảnh — gửi thẳng cho Gemini qua types.Part.from_bytes,
-    # không OCR (Gemini đọc ảnh trực tiếp tốt hơn, xem generation_service.py).
+    # Set when it's an image — sent straight to Gemini via
+    # types.Part.from_bytes, no OCR (Gemini reads images directly better,
+    # see generation_service.py).
     image_bytes: bytes | None
-    # Có giá trị nếu là văn bản (PDF/DOCX/TXT) — text đã trích + cắt bớt nếu
-    # cần, sẵn sàng chèn thẳng vào prompt.
+    # Set when it's a document (PDF/DOCX/TXT) — extracted text, truncated
+    # if needed, ready to insert directly into the prompt.
     extracted_text: str | None
-    # Có giá trị nếu tải/parse/OCR lỗi (giữ nguyên lý do) — extracted_text
-    # lúc đó là placeholder hiển thị cho model, còn field này dành cho phía
-    # gọi (endpoint /attachments/resolve) muốn biết CÓ lỗi hay không mà
-    # không phải so khớp text placeholder. Không dùng ở generate/intent_guard
-    # (2 nơi đó chỉ cần extracted_text).
+    # Set when downloading/parsing/OCR failed (keeps the reason) —
+    # extracted_text at that point is the placeholder shown to the model,
+    # while this field is for the caller (the /attachments/resolve
+    # endpoint) that wants to know WHETHER there was an error without
+    # matching against the placeholder text. Not used in
+    # generate/intent_guard (both only need extracted_text).
     error: str | None = None
 
 
@@ -50,13 +54,15 @@ class AttachmentService:
     def resolve(
         self, attachments: list[AttachmentInput]
     ) -> list[ResolvedAttachment]:
-        # Chạy song song GIỮA các file đính kèm (không phải với intent_guard
-        # — intent_guard giờ CẦN kết quả resolve() để phân loại đính kèm, xem
-        # GUARD_PROMPT_TEMPLATE, nên không thể song song với nó). OCR (nếu có,
-        # PDF scan) chạy tesseract qua subprocess ngoài, không giữ GIL Python,
-        # nên vài file OCR cùng lúc vẫn tận dụng được nhiều lõi CPU thật —
-        # tránh trường hợp gửi 3-5 PDF scan bị OCR tuần tự, cộng dồn thời gian
-        # chờ. `map()` giữ đúng thứ tự ban đầu (khớp thứ tự trong prompt).
+        # Runs in parallel ACROSS attachments (not with intent_guard —
+        # intent_guard now NEEDS the resolve() result to classify
+        # attachments, see GUARD_PROMPT_TEMPLATE, so it can't run in
+        # parallel with this). OCR (if any, a scanned PDF) runs tesseract
+        # via an external subprocess, which doesn't hold Python's GIL, so
+        # several files OCR-ing at once still make real use of multiple
+        # CPU cores — avoids the case of sending 3-5 scanned PDFs and
+        # having them OCR sequentially, stacking up wait time. `map()`
+        # preserves the original order (matching the order in the prompt).
         if len(attachments) <= 1:
             return [self.resolve_one(a) for a in attachments]
 
@@ -66,9 +72,11 @@ class AttachmentService:
             return list(executor.map(self.resolve_one, attachments))
 
     def resolve_one(self, attachment: AttachmentInput) -> ResolvedAttachment:
-        # Đã resolve sẵn lúc đính kèm (xem AttachmentInput.resolved_text) —
-        # bỏ qua hẳn tải + parse/OCR, dùng thẳng text đã có. Chỉ áp dụng cho
-        # văn bản (ảnh luôn cần bytes thật, không có khái niệm "đã resolve").
+        # Already resolved at attach time (see
+        # AttachmentInput.resolved_text) — skip downloading + parsing/OCR
+        # entirely, use the existing text directly. Only applies to
+        # documents (an image always needs its real bytes, there's no
+        # "already resolved" concept for it).
         if (
             attachment.resolved_text is not None
             and not attachment.mime_type.startswith("image/")
@@ -107,10 +115,11 @@ class AttachmentService:
         self, attachment: AttachmentInput, content: bytes
     ) -> ResolvedAttachment:
         try:
-            # DocumentParserFactory chọn parser theo ĐUÔI FILE (không phải
-            # mime_type) — xem parser_factory.py. Không gọi LegalTextNormalizer
-            # ở đây: normalizer chỉnh cấu trúc riêng cho văn bản luật (đánh số
-            # điều/khoản...), không phù hợp cho file đính kèm bất kỳ.
+            # DocumentParserFactory picks a parser by FILE EXTENSION (not
+            # mime_type) — see parser_factory.py. LegalTextNormalizer is
+            # NOT called here: that normalizer applies structure fixes
+            # specific to legal text (numbering articles/clauses...), which
+            # doesn't fit an arbitrary attachment.
             parser = DocumentParserFactory.get_parser(attachment.file_name)
             parsed = parser.parse(content)
         except Exception as exc:
@@ -140,18 +149,20 @@ def build_multimodal_contents(
     *,
     text_char_limit: int | None = None,
 ) -> ContentListUnion:
-    """Ghép `prompt` text với các file đính kèm thành `contents` gửi Gemini —
-    dùng chung cho cả GenerationService (trả lời) và IntentGuardService
-    (phân loại), để cả 2 đều "thấy" đúng nội dung đính kèm thay vì chỉ biết
-    có tồn tại hay không.
+    """Combines `prompt` text with attachments into the `contents` sent to
+    Gemini — shared by both GenerationService (answering) and
+    IntentGuardService (classifying), so both actually "see" the
+    attachment's content instead of just knowing it exists.
 
-    Không có attachment: trả về đúng `prompt` string — hành vi không đổi cho
-    toàn bộ traffic không đính kèm gì. Có attachment: ảnh gửi thẳng bytes qua
-    `types.Part.from_bytes` (Gemini đọc ảnh trực tiếp, không OCR); văn bản
-    nối thêm vào cuối prompt text. `text_char_limit` cắt ngắn thêm cho mục
-    đích KHÔNG cần đọc hết nội dung (vd intent_guard chỉ cần đủ để nhận diện
-    chủ đề, không cần toàn văn) — None nghĩa là giữ nguyên độ dài đã được
-    AttachmentService.resolve() cắt sẵn (dùng cho generate câu trả lời thật).
+    No attachments: returns `prompt` as-is — no behavior change for all
+    the traffic with nothing attached. With attachments: images are sent
+    as raw bytes via `types.Part.from_bytes` (Gemini reads images
+    directly, no OCR); documents are appended to the end of the prompt
+    text. `text_char_limit` truncates further for a purpose that does NOT
+    need the full content (e.g. intent_guard only needs enough to
+    recognize the topic, not the whole text) — None means keep whatever
+    length AttachmentService.resolve() already truncated it to (used for
+    generating the real answer).
     """
     if not attachments:
         return prompt

@@ -12,8 +12,9 @@ from src.services.minio_service import MinioService
 
 
 class IngestionCancelledException(Exception):
-    """Raised từ progress_callback khi phát hiện cờ cancelRequested trong
-    lúc đang parse (chủ yếu để ngắt sớm vòng lặp OCR nhiều trang của PDF).
+    """Raised from progress_callback when the cancelRequested flag is
+    detected mid-parse (mainly to break out of a multi-page PDF OCR loop
+    early).
     """
 
 
@@ -99,13 +100,15 @@ class IngestionService:
     def _build_parse_progress_callback(
         self, document_id: int
     ) -> Callable[[int, int], None]:
-        """Callback truyền vào parser.parse() — gọi trước khi xử lý mỗi
-        trang. Chỉ PdfParser thật sự dùng (các trang cần OCR mới chậm);
-        Txt/DocxParser nhận tham số này nhưng bỏ qua vì luôn parse tức thời.
+        """Callback passed into parser.parse() — called before processing
+        each page. Only PdfParser actually uses it (pages that need OCR are
+        the slow ones); Txt/DocxParser accept this parameter but ignore it
+        since they always parse instantly.
 
-        Kiểm tra cờ hủy ở đây (thay vì chỉ ở vòng lặp chunk/embed như trước)
-        để việc hủy có tác dụng ngay cả khi tài liệu đang OCR nhiều trang —
-        trước đây phải đợi OCR xong hết mới tới lượt check.
+        Checks the cancel flag here (instead of only in the chunk/embed
+        loop like before) so cancellation takes effect even while a
+        document is OCR-ing many pages — previously it had to wait for OCR
+        to finish entirely before the check would run.
         """
         state = {"initialized": False}
 
@@ -147,10 +150,11 @@ class IngestionService:
         source_file: str,
         title: str | None,
     ) -> dict:
-        # Lưu bản text đã chuẩn hóa (trước khi chunk) lên MinIO để FE có thể
-        # xem lại — đặt trước vòng lặp chunk/embed nên nếu bước đó lỗi giữa
-        # chừng, bản chuẩn hóa vẫn còn để debug/xem. Key đặt theo document_id
-        # (không phụ thuộc phần mở rộng file gốc).
+        # Save the normalized text (before chunking) to MinIO so the FE can
+        # preview it — placed before the chunk/embed loop so that if that
+        # step fails partway through, the normalized version is still
+        # there to debug/view. Keyed by document_id (independent of the
+        # original file's extension).
         normalized_object_key = f"normalized/{document_id}.txt"
         self.minio_service.upload_text(normalized_object_key, parsed_document.text)
         self.postgres_store.set_normalized_object_key(
@@ -168,20 +172,22 @@ class IngestionService:
         if not chunks:
             raise ValueError("No legal article headings found in document")
 
-        # Ghi tổng số chunk trước, rồi tăng dần processedChunks sau mỗi lần
-        # embed — đây là bước chậm nhất (1 lệnh gọi API embedding/chunk), nên
-        # ghi tiến trình ở đây cho FE poll GET /documents/:id ra % thật thay
-        # vì animation giả.
+        # Write the total chunk count first, then increment processedChunks
+        # after each embed call — this is the slowest step (one embedding
+        # API call per chunk), so we track progress here so the FE polling
+        # GET /documents/:id shows a real percentage instead of a fake
+        # animation.
         self.postgres_store.set_ingestion_progress(document_id, len(chunks))
 
         chunks_with_embeddings = []
 
         for index, chunk in enumerate(chunks):
-            # Kiểm tra trước mỗi chunk (thay vì 1 lần đầu) để việc hủy có
-            # hiệu lực gần như ngay lập tức thay vì phải chờ hết toàn bộ
-            # vòng lặp. An toàn để dừng ở đây: chunk cũ (nếu có, trường hợp
-            # restore) đã bị xóa từ lúc soft-delete, còn chunk mới thì chỉ
-            # được ghi 1 lần ở cuối (sau vòng lặp) nên chưa có gì để dọn dẹp.
+            # Check before every chunk (instead of just once at the start)
+            # so cancellation takes effect almost immediately instead of
+            # waiting for the whole loop to finish. Safe to stop here: old
+            # chunks (if any, the restore case) were already removed at
+            # soft-delete time, and new chunks are only written once at the
+            # end (after the loop), so there's nothing to clean up yet.
             if self.postgres_store.is_cancel_requested(document_id):
                 return {
                     "document_id": document_id,

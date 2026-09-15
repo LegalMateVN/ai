@@ -1,11 +1,12 @@
-"""Ghi lại thời gian chạy thật của từng node trong graph LangGraph
-(AskService.app) ra file JSONL cục bộ, để tổng hợp số liệu vận hành thật
-(request thật, không phải data giả) phục vụ báo cáo — xem
-scripts/print_node_metrics.py và scripts/generate_graph_diagram.py.
+"""Logs each LangGraph node's (AskService.app) real running time to a local
+JSONL file, to aggregate real operational metrics (real requests, not fake
+data) for reporting — see scripts/print_node_metrics.py and
+scripts/generate_graph_diagram.py.
 
-Chỉ ghi tên node + thời gian xử lý, KHÔNG ghi nội dung câu hỏi/câu trả lời
-của người dùng — nên an toàn để giữ lâu dài trên đĩa cục bộ, và không có bất
-kỳ request mạng nào ra ngoài (không LangSmith, không dịch vụ thứ 3 nào).
+Only logs the node name + processing time, NEVER the user's
+question/answer content — so it's safe to keep long-term on local disk,
+and makes no outbound network request whatsoever (no LangSmith, no
+third-party service).
 """
 
 import json
@@ -23,15 +24,17 @@ class NodeMetricsStats(TypedDict):
 
 
 class NodeMetricsRecorder:
-    """Tự xoay vòng file khi vượt max_bytes (giống RotatingFileHandler chuẩn
-    của Python, nhưng tự implement thay vì dùng logging.handlers — handler đó
-    giữ 1 file handle mở suốt vòng đời process, dễ kẹt file trên Windows khi
-    test dọn tmp_path; ở đây mỗi record() tự mở/ghi/đóng file, không giữ gì).
+    """Rotates the file automatically once max_bytes is exceeded (like
+    Python's standard RotatingFileHandler, but self-implemented instead of
+    using logging.handlers — that handler keeps one file handle open for
+    the whole process lifetime, which can lock the file on Windows when a
+    test tries to clean up tmp_path; here every record() opens/writes/closes
+    the file itself, holding nothing open).
 
-    File hiện tại (log_path) luôn là dữ liệu MỚI NHẤT — các bản cũ hơn dồn
-    dần sang log_path.1, .2, ... tới backup_count rồi bị ghi đè (mất hẳn).
-    Tổng dung lượng tối đa trên đĩa bị chặn ở khoảng
-    max_bytes * (backup_count + 1), không phình to vô hạn theo thời gian.
+    The current file (log_path) is always the MOST RECENT data — older
+    ones shift down into log_path.1, .2, ... up to backup_count and then
+    get overwritten (gone for good). Total disk usage is capped at roughly
+    max_bytes * (backup_count + 1), it doesn't grow unbounded over time.
     """
 
     def __init__(
@@ -63,15 +66,16 @@ class NodeMetricsRecorder:
             with self.log_path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
         except OSError as exc:
-            # Ghi/xoay vòng metrics thất bại (vd hết dung lượng đĩa) không
-            # được phép làm hỏng luồng trả lời chính cho người dùng.
+            # A failed metrics write/rotation (e.g. disk full) must never
+            # be allowed to break the main answer flow for the user.
             print(f"[node_metrics] Không ghi được metrics: {exc}")
 
     def start_new_window(self) -> None:
-        """Chốt toàn bộ dữ liệu đang có sang file backup (.1) và bắt đầu 1
-        file rỗng mới — gọi trước khi bắt đầu 1 đợt thu thập số liệu riêng
-        cho báo cáo, THAY vì xoá tay file log (dữ liệu cũ vẫn được giữ lại
-        trong .1 để đối chiếu/audit sau này, không mất hẳn như rm).
+        """Rolls all current data into a backup file (.1) and starts a
+        fresh, empty file — called before starting a dedicated data
+        collection window for a report, INSTEAD OF manually deleting the
+        log file (the old data is preserved in .1 for later
+        cross-checking/audit, not gone for good like with rm).
         """
         try:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -87,9 +91,10 @@ class NodeMetricsRecorder:
         return Path(f"{self.log_path}.{index}")
 
     def _rotate(self) -> None:
-        # Đẩy các file backup cũ lên 1 bậc (mới nhất tới cũ nhất), file bậc
-        # backup_count cũ nhất bị Path.replace() ghi đè mất hẳn — đúng ý đồ
-        # giới hạn tổng dung lượng, không giữ lịch sử vô hạn.
+        # Shifts older backup files up one slot (newest to oldest), the
+        # oldest one at backup_count gets permanently overwritten by
+        # Path.replace() — exactly as intended to cap total disk usage,
+        # not keep unlimited history.
         for index in range(self.backup_count - 1, 0, -1):
             src = self._backup_path(index)
             if src.exists():
@@ -100,8 +105,8 @@ class NodeMetricsRecorder:
 
 
 def aggregate(log_path: str) -> dict[str, NodeMetricsStats]:
-    """Đọc file JSONL đã ghi bởi NodeMetricsRecorder, trả về thống kê thời
-    gian xử lý (ms) của mỗi node: count/avg/min/max/median.
+    """Reads the JSONL file written by NodeMetricsRecorder, returning
+    processing-time (ms) statistics per node: count/avg/min/max/median.
     """
     durations_by_node: dict[str, list[float]] = {}
 

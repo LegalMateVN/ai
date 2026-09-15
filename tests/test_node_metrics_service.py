@@ -34,8 +34,9 @@ def test_record_is_noop_when_disabled(tmp_path):
 
 
 def test_record_swallows_write_errors(tmp_path, monkeypatch, capsys):
-    # Không được để lỗi ghi log (vd hết dung lượng đĩa) làm hỏng luồng trả
-    # lời chính cho người dùng — record() phải nuốt lỗi, không raise.
+    # A log-write error (e.g. disk full) must never be allowed to break
+    # the main answer flow for the user — record() must swallow the error,
+    # not raise.
     log_path = tmp_path / "node_metrics.jsonl"
     recorder = NodeMetricsRecorder(str(log_path))
 
@@ -86,8 +87,8 @@ def test_aggregate_returns_empty_dict_when_log_missing(tmp_path):
 
 def test_record_rotates_when_file_exceeds_max_bytes(tmp_path):
     log_path = tmp_path / "node_metrics.jsonl"
-    # max_bytes=1 -> ngay sau dòng đầu tiên, file đã vượt ngưỡng -> lần ghi
-    # kế tiếp phải xoay vòng trước khi ghi.
+    # max_bytes=1 -> right after the first line, the file already exceeds
+    # the threshold -> the next write must rotate before writing.
     recorder = NodeMetricsRecorder(str(log_path), max_bytes=1, backup_count=3)
 
     recorder.record("req-1", "retrieve", 10.0)
@@ -104,8 +105,9 @@ def test_record_drops_oldest_backup_beyond_backup_count(tmp_path):
     log_path = tmp_path / "node_metrics.jsonl"
     recorder = NodeMetricsRecorder(str(log_path), max_bytes=1, backup_count=2)
 
-    # Mỗi record() sau khi file đã tồn tại đều kích hoạt rotate (max_bytes=1)
-    # -> 4 lần ghi = 4 thế hệ dữ liệu, chỉ 2 backup (.1, .2) được giữ lại.
+    # Every record() after the file already exists triggers a rotation
+    # (max_bytes=1) -> 4 writes = 4 generations of data, with only 2
+    # backups (.1, .2) kept.
     for i in range(4):
         recorder.record(f"req-{i}", "retrieve", float(i))
 
@@ -124,7 +126,8 @@ def test_record_drops_oldest_backup_beyond_backup_count(tmp_path):
 
 def test_start_new_window_moves_current_data_to_backup(tmp_path):
     log_path = tmp_path / "node_metrics.jsonl"
-    # max_bytes lớn -> record() bình thường không tự rotate được.
+    # A large max_bytes -> a normal record() can't trigger a rotation on
+    # its own.
     recorder = NodeMetricsRecorder(str(log_path), max_bytes=10_000)
     recorder.record("req-1", "retrieve", 10.0)
 
@@ -142,7 +145,7 @@ def test_start_new_window_moves_current_data_to_backup(tmp_path):
 def test_start_new_window_is_safe_when_no_log_exists_yet(tmp_path):
     recorder = NodeMetricsRecorder(str(tmp_path / "node_metrics.jsonl"))
 
-    recorder.start_new_window()  # không được raise dù chưa từng ghi gì
+    recorder.start_new_window()  # must not raise even though nothing was ever written
 
     assert not (tmp_path / "node_metrics.jsonl.1").exists()
 

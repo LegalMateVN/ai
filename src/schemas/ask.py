@@ -17,18 +17,21 @@ class ChatTurn(BaseModel):
 
 
 class AttachmentInput(BaseModel):
-    # object_key trỏ tới file NestJS đã upload sẵn lên Minio (bucket dùng
-    # chung — xem ai/src/services/minio_service.py) — AI service tự tải bytes
-    # bằng key này, không nhận bytes/base64 qua HTTP để tránh phình payload
-    # giữa 2 service (xem AttachmentService.resolve).
+    # object_key points to a file NestJS has already uploaded to Minio (a
+    # shared bucket — see ai/src/services/minio_service.py) — the AI
+    # service downloads the bytes itself using this key, instead of
+    # receiving bytes/base64 over HTTP, to avoid bloating the payload
+    # between the two services (see AttachmentService.resolve).
     object_key: str = Field(..., alias="objectKey")
     file_name: str = Field(..., alias="fileName")
     mime_type: str = Field(..., alias="mimeType")
-    # Text đã được NestJS resolve sẵn NGAY LÚC đính kèm (xem
-    # api/attachments.py::resolve_attachment, gọi lúc chọn file, trước khi
-    # gửi tin) — có giá trị thì AttachmentService.resolve() bỏ qua hẳn bước
-    # tải + parse/OCR lại (chậm với PDF scan), dùng thẳng text này. Không áp
-    # dụng cho ảnh (ảnh luôn cần tải bytes thật lúc generate).
+    # Text NestJS already resolved AT ATTACHMENT TIME (see
+    # api/attachments.py::resolve_attachment, called when the file is
+    # picked, before the message is sent) — when present,
+    # AttachmentService.resolve() skips the download + parse/OCR step
+    # entirely (slow for scanned PDFs) and uses this text directly. Doesn't
+    # apply to images (an image always needs its real bytes downloaded at
+    # generate time).
     resolved_text: str | None = Field(None, alias="resolvedText")
 
 
@@ -37,9 +40,10 @@ class AskIntent(StrEnum):
     UNSAFE = "UNSAFE"
     OUT_OF_SCOPE = "OUT_OF_SCOPE"
     PROMPT_INJECTION = "PROMPT_INJECTION"
-    # Guard không phân loại được do lỗi hệ thống (Gemini hết quota/mất mạng...),
-    # không phải do câu hỏi thật sự nằm ngoài phạm vi — tách riêng khỏi
-    # OUT_OF_SCOPE để trả đúng thông báo cho người dùng.
+    # The guard couldn't classify due to a system error (Gemini out of
+    # quota/network down...), not because the question is genuinely out of
+    # scope — kept separate from OUT_OF_SCOPE so the user gets the right
+    # message.
     SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
 
 
@@ -54,10 +58,11 @@ class AskStatus(StrEnum):
 
 
 class Citation(BaseModel):
-    # Số thứ tự khối "TÀI LIỆU n" gốc (xem AskService._build_reference) —
-    # ổn định suốt 1 lượt hỏi-đáp, dùng để khớp marker "[[n]]" model chèn
-    # inline trong answer với đúng citation này, KHÔNG phụ thuộc vị trí
-    # trong mảng `citations` trả về (mảng có thể bị lọc/sắp lại thứ tự).
+    # The original "DOCUMENT n" block number (see
+    # AskService._build_reference) — stable for the whole question-answer
+    # turn, used to match the "[[n]]" marker the model inlines in the
+    # answer to this exact citation, INDEPENDENT of its position in the
+    # returned `citations` array (which can be filtered/reordered).
     index: int
     text: str
     content: str
@@ -73,41 +78,50 @@ class Citation(BaseModel):
 class AskRequest(BaseModel):
     question: str
     history: list[ChatTurn] = []
-    # Số từ mục tiêu cho câu trả lời — gắn theo preset độ dài admin chọn
-    # (ThinkingLevel.targetWords bên backend), dùng để build câu hướng dẫn độ
-    # dài (xem GenerationService._build_length_guidance). KHÔNG còn quy đổi
-    # từ token nữa — xem max_output_tokens bên dưới.
+    # Target word count for the answer — set from the admin-chosen length
+    # preset (ThinkingLevel.targetWords on the backend), used to build the
+    # length-guidance sentence (see
+    # GenerationService._build_length_guidance). NO LONGER derived from a
+    # token count — see max_output_tokens below.
     target_words: int = 300
-    # Trần TỔNG token AN TOÀN cho 1 lượt (max_output_tokens) — thinking_config
-    # dùng AUTOMATIC (thinking_budget=-1, để Gemini tự quyết định suy nghĩ
-    # bao nhiêu, không ép trần riêng nữa — đã benchmark thật: ép trần cứng dễ
-    # khiến model bị cắt suy nghĩ giữa chừng). max_output_tokens vẫn là trần
-    # DUY NHẤT, và là thứ NGĂN câu trả lời bị cắt cụt khi thinking dùng nhiều
-    # — phải đủ rộng (xem ThinkingLevel.maxOutputTokens, sàn tối thiểu 4096).
-    # KHÔNG tính prompt_tokens — phần đó do nội dung tài liệu/lịch sử quyết
-    # định, không có cách nào "giới hạn" nó qua tham số API.
+    # The SAFE TOTAL token cap for one turn (max_output_tokens) —
+    # thinking_config uses AUTOMATIC (thinking_budget=-1, letting Gemini
+    # decide how much to think on its own, no separate cap enforced
+    # anymore — real benchmarking showed a hard cap easily cuts the
+    # model's thinking off mid-way). max_output_tokens remains the ONLY
+    # cap, and is what PREVENTS the answer itself from being truncated
+    # when thinking uses a lot — it must be generous enough (see
+    # ThinkingLevel.maxOutputTokens, floor of 4096). Does NOT count
+    # prompt_tokens — that's determined by the document/history content,
+    # there's no way to "limit" it via an API parameter.
     max_output_tokens: int = 2048
-    # Phong cách trả lời — ENUM CỐ ĐỊNH ("neutral"/"formal"/"friendly", xem
-    # GenerationService.STYLE_PROMPT_FRAGMENTS), KHÔNG PHẢI text tự do như
-    # trước (rủi ro tiêm prompt qua field admin tự viết). LUÔN được ghép
-    # THÊM vào hướng dẫn độ dài tự động, không thay thế. None = "neutral".
+    # Answer style — a FIXED ENUM ("neutral"/"formal"/"friendly", see
+    # GenerationService.STYLE_PROMPT_FRAGMENTS), NOT free text like before
+    # (prompt-injection risk through an admin-authored field). ALWAYS
+    # appended to the automatic length guidance, never replaces it. None =
+    # "neutral".
     style_key: str | None = None
-    # File/ảnh người dùng đính kèm CÙNG câu hỏi hiện tại — dùng ở CẢ bước
-    # intent_guard (phân loại có xét nội dung đính kèm, xem
-    # IntentGuardService.classify) LẪN generate (xem AskService._generate_node).
-    # KHÔNG ảnh hưởng retrieval (hybrid_search/rerank chỉ dựa vào câu hỏi).
-    # Rỗng = hành vi y hệt trước khi có tính năng này.
+    # File/image(s) the user attached to the CURRENT question — used in
+    # BOTH the intent_guard step (classification takes attachment content
+    # into account, see IntentGuardService.classify) AND generate (see
+    # AskService._generate_node). Does NOT affect retrieval
+    # (hybrid_search/rerank is based on the question only). Empty = exact
+    # same behavior as before this feature existed.
     attachments: list[AttachmentInput] = []
-    # Kênh gọi Gemini (AI Studio API key hay Vertex AI/GCP credit) — NestJS
-    # resolve từ bảng GeminiProviderSettings (admin đổi live) rồi gửi kèm mỗi
-    # request. None = dùng default_gemini_provider tĩnh của AI service (xem
-    # src/core/config.py), chỉ xảy ra với caller cũ chưa gửi field này.
+    # Which Gemini channel to call (AI Studio API key or Vertex AI/GCP
+    # credit) — NestJS resolves this from the GeminiProviderSettings table
+    # (admin changes it live) and sends it with every request. None = use
+    # the AI service's static default_gemini_provider (see
+    # src/core/config.py), only happens with an older caller that doesn't
+    # send this field.
     gemini_provider: GeminiProvider | None = None
-    # Tên model Gemini thật sự dùng để trả lời (vd "gemini-2.5-flash",
-    # "gemini-3.8-flash") — admin chọn RIÊNG cho từng provider ở trang quản
-    # trị (GeminiProviderSettings.aiStudioModel/vertexAiModel), NestJS resolve
-    # đúng model khớp với gemini_provider đang chọn rồi gửi kèm. None = dùng
-    # default_gemini_model tĩnh (chỉ xảy ra với caller cũ chưa gửi field này).
+    # Name of the Gemini model actually used to answer (e.g.
+    # "gemini-2.5-flash", "gemini-3.8-flash") — chosen SEPARATELY per
+    # provider by the admin on the management page
+    # (GeminiProviderSettings.aiStudioModel/vertexAiModel), NestJS resolves
+    # the model matching the chosen gemini_provider and sends it along.
+    # None = use the static default_gemini_model (only happens with an
+    # older caller that doesn't send this field).
     gemini_model: str | None = None
 
 
@@ -116,7 +130,8 @@ class AskResponse(BaseModel):
     citations: list[Citation] = []
     status: AskStatus
     token_usage: TokenUsage = TokenUsage()
-    # Ngôn ngữ phát hiện được từ câu hỏi (vd "Vietnamese", "English") — NestJS
-    # truyền lại đúng giá trị này khi gọi /titles để tiêu đề cuộc trò chuyện
-    # cũng theo ngôn ngữ đó, khỏi phải phát hiện lại lần nữa.
+    # Language detected from the question (e.g. "Vietnamese", "English") —
+    # NestJS passes this exact value back when calling /titles so the
+    # conversation title is also in that language, without detecting it
+    # again.
     language: str = "Vietnamese"
