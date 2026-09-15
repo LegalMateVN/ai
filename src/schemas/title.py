@@ -7,16 +7,18 @@ from src.schemas.token_usage import TokenUsage
 class GenerateTitleRequest(BaseModel):
     question: str
     answer: str
-    # Ngôn ngữ đã phát hiện được từ /ask (state.language) — NestJS truyền lại
-    # nguyên giá trị này để tiêu đề cùng ngôn ngữ với câu trả lời, khỏi phải
-    # phát hiện lại lần nữa. Mặc định Vietnamese cho các caller cũ chưa gửi.
+    # The language detected from /ask (state.language) — NestJS passes this
+    # value straight through so the title is in the same language as the
+    # answer, without detecting it again. Defaults to Vietnamese for older
+    # callers that don't send it.
     language: str = "Vietnamese"
-    # Xem AskRequest.gemini_provider — NestJS truyền lại đúng provider đã
-    # dùng cho lượt /ask tương ứng, để 1 lượt hỏi-đáp không lỡ tách ra 2 kênh
-    # billing khác nhau nếu admin đổi setting đúng lúc giữa 2 lệnh gọi.
+    # See AskRequest.gemini_provider — NestJS passes back the exact
+    # provider used for the matching /ask turn, so a single question-answer
+    # turn doesn't accidentally split across 2 different billing channels
+    # if the admin changes the setting right between the two calls.
     gemini_provider: GeminiProvider | None = None
-    # Xem AskRequest.gemini_model — NestJS truyền lại đúng model đã dùng cho
-    # lượt /ask tương ứng, cùng lý do nhất quán như trên.
+    # See AskRequest.gemini_model — NestJS passes back the exact model used
+    # for the matching /ask turn, for the same consistency reason as above.
     gemini_model: str | None = None
 
 

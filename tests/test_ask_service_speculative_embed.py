@@ -1,15 +1,16 @@
-"""Test AskService._maybe_start_speculative_embed/_consume_speculative_embed
-— cơ chế chạy embed SONG SONG với intent_guard cho trường hợp đơn giản/an
-toàn (câu hỏi tiếng Việt, không phụ thuộc ngữ cảnh hội thoại trước đó), xem
-latency-optimization-notes.md mục #7/#14.
+"""Tests AskService._maybe_start_speculative_embed/_consume_speculative_embed
+— the mechanism that runs embedding IN PARALLEL with intent_guard for the
+simple/safe case (a Vietnamese question, not dependent on prior
+conversation context), see latency-optimization-notes.md items #7/#14.
 
-Nguyên tắc test quan trọng nhất: ĐOÁN SAI không bao giờ được làm sai kết quả,
-chỉ mất phần latency dự định tiết kiệm — mọi test "miss" bên dưới đều phải
-verify _consume trả về None (bắt buộc _retrieve_node tự gọi embed_text lại
-bình thường), không phải verify 1 giá trị sai nào khác.
+The most important testing principle here: a WRONG GUESS must never
+produce a wrong result, only lose the latency this was meant to save —
+every "miss" test below must verify that _consume returns None (forcing
+_retrieve_node to call embed_text normally itself), not verify some other
+wrong value.
 
-Dùng dummy_settings_env (xem conftest.py) nên KHÔNG cần key Gemini/Postgres/
-Minio thật.
+Uses dummy_settings_env (see conftest.py) so it needs NO real
+Gemini/Postgres/Minio key.
 """
 
 from src.services.ask_service import AskService
@@ -48,17 +49,19 @@ def test_consume_hits_when_retrieval_query_matches_started_question(
     vector = service._consume_speculative_embed(question)
 
     assert vector == [0.1, 0.2, 0.3]
-    # Chỉ gọi embed_text ĐÚNG 1 lần (lúc chạy nền) — consume không gọi lại.
+    # embed_text is called EXACTLY once (in the background) — consume
+    # doesn't call it again.
     assert calls == [question]
 
 
 def test_consume_misses_when_retrieval_query_differs_from_started_question(
     dummy_settings_env, monkeypatch
 ):
-    """Guard dịch/rewrite ra khác câu hỏi gốc đã dùng để đoán trước (vd
-    langdetect đoán nhầm, hoặc model chuẩn hoá lại câu hỏi) -> phải miss, để
-    _retrieve_node tự embed lại câu ĐÚNG, không được trả nhầm vector của câu
-    khác.
+    """The guard translates/rewrites into something different from the
+    original question used for the speculative guess (e.g. langdetect
+    guessed wrong, or the model normalized the question) -> must miss, so
+    _retrieve_node embeds the CORRECT sentence itself, instead of wrongly
+    returning another sentence's vector.
     """
     service = AskService()
     monkeypatch.setattr(
@@ -98,9 +101,10 @@ def test_non_vietnamese_question_does_not_start_speculative_embed(
 def test_context_dependent_question_does_not_start_speculative_embed(
     dummy_settings_env, monkeypatch
 ):
-    """Câu hỏi có từ khoá phụ thuộc ngữ cảnh (CONTEXT_DEPENDENT_WORDS) ->
-    question_vi rất có thể sẽ khác/cần rewrite -> không đáng đoán trước, bỏ
-    qua ngay từ đầu thay vì tốn 1 lệnh embed gần như chắc chắn phí.
+    """A question containing a context-dependent keyword
+    (CONTEXT_DEPENDENT_WORDS) -> question_vi will very likely differ/need a
+    rewrite -> not worth guessing ahead, skip it right away instead of
+    wasting an embed call that's almost certainly wasted anyway.
     """
     service = AskService()
     called = False
@@ -127,9 +131,10 @@ def test_consume_without_any_started_speculation_returns_none(dummy_settings_env
 def test_speculative_embed_error_is_swallowed_and_reported_as_miss(
     dummy_settings_env, monkeypatch
 ):
-    """Lệnh embed đoán trước tự nó lỗi (network/quota) -> _consume phải trả
-    None (không raise), để _retrieve_node tự thử lại bằng đường bình thường
-    (có retry riêng trong EmbeddingService.embed_text).
+    """The speculative embed call itself fails (network/quota) -> _consume
+    must return None (not raise), so _retrieve_node retries through the
+    normal path itself (which has its own retry in
+    EmbeddingService.embed_text).
     """
     service = AskService()
 

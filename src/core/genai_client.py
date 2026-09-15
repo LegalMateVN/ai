@@ -7,25 +7,28 @@ from src.core.gemini_provider import GeminiProvider
 
 
 def build_genai_client(provider: GeminiProvider) -> genai.Client:
-    """Trả về genai.Client dùng chung cho mọi service gọi Gemini — 1 chỗ duy
-    nhất quyết định xác thực qua AI Studio API key hay Vertex AI, để đổi kênh
-    billing (admin chọn ở trang quản trị NestJS, gửi kèm mỗi request qua
-    field gemini_provider — xem AskRequest/GenerateTitleRequest) không phải
-    sửa từng service. Payload/logic gọi model (models.generate_content,
-    contents, config...) giữ nguyên 100% ở cả 2 chế độ — chỉ khác cách khởi
-    tạo Client.
+    """Returns the genai.Client shared by every service that calls Gemini —
+    a single place that decides whether to authenticate via an AI Studio
+    API key or Vertex AI, so switching billing channel (admin picks it on
+    the NestJS management page, sent with every request via the
+    gemini_provider field — see AskRequest/GenerateTitleRequest) doesn't
+    require editing every service. The model-call payload/logic
+    (models.generate_content, contents, config...) stays 100% identical in
+    both modes — only the Client construction differs.
 
-    Client THẬT SỰ được cache lại (xem _get_or_create_client) — đo thật
-    genai.Client() tốn ~400-600ms để khởi tạo (không phải network call, vẫn
-    tốn ngần đó thời gian mỗi lần), và trước đây IntentGuardService/
-    EmbeddingService/GenerationService đều tự tạo Client RIÊNG cho mỗi
-    request dù thường dùng chung 1 provider — xem latency-optimization-notes.md.
+    The Client is ACTUALLY cached (see _get_or_create_client) — real
+    measurement showed genai.Client() takes ~400-600ms to construct (not a
+    network call, it still costs that much every time), and previously
+    IntentGuardService/EmbeddingService/GenerationService each created
+    their OWN Client per request even though they usually share one
+    provider — see latency-optimization-notes.md.
 
-    Vẫn in log MỖI LẦN GỌI (không chỉ lúc cache miss) — dòng log này tồn tại
-    vì lý do cụ thể: từng có sự cố thật, admin đổi provider ở giao diện quản
-    trị nhưng billing vẫn trừ ví AI Studio cũ, phải nhìn log theo timeline
-    request mới phát hiện ra. Cache lại Client không được phép làm mất khả
-    năng xác minh "request nào thật sự đi qua kênh nào" đó.
+    Still prints a log line EVERY CALL (not just on a cache miss) — this
+    log line exists for a specific reason: a real incident once happened
+    where an admin switched provider in the management UI but billing kept
+    hitting the old AI Studio wallet, and it was only caught by reading the
+    log against the request timeline. Caching the Client must not lose the
+    ability to verify "which request actually went through which channel".
     """
     settings = get_settings()
     if provider == GeminiProvider.VERTEX_AI:
@@ -40,12 +43,12 @@ def build_genai_client(provider: GeminiProvider) -> genai.Client:
 
 @lru_cache(maxsize=None)
 def _get_or_create_client(provider: GeminiProvider) -> genai.Client:
-    """Phần THẬT SỰ tốn ~400-600ms, cache theo provider — chỉ có đúng 2 giá
-    trị provider khả dĩ nên cache không bao giờ phình to. get_settings()
-    cũng đã @lru_cache sẵn (settings không đổi giữa các request trong cùng 1
-    lần chạy process — đổi API key/project phải khởi động lại, không phải
-    reload runtime), nên cache theo mỗi provider là đủ, không cần tính tới
-    settings trong key.
+    """The part that ACTUALLY costs ~400-600ms, cached per provider — there
+    are only ever 2 possible provider values, so the cache never grows
+    unbounded. get_settings() is already @lru_cache'd too (settings don't
+    change across requests within the same process run — changing the API
+    key/project requires a restart, not a runtime reload), so caching per
+    provider alone is enough, no need to factor settings into the key.
     """
     settings = get_settings()
     if provider == GeminiProvider.VERTEX_AI:

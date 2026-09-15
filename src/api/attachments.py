@@ -23,16 +23,19 @@ class ResolveAttachmentResponse(BaseModel):
 
 @router.post("/resolve", response_model=ResolveAttachmentResponse)
 def resolve_attachment(payload: ResolveAttachmentRequest) -> ResolveAttachmentResponse:
-    """Tải + parse/OCR (nếu cần) 1 file đính kèm NGAY LÚC người dùng chọn
-    file ở composer — trước khi biết họ có thực sự bấm Send hay không. NestJS
-    gọi endpoint này ngay sau khi upload xong lên Minio (xem
-    chat-attachment.service.ts::uploadAttachment), rồi giữ lại
-    `extracted_text` để gửi kèm lúc Send (AttachmentInput.resolved_text) —
-    nhờ vậy AttachmentService.resolve() ở lượt chat thật KHÔNG phải tải/OCR
-    lại lần nữa (xem attachment_service.py::AttachmentService.resolve_one).
+    """Downloads + parses/OCRs (if needed) an attachment RIGHT WHEN the
+    user picks the file in the composer — before knowing whether they'll
+    actually hit Send. NestJS calls this endpoint right after finishing
+    the upload to Minio (see
+    chat-attachment.service.ts::uploadAttachment), then keeps
+    `extracted_text` to send along at Send time
+    (AttachmentInput.resolved_text) — so AttachmentService.resolve() on the
+    real chat turn does NOT have to download/OCR it again (see
+    attachment_service.py::AttachmentService.resolve_one).
 
-    Tái dùng thẳng AttachmentService.resolve_one() — không viết lại logic
-    parse/OCR/fail-soft, đây chỉ là 1 lớp vỏ HTTP mỏng quanh nó.
+    Reuses AttachmentService.resolve_one() directly — doesn't reimplement
+    the parse/OCR/fail-soft logic, this is just a thin HTTP wrapper around
+    it.
     """
     resolved = AttachmentService().resolve_one(
         AttachmentInput(

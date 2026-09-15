@@ -1,8 +1,9 @@
-"""Test 3 evaluator dùng cho LangSmith eval (evals/evaluators.py).
+"""Tests the 3 evaluators used for the LangSmith eval (evals/evaluators.py).
 
-answer_addresses_question được mock Gemini (genai.Client) nên KHÔNG cần key
-Gemini thật — chỉ kiểm tra logic parse "dat"/"khong" và case score=None khi
-không áp dụng, không kiểm tra chất lượng chấm điểm thật của Gemini.
+answer_addresses_question has Gemini (genai.Client) mocked, so it needs NO
+real Gemini key — it only checks the "dat"/"khong" parsing logic and the
+score=None case when not applicable, not the real quality of Gemini's
+grading.
 """
 
 from evals.evaluators import (
@@ -44,8 +45,9 @@ def test_citations_are_grounded_true_when_no_citation_expected_and_none_returned
 
 
 def test_citations_are_grounded_false_when_hallucinated_citation_appears():
-    # Không kỳ vọng trích dẫn nào (vd out_of_scope) nhưng model tự bịa ra 1
-    # citation -> phải bị chấm sai, đây là case quan trọng nhất cần bắt được.
+    # No citation is expected at all (e.g. out_of_scope), but the model
+    # makes one up -> must be graded as wrong, this is the most important
+    # case to catch.
     outputs = {"citations": [{"article": "Điều 1"}]}
     result = citations_are_grounded(outputs, {"expected_article": None})
     assert result == {"key": "citations_are_grounded", "score": False}

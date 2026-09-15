@@ -130,13 +130,15 @@ class ElasticsearchChunkStore:
         self,
         parent_ids: list[str],
     ) -> dict[str, list[dict]]:
-        """Lấy TẤT CẢ chunk con (clause/point/article_child) cùng thuộc 1
-        hoặc nhiều Điều (nhóm theo `metadata.parent_id`) trong ĐÚNG 1 lượt
-        gọi Elasticsearch — dùng để ráp lại đủ nội dung 1 Điều bị chia nhỏ
-        lúc chunk (xem LegalChunker._split_article_into_child_chunks), thay
-        vì chỉ đưa vào prompt đúng những mảnh rời rạc mà hybrid_search tình
-        cờ xếp hạng cao. Gộp thành 1 lượt `terms` (không phải 1 query/mỗi
-        parent_id) để không nhân số round-trip theo số Điều khớp — xem
+        """Fetches ALL child chunks (clause/point/article_child) belonging
+        to one or more Điều (grouped by `metadata.parent_id`) in EXACTLY
+        ONE Elasticsearch call — used to reassemble the full content of an
+        Điều that was split up while chunking (see
+        LegalChunker._split_article_into_child_chunks), instead of feeding
+        the prompt only the disjointed fragments that hybrid_search
+        happened to rank highly. Folded into a single `terms` query (not
+        one query per parent_id) so the round-trip count doesn't multiply
+        with the number of matched Điều — see
         latency-optimization-notes.md.
         """
         unique_ids = sorted(set(parent_ids))
@@ -151,9 +153,9 @@ class ElasticsearchChunkStore:
             index=index_name,
             query={"terms": {"metadata.parent_id.keyword": unique_ids}},
             source=["content", "metadata"],
-            # 1 Điều bị chia nhỏ nhất cũng chỉ ra vài chục chunk con (khoản +
-            # điểm) trong thực tế — nhân thêm biên độ rộng cho an toàn, vẫn
-            # rẻ hơn nhiều so với 1 query riêng/mỗi Điều.
+            # Even the most-split Điều in practice only yields a few dozen
+            # child chunks (khoản + điểm) — add a generous margin for
+            # safety, still much cheaper than one separate query per Điều.
             size=max(len(unique_ids) * 50, 50),
         )
 
@@ -171,17 +173,20 @@ class ElasticsearchChunkStore:
         query_text: str,
         pool_size: int | None = None,
     ) -> list[tuple[dict, float]]:
-        """Kết hợp KNN (vector) và BM25 (từ khóa) bằng Reciprocal Rank Fusion.
+        """Combines KNN (vector) and BM25 (keyword) search using Reciprocal
+        Rank Fusion.
 
-        Trả về top `pool_size` tài liệu (source dict kèm điểm RRF), đã lọc
-        dưới min_rrf_score, sắp xếp điểm cao xuống thấp. `pool_size` mặc định
-        bằng retrieval_top_k (hành vi cũ) — truyền lớn hơn khi caller định
-        rerank lại kết quả (cần nhiều ứng viên hơn để reranker chọn).
+        Returns the top `pool_size` documents (source dict plus RRF
+        score), filtered below min_rrf_score, sorted highest score first.
+        `pool_size` defaults to retrieval_top_k (old behavior) — pass a
+        larger value when the caller plans to rerank the results (needs
+        more candidates for the reranker to choose from).
         """
         index_name = self.settings.elasticsearch_index
         pool_size = pool_size or self.settings.retrieval_top_k
-        # KNN/BM25 phải trả về ít nhất pool_size hit mỗi bên, nếu không RRF
-        # không có đủ ứng viên riêng biệt để lấp đầy pool_size sau khi fusion.
+        # KNN/BM25 must each return at least pool_size hits, otherwise RRF
+        # won't have enough distinct candidates to fill pool_size after
+        # fusion.
         fetch_size = max(self.settings.retrieval_knn_k, pool_size)
 
         knn_response = self.client.search(

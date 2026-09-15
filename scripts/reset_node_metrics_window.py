@@ -1,8 +1,9 @@
-"""Chốt sổ cửa sổ đo hiện tại trước khi bắt đầu 1 đợt thu thập số liệu mới
-cho báo cáo — dữ liệu cũ được dồn sang node_metrics.jsonl.1 (vẫn giữ lại để
-đối chiếu), KHÔNG xoá tay/mất hẳn như rm.
+"""Closes out the current measurement window before starting a new data
+collection round for a report — old data is rolled into
+node_metrics.jsonl.1 (still kept for cross-checking), NOT manually
+deleted/gone for good like with rm.
 
-Chạy: poetry run python scripts/reset_node_metrics_window.py
+Run: poetry run python scripts/reset_node_metrics_window.py
 """
 
 import sys

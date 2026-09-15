@@ -4,12 +4,14 @@ from src.core.config import get_settings
 
 
 class RerankerService:
-    """Rerank các chunk retrieval được qua Cohere trước khi đưa vào prompt
-    sinh câu trả lời — chấm điểm ngữ nghĩa thật giữa câu hỏi và từng chunk,
-    chính xác hơn điểm RRF thô (chỉ dựa trên thứ hạng KNN/BM25).
+    """Reranks retrieved chunks through Cohere before they go into the
+    answer-generation prompt — scores real semantic relevance between the
+    question and each chunk, more accurate than the raw RRF score (based
+    only on KNN/BM25 rank).
 
-    Best-effort: đây là dịch vụ ngoài (network call), lỗi/timeout không được
-    làm hỏng luồng /ask chính — fallback về thứ tự candidates gốc.
+    Best-effort: this is an external service (network call), an
+    error/timeout must not break the main /ask flow — falls back to the
+    original candidate order.
     """
 
     def __init__(self) -> None:
@@ -29,7 +31,7 @@ class RerankerService:
         query: str,
         candidates: list[tuple[dict, float]],
     ) -> list[tuple[dict, float]]:
-        # Không đáng gọi Cohere nếu không có gì để sắp lại thứ tự.
+        # Not worth calling Cohere if there's nothing to reorder.
         if len(candidates) <= 1:
             return candidates
 
@@ -46,9 +48,10 @@ class RerankerService:
             )
             return candidates[: self.settings.retrieval_top_k]
 
-        # response.results đã sắp giảm dần theo relevance_score và giới hạn
-        # top_n sẵn — chỉ cần map index ngược về candidate gốc, thay score RRF
-        # cũ bằng relevance_score của Cohere.
+        # response.results is already sorted descending by relevance_score
+        # and already capped at top_n — just map the index back to the
+        # original candidate, replacing the old RRF score with Cohere's
+        # relevance_score.
         return [
             (candidates[result.index][0], result.relevance_score)
             for result in response.results

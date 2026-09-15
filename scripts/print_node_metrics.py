@@ -1,16 +1,18 @@
-"""In bảng thống kê thời gian chạy THẬT của từng node — đọc file JSONL do
-NodeMetricsRecorder ghi trong lúc chạy traffic thật (xem ask_service.py:
-_timed_node). File này chỉ chứa tên node + thời gian, không có nội dung câu
-hỏi/câu trả lời nào, nên số liệu ở đây an toàn để đưa vào báo cáo.
+"""Prints a table of each node's REAL running-time statistics — reads the
+JSONL file written by NodeMetricsRecorder while running real traffic (see
+ask_service.py: _timed_node). This file only contains the node name +
+duration, no question/answer content at all, so the numbers here are safe
+to put into a report.
 
-Chạy: poetry run python scripts/print_node_metrics.py
+Run: poetry run python scripts/print_node_metrics.py
 """
 
 import sys
 from pathlib import Path
 
-# Console mặc định trên Windows dùng codepage cp1252, không encode được tiếng
-# Việt có dấu -> ép UTF-8 để print() không crash khi chạy ngoài terminal.
+# Windows' default console uses the cp1252 codepage, which can't encode
+# accented Vietnamese text -> force UTF-8 so print() doesn't crash when run
+# outside a terminal.
 sys.stdout.reconfigure(encoding="utf-8")
 sys.stderr.reconfigure(encoding="utf-8")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
