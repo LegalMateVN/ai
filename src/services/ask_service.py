@@ -1,4 +1,5 @@
 import re
+import threading
 import time
 import uuid
 from contextlib import contextmanager
@@ -118,6 +119,11 @@ class RAGState(TypedDict, total=False):
     # Bản dịch tiếng Việt của question — dùng cho retrieval (embedding/BM25/
     # rewrite ngữ cảnh) vì kho tài liệu luật toàn bộ là tiếng Việt.
     question_vi: str
+    # Bản question_vi ĐÃ GIẢI QUYẾT NGỮ CẢNH, do intent_guard tính sẵn trong
+    # CÙNG lệnh Gemini với classify (xem IntentGuardService, guard.md) — dùng
+    # thay cho lệnh generator.rewrite_query riêng trước đây khi câu hỏi phụ
+    # thuộc ngữ cảnh hội thoại (xem _resolve_retrieval_query).
+    retrieval_query_vi: str
     retrieval_query: str
     reference_text: str
     citations: list[Citation]
@@ -161,6 +167,11 @@ class AskService:
             max_bytes=self.settings.node_metrics_max_bytes,
             backup_count=self.settings.node_metrics_backup_count,
         )
+        # Kết quả embed "đoán trước", chạy song song với intent_guard — xem
+        # _maybe_start_speculative_embed/_consume_speculative_embed. AskService
+        # được tạo MỚI mỗi request (xem src/api/ask.py) nên dùng self làm nơi
+        # giữ tạm 1 kết quả đang chạy là an toàn, không lẫn giữa các request.
+        self._speculative_embed: dict | None = None
         self.app = self._build_graph()
 
     def ask(
@@ -172,11 +183,18 @@ class AskService:
         style_key: str | None = None,
         attachments: list[AttachmentInput] | None = None,
     ) -> AskResponse:
+        history_text = self._format_history(history)
+        # Bắt đầu embed sớm TRƯỚC CẢ resolve attachment — chạy nền song song
+        # với intent_guard_node (chạy ngay sau trong self.app.invoke) và với
+        # việc đọc/OCR file đính kèm nếu có. Xem
+        # _maybe_start_speculative_embed.
+        self._maybe_start_speculative_embed(question, history_text)
+
         initial_state: RAGState = {
             "request_id": uuid.uuid4().hex,
             "question": question,
             "history": history,
-            "history_text": self._format_history(history),
+            "history_text": history_text,
             "target_words": target_words,
             "max_output_tokens": max_output_tokens,
             "style_key": style_key,
@@ -221,11 +239,16 @@ class AskService:
           trống trong lúc chờ, không có ý nghĩa nghiệp vụ nào khác.
         - {"type": "done", "status": "..."}: cuối cùng, kèm status.
         """
+        history_text = self._format_history(history)
+        # Xem comment tương ứng ở ask() — cùng lý do, bắt đầu embed sớm trước
+        # cả bước đọc/resolve attachment bên dưới.
+        self._maybe_start_speculative_embed(question, history_text)
+
         state: RAGState = {
             "request_id": uuid.uuid4().hex,
             "question": question,
             "history": history,
-            "history_text": self._format_history(history),
+            "history_text": history_text,
             "target_words": target_words,
             "max_output_tokens": max_output_tokens,
             "style_key": style_key,
@@ -497,6 +520,7 @@ class AskService:
                 "is_greeting": classification.is_greeting,
                 "language": classification.language,
                 "question_vi": classification.question_vi,
+                "retrieval_query_vi": classification.retrieval_query_vi,
                 "token_usage": usage,
             }
 
@@ -519,8 +543,8 @@ class AskService:
             request_id = state.get("request_id", "")
 
             rewrite_started = time.perf_counter()
-            retrieval_query, rewrite_usage = self._resolve_retrieval_query(
-                question, history_text
+            retrieval_query = self._resolve_retrieval_query(
+                question, history_text, state.get("retrieval_query_vi", "")
             )
             self.metrics.record(
                 request_id,
@@ -529,11 +553,21 @@ class AskService:
             )
 
             embed_started = time.perf_counter()
-            query_vector = self.embedder.embed_text(retrieval_query)
+            # Nếu _maybe_start_speculative_embed đã đoán trước đúng
+            # (retrieval_query khớp) thì đây chỉ là chờ 1 lệnh embed ĐÃ chạy
+            # song song với intent_guard, không phải gọi mới — xem
+            # latency-optimization-notes.md mục #7/#14.
+            query_vector = self._consume_speculative_embed(retrieval_query)
+            speculative_hit = query_vector is not None
+            if not speculative_hit:
+                query_vector = self.embedder.embed_text(retrieval_query)
             self.metrics.record(
                 request_id, "retrieve.embed", (time.perf_counter() - embed_started) * 1000
             )
             embed_usage = self.embedder.last_usage
+            print(
+                f"[retrieve] speculative_embed={'hit' if speculative_hit else 'miss'}"
+            )
 
             # Rerank tắt: lấy đúng retrieval_top_k như cũ, không đổi hành vi.
             # Rerank bật: lấy pool rộng hơn rồi để Cohere chấm điểm ngữ nghĩa
@@ -577,9 +611,10 @@ class AskService:
 
             reference_text, citations = self._build_reference(hits)
 
-            usage = (
-                state.get("token_usage", TokenUsage()) + rewrite_usage + embed_usage
-            )
+            # Không còn rewrite_usage riêng — chi phí rewrite (khi cần) giờ
+            # đã tính trong self.guard.last_usage ở _intent_guard_node (gộp
+            # chung 1 lệnh Gemini, xem _resolve_retrieval_query).
+            usage = state.get("token_usage", TokenUsage()) + embed_usage
 
             return {
                 "retrieval_query": retrieval_query,
@@ -868,17 +903,102 @@ class AskService:
         return None
 
     def _resolve_retrieval_query(
-        self, question: str, history_text: str
-    ) -> tuple[str, TokenUsage]:
+        self, question: str, history_text: str, retrieval_query_vi: str
+    ) -> str:
+        """`question` ở đây LUÔN là question_vi (xem lời gọi ở _retrieve_node).
+        Cùng điều kiện needs_rewrite như trước (không đổi HÀNH VI khi nào cần
+        viết lại), nhưng KHÔNG còn tự gọi generator.rewrite_query (1 lệnh
+        Gemini riêng) nữa — dùng thẳng retrieval_query_vi mà intent_guard đã
+        tính sẵn TRONG CÙNG lệnh phân loại (xem guard.md, IntentGuardService),
+        gộp 2 lệnh gọi tuần tự thành 1. Xem latency-optimization-notes.md mục
+        #10. GenerationService.rewrite_query vẫn còn nguyên (không xoá) làm
+        đường lùi nếu evals cho thấy cách gộp này kém chính xác hơn.
+        """
         needs_rewrite = history_text.strip() and any(
             word in question.lower() for word in CONTEXT_DEPENDENT_WORDS
         )
 
         if not needs_rewrite:
-            return question, TokenUsage()
+            return question
 
-        rewritten = self.generator.rewrite_query(question, history_text)
-        return rewritten, self.generator.last_usage
+        return retrieval_query_vi or question
+
+    def _maybe_start_speculative_embed(
+        self, question: str, history_text: str
+    ) -> None:
+        """Bắt đầu embed CÂU HỎI GỐC ngay lập tức, chạy nền song song với
+        intent_guard (và với việc đọc file đính kèm nếu có) — thay vì đợi
+        intent_guard trả về question_vi rồi mới embed tuần tự như trước. Xem
+        latency-optimization-notes.md mục #7/#14.
+
+        CHỈ áp dụng khi cả 2 điều kiện sau đúng — sai bất kỳ điều kiện nào
+        thì bỏ qua, _retrieve_node quay lại đường tuần tự cũ y hệt trước khi
+        có tối ưu này (không có rủi ro SAI kết quả, chỉ mất phần latency đã
+        định tiết kiệm):
+        1. Câu hỏi đã là tiếng Việt (đoán CỤC BỘ bằng langdetect, không gọi
+           LLM) — guard.md cam kết question_vi GIỮ NGUYÊN VĂN khi câu hỏi đã
+           tiếng Việt, nên tin được question_vi == question mà không cần chờ
+           intent_guard xác nhận.
+        2. Không có từ khoá phụ thuộc ngữ cảnh (CONTEXT_DEPENDENT_WORDS)
+           trong câu hỏi — nghĩa là retrieval_query cũng sẽ == question
+           (_resolve_retrieval_query sẽ không cần rewrite).
+
+        _consume_speculative_embed đối chiếu lại retrieval_query THẬT (sau khi
+        có kết quả intent_guard) với `question` đã dùng ở đây trước khi cho
+        dùng kết quả — đoán sai (không phải LEGAL, cần rewrite, hoặc
+        question_vi khác question) thì bị bỏ, không ảnh hưởng gì tới câu trả
+        lời cuối cùng.
+        """
+        self._speculative_embed = None
+
+        if not question.strip():
+            return
+        if any(word in question.lower() for word in CONTEXT_DEPENDENT_WORDS):
+            return
+        if detect_language_offline(question) != "vi":
+            return
+
+        result: dict = {}
+
+        def _run() -> None:
+            try:
+                result["vector"] = self.embedder.embed_text(question)
+            except Exception as exc:  # noqa: BLE001 — xem _consume_speculative_embed
+                result["error"] = exc
+
+        # Thread thường (không phải ThreadPoolExecutor) + daemon=True: không
+        # cần shutdown() tường minh — nếu kết quả không bao giờ được tiêu thụ
+        # (vd câu hỏi hoá ra UNSAFE/OUT_OF_SCOPE), thread tự chạy xong và tự
+        # thoát, không rò rỉ tài nguyên.
+        thread = threading.Thread(target=_run, daemon=True)
+        thread.start()
+        self._speculative_embed = {
+            "question": question,
+            "thread": thread,
+            "result": result,
+        }
+
+    def _consume_speculative_embed(self, retrieval_query: str) -> list[float] | None:
+        """None nếu không có kết quả đoán trước, hoặc đoán SAI (retrieval_query
+        thật không khớp câu hỏi đã dùng để embed sớm) — cả 2 trường hợp,
+        _retrieve_node tự gọi self.embedder.embed_text(retrieval_query) như
+        cũ, không có gì khác biệt với trước khi có tối ưu này.
+        """
+        spec = self._speculative_embed
+        self._speculative_embed = None
+
+        if spec is None or spec["question"] != retrieval_query:
+            return None
+
+        spec["thread"].join()
+        result = spec["result"]
+        if "error" in result:
+            # Lệnh embed đoán trước lỗi (network/quota/...) — để
+            # _retrieve_node tự thử lại bình thường qua embedder.embed_text
+            # (có retry riêng), không raise ở đây.
+            return None
+
+        return result.get("vector")
 
     def _matches_sentinel(self, answer: str, sentinel: str) -> bool:
         # So khớp sau khi chuẩn hoá whitespace (bỏ xuống dòng/khoảng trắng
