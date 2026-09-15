@@ -69,6 +69,28 @@ def test_classify_uses_intent_guard_max_output_tokens(dummy_settings_env):
     assert config.thinking_config.thinking_budget == service.settings.intent_guard_thinking_budget
 
 
+def test_default_model_is_intent_guard_model_not_default_gemini_model(
+    dummy_settings_env,
+):
+    """Bug thật đã xảy ra (commit 0778a8a, 2026-09-14): AskService ngừng
+    truyền `model` xuống IntentGuardService với giả định guard tự fallback về
+    settings.intent_guard_model (model NHẸ, riêng cho node này), nhưng
+    __init__ lại fallback nhầm về settings.default_gemini_model (model TRẢ
+    LỜI, nặng hơn) — khiến intent_guard âm thầm dùng lại model nặng suốt từ
+    lúc đó. Test này khoá lại đúng hành vi PHẢI có.
+    """
+    service = IntentGuardService()
+
+    assert service.model == service.settings.intent_guard_model
+    assert service.model != service.settings.default_gemini_model
+
+
+def test_explicit_model_argument_still_overrides_default(dummy_settings_env):
+    service = IntentGuardService(model="some-explicit-override-model")
+
+    assert service.model == "some-explicit-override-model"
+
+
 def test_intent_guard_thinking_budget_leaves_enough_room_for_json(dummy_settings_env):
     """Bảo vệ chống tái diễn bug JSON bị cắt giữa chừng: thinking_budget phải
     luôn nhỏ hơn HẲN max_output_tokens (không phải chỉ nhỏ hơn), để phần JSON
