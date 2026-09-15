@@ -46,6 +46,13 @@ class IntentClassification(NamedTuple):
     # chạy trên tiếng Việt bất kể người dùng hỏi bằng ngôn ngữ nào, vì kho
     # tài liệu luật toàn bộ là tiếng Việt.
     question_vi: str
+    # Câu hỏi tiếng Việt ĐÃ GIẢI QUYẾT NGỮ CẢNH (đại từ/chỉ định mơ hồ tham
+    # chiếu lượt trước đã được thay bằng nội dung cụ thể) — dùng làm
+    # retrieval_query thay cho việc gọi riêng GenerationService.rewrite_query
+    # (gộp 2 lệnh Gemini tuần tự thành 1, xem AskService._resolve_retrieval_query
+    # và latency-optimization-notes.md mục #10). Y HỆT question_vi khi câu
+    # hỏi không phụ thuộc ngữ cảnh trước đó (đa số trường hợp).
+    retrieval_query_vi: str
 
 # Chỉ giữ lại nhóm keyword này làm lớp chặn cứng độc lập với LLM: đây là câu
 # hỏi cố tình nhắm vào chính bộ phân loại (system prompt/API key/jailbreak...),
@@ -83,7 +90,16 @@ class IntentGuardService:
         self.client = build_genai_client(
             provider or self.settings.default_gemini_provider
         )
-        self.model = model or self.settings.default_gemini_model
+        # BUG cũ (commit 0778a8a, 2026-09-14): fallback về default_gemini_model
+        # (model TRẢ LỜI, nặng hơn) thay vì intent_guard_model — trái với
+        # đúng comment/ý đồ của chính commit đó và với AskService.__init__
+        # (đã ngừng truyền `model` xuống đây từ commit này, với giả định guard
+        # tự dùng intent_guard_model). Hệ quả: intent_guard trên thực tế vẫn
+        # đang dùng model nặng cho mọi request kể từ commit đó, "2.8s -> 1.1s"
+        # ghi trong latency-optimization-notes.md không phản ánh đúng những
+        # gì đang chạy thật. Xác nhận qua git blame + gọi Gemini thật (model
+        # trả về log là default_gemini_model, không phải intent_guard_model).
+        self.model = model or self.settings.intent_guard_model
         self.last_usage = TokenUsage()
 
     def _model_selection_config(self) -> types.ModelSelectionConfig | None:
@@ -116,6 +132,7 @@ class IntentGuardService:
                 is_greeting=False,
                 language="",
                 question_vi=question,
+                retrieval_query_vi=question,
             )
 
         return self._classify_with_llm(question, history_text, attachments)
@@ -187,6 +204,13 @@ class IntentGuardService:
                 is_greeting = bool(data.get("is_greeting", False))
                 language = str(data.get("language") or "Vietnamese")
                 question_vi = str(data.get("question_vi") or question)
+                # Mặc định về question_vi nếu model bỏ trống field mới này
+                # (vd chưa nâng cấp prompt, hoặc model lỡ quên) — an toàn vì
+                # question_vi vốn đã là 1 retrieval_query hợp lệ (chỉ thiếu
+                # phần giải quyết ngữ cảnh), không phải giá trị rỗng/hỏng.
+                retrieval_query_vi = str(
+                    data.get("retrieval_query_vi") or question_vi
+                )
 
                 try:
                     intent = AskIntent(label)
@@ -197,6 +221,7 @@ class IntentGuardService:
                         is_greeting=is_greeting,
                         language=language,
                         question_vi=question_vi,
+                        retrieval_query_vi=retrieval_query_vi,
                     )
 
                 return IntentClassification(
@@ -205,6 +230,7 @@ class IntentGuardService:
                     is_greeting=is_greeting if intent == AskIntent.OUT_OF_SCOPE else False,
                     language=language,
                     question_vi=question_vi,
+                    retrieval_query_vi=retrieval_query_vi,
                 )
 
             except Exception as exc:
@@ -245,6 +271,7 @@ class IntentGuardService:
                     is_greeting=False,
                     language="Vietnamese",
                     question_vi=question,
+                    retrieval_query_vi=question,
                 )
 
         return IntentClassification(
@@ -253,4 +280,5 @@ class IntentGuardService:
             is_greeting=False,
             language="Vietnamese",
             question_vi=question,
+            retrieval_query_vi=question,
         )
