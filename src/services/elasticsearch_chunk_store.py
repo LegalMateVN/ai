@@ -126,6 +126,45 @@ class ElasticsearchChunkStore:
 
         return saved_count
 
+    def get_chunks_by_parent_ids(
+        self,
+        parent_ids: list[str],
+    ) -> dict[str, list[dict]]:
+        """Lấy TẤT CẢ chunk con (clause/point/article_child) cùng thuộc 1
+        hoặc nhiều Điều (nhóm theo `metadata.parent_id`) trong ĐÚNG 1 lượt
+        gọi Elasticsearch — dùng để ráp lại đủ nội dung 1 Điều bị chia nhỏ
+        lúc chunk (xem LegalChunker._split_article_into_child_chunks), thay
+        vì chỉ đưa vào prompt đúng những mảnh rời rạc mà hybrid_search tình
+        cờ xếp hạng cao. Gộp thành 1 lượt `terms` (không phải 1 query/mỗi
+        parent_id) để không nhân số round-trip theo số Điều khớp — xem
+        latency-optimization-notes.md.
+        """
+        unique_ids = sorted(set(parent_ids))
+        grouped: dict[str, list[dict]] = {parent_id: [] for parent_id in unique_ids}
+
+        if not unique_ids:
+            return grouped
+
+        index_name = self.settings.elasticsearch_index
+
+        response = self.client.search(
+            index=index_name,
+            query={"terms": {"metadata.parent_id.keyword": unique_ids}},
+            source=["content", "metadata"],
+            # 1 Điều bị chia nhỏ nhất cũng chỉ ra vài chục chunk con (khoản +
+            # điểm) trong thực tế — nhân thêm biên độ rộng cho an toàn, vẫn
+            # rẻ hơn nhiều so với 1 query riêng/mỗi Điều.
+            size=max(len(unique_ids) * 50, 50),
+        )
+
+        for hit in response["hits"]["hits"]:
+            source = hit["_source"]
+            parent_id = source.get("metadata", {}).get("parent_id")
+            if parent_id in grouped:
+                grouped[parent_id].append(source)
+
+        return grouped
+
     def hybrid_search(
         self,
         query_vector: list[float],
