@@ -74,10 +74,13 @@ class DocxListNumberer:
 
         try:
             numbering_element = document.part.numbering_part.element
-        except (AttributeError, KeyError):
-            # No numbering.xml (the docx contains no list at all) — every
-            # lookup afterward returns None, DocxParser keeps its old
-            # behavior.
+        except (AttributeError, KeyError, NotImplementedError):
+            # No numbering.xml (the docx contains no list at all). python-docx's
+            # numbering_part getter swallows its own KeyError and tries to
+            # auto-create a NumberingPart via NumberingPart.new(), which it
+            # doesn't implement — that raises NotImplementedError instead of
+            # propagating the KeyError. Every lookup afterward returns None,
+            # DocxParser keeps its old behavior.
             numbering_element = None
 
         if numbering_element is not None:
