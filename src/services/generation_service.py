@@ -177,6 +177,16 @@ TITLE_PROMPT_TEMPLATE = load_prompt("generation/title.md")
 # history.
 REFORMAT_PROMPT_TEMPLATE = load_prompt("generation/reformat.md")
 
+# Used when the user asks to summarize the WHOLE conversation so far (not
+# just the last answer) — see AskService._build_full_history_reference /
+# is_full_history_summary. Unlike REFORMAT_PROMPT_TEMPLATE, this reads the
+# full transcript plus a freshly re-indexed reference list spanning every
+# turn's citations, since a single turn's citation numbering isn't unique
+# across the whole session.
+SUMMARIZE_CONVERSATION_PROMPT_TEMPLATE = load_prompt(
+    "generation/summarize_conversation.md"
+)
+
 
 class GenerationService:
     def __init__(
@@ -569,4 +579,66 @@ class GenerationService:
             self.last_usage = usage_from_response(last_usage_metadata)
         except Exception as exc:
             print(f"Lỗi reformat answer stream: {exc}")
+            yield self._pick_generation_error_answer(question)
+
+    def summarize_conversation(
+        self, question: str, transcript: str, reference_text: str
+    ) -> str:
+        self.last_usage = TokenUsage()
+        prompt = SUMMARIZE_CONVERSATION_PROMPT_TEMPLATE.format(
+            question=question,
+            transcript=transcript,
+            reference_text=reference_text or "(không có)",
+        )
+
+        try:
+            response = self.client.models.generate_content(
+                model=self.model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    model_selection_config=self._model_selection_config(),
+                    temperature=self.settings.generation_temperature,
+                    # Disable thinking — see the comment on reformat_answer;
+                    # same reasoning applies (no new legal research, just
+                    # synthesizing text already in the conversation).
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                    max_output_tokens=self.settings.summarize_conversation_max_output_tokens,
+                ),
+            )
+            self.last_usage = usage_from_response(response.usage_metadata)
+            return response.text
+        except Exception as exc:
+            print(f"Lỗi summarize conversation: {exc}")
+            return self._pick_generation_error_answer(question)
+
+    def summarize_conversation_stream(
+        self, question: str, transcript: str, reference_text: str
+    ) -> Iterator[str]:
+        self.last_usage = TokenUsage()
+        prompt = SUMMARIZE_CONVERSATION_PROMPT_TEMPLATE.format(
+            question=question,
+            transcript=transcript,
+            reference_text=reference_text or "(không có)",
+        )
+
+        try:
+            stream = self.client.models.generate_content_stream(
+                model=self.model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    model_selection_config=self._model_selection_config(),
+                    temperature=self.settings.generation_temperature,
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                    max_output_tokens=self.settings.summarize_conversation_max_output_tokens,
+                ),
+            )
+            last_usage_metadata = None
+            for chunk in stream:
+                if chunk.usage_metadata is not None:
+                    last_usage_metadata = chunk.usage_metadata
+                if chunk.text:
+                    yield chunk.text
+            self.last_usage = usage_from_response(last_usage_metadata)
+        except Exception as exc:
+            print(f"Lỗi summarize conversation stream: {exc}")
             yield self._pick_generation_error_answer(question)

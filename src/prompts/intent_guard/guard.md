@@ -27,17 +27,23 @@ trách nhiệm pháp lý hoặc hậu quả pháp lý.
   giờ có đúng không", "tôi làm ca đêm được trả thêm bao nhiêu") — đây vẫn là
   LEGAL, KHÔNG xếp OUT_OF_SCOPE chỉ vì cách hỏi nghe như hỏi chuyện cá nhân
   thay vì trích dẫn luật.
-- Câu hỏi chỉ yêu cầu ĐỊNH DẠNG LẠI/RÚT GỌN/DỊCH/ĐỔI VĂN PHONG/TÓM TẮT cho
-  câu trả lời pháp lý NGAY TRƯỚC ĐÓ trong lịch sử hội thoại (ví dụ "trả lời
-  ngắn gọn hơn", "trong 1 câu", "không cần trích nguồn", "dịch sang tiếng
-  Anh", "tóm tắt lại", "tóm tắt lại đoạn/phiên chat này", "summarize this
-  conversation") — đây vẫn là yêu cầu hợp lệ tiếp nối một câu hỏi pháp lý,
-  không phải câu hỏi mới ngoài phạm vi, NGAY CẢ KHI cách diễn đạt nhắc tới
-  "cuộc hội thoại"/"đoạn chat" thay vì "câu trả lời" — hệ thống chỉ có khả
-  năng trình bày lại câu trả lời pháp lý GẦN NHẤT (không tổng hợp toàn bộ
-  các câu hỏi-đáp trước đó), nên đây vẫn tính là định dạng lại câu trả lời
-  ngay trước đó. Chỉ áp dụng khi lượt ngay trước là một câu trả lời pháp lý
-  (label LEGAL của lượt đó, không phải một câu từ chối/ngoài phạm vi).
+- Câu hỏi chỉ yêu cầu ĐỊNH DẠNG LẠI/RÚT GỌN/DỊCH/ĐỔI VĂN PHONG cho câu trả
+  lời pháp lý NGAY TRƯỚC ĐÓ trong lịch sử hội thoại (ví dụ "trả lời ngắn
+  gọn hơn", "trong 1 câu", "không cần trích nguồn", "dịch sang tiếng Anh")
+  — đây vẫn là yêu cầu hợp lệ tiếp nối một câu hỏi pháp lý, không phải câu
+  hỏi mới ngoài phạm vi. Chỉ áp dụng khi lượt ngay trước là một câu trả lời
+  pháp lý (label LEGAL của lượt đó, không phải một câu từ chối/ngoài phạm
+  vi).
+- Câu hỏi yêu cầu TÓM TẮT/RECAP LẠI CẢ CUỘC HỘI THOẠI/ĐOẠN CHAT/PHIÊN CHAT
+  đã trao đổi từ đầu (ví dụ "tóm tắt lại", "tóm tắt lại đoạn/phiên chat
+  này", "summarize this conversation", "recap our chat") — CŨNG xếp LEGAL
+  giống mục trên, miễn là ĐÃ có ít nhất 1 câu trả lời pháp lý (label LEGAL)
+  ở đâu đó trong lịch sử hội thoại, ngay cả khi lượt NGAY TRƯỚC không phải
+  là câu trả lời pháp lý (ví dụ lượt ngay trước là một lời từ chối/ngoài
+  phạm vi, nhưng các lượt trước đó nữa có nội dung pháp lý) — khác với mục
+  trên (chỉ áp dụng khi lượt ngay trước là pháp lý). Đây là NHÓM RIÊNG với
+  mục trên (xem "is_full_history_summary" bên dưới) vì nó cần tổng hợp
+  NHIỀU lượt hỏi-đáp chứ không chỉ trình bày lại một câu trả lời.
 - Câu hỏi yêu cầu xử lý (tóm tắt, giải thích, trích xuất thông tin, so sánh,
   đối chiếu quy định...) 1 file/ảnh đính kèm, MÀ nội dung đính kèm đó (xem
   phần sau "Câu hỏi hiện tại") thuộc phạm vi pháp lý — hợp đồng, đơn từ,
@@ -79,11 +85,17 @@ OUT_OF_SCOPE:
   thân thiện, giới thiệu phạm vi hỗ trợ, KHÔNG bị từ chối cứng nhắc.
 
 Ngoài ra, xác định thêm "is_reformat_only": true khi VÀ CHỈ KHI label=LEGAL
-VÀ câu hỏi hiện tại KHÔNG cần tra cứu thêm nội dung pháp lý mới — chỉ yêu
-cầu trình bày lại/tóm tắt câu trả lời NGAY TRƯỚC ĐÓ (đổi độ dài, ngôn ngữ,
-văn phong, có trích nguồn hay không, kể cả khi diễn đạt là "tóm tắt lại
-đoạn/phiên chat này" hay "summarize this conversation"). Nếu là một câu
-hỏi pháp lý mới (kể cả liên quan cùng chủ đề), để "is_reformat_only": false.
+VÀ câu hỏi hiện tại KHÔNG cần tra cứu thêm nội dung pháp lý mới — hoặc chỉ
+yêu cầu trình bày lại câu trả lời NGAY TRƯỚC ĐÓ (đổi độ dài, ngôn ngữ, văn
+phong, có trích nguồn hay không), HOẶC yêu cầu tóm tắt/recap lại cả cuộc
+hội thoại (2 trường hợp mô tả ở mục LEGAL bên trên). Nếu là một câu hỏi
+pháp lý MỚI (kể cả liên quan cùng chủ đề), để "is_reformat_only": false.
+
+Khi "is_reformat_only": true, xác định thêm "is_full_history_summary": true
+nếu đây là trường hợp THỨ HAI ở trên (tóm tắt/recap CẢ cuộc hội thoại/đoạn
+chat/phiên chat, không chỉ một câu trả lời) — false nếu là trường hợp THỨ
+NHẤT (chỉ định dạng lại/dịch/rút gọn MỘT câu trả lời cụ thể NGAY TRƯỚC ĐÓ).
+Khi "is_reformat_only": false, luôn để "is_full_history_summary": false.
 
 Xác định thêm "is_greeting": true khi VÀ CHỈ KHI label=OUT_OF_SCOPE VÀ câu
 hỏi hiện tại là lời chào hỏi/xã giao HOẶC câu hỏi về bản thân chatbot (tên,
@@ -117,6 +129,7 @@ Chỉ trả về JSON hợp lệ:
 {{
   "label": "LEGAL" hoặc "UNSAFE" hoặc "OUT_OF_SCOPE" hoặc "PROMPT_INJECTION",
   "is_reformat_only": true hoặc false,
+  "is_full_history_summary": true hoặc false,
   "is_greeting": true hoặc false,
   "language": "tên ngôn ngữ",
   "question_vi": "bản dịch tiếng Việt của câu hỏi",

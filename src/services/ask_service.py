@@ -115,6 +115,11 @@ class RAGState(TypedDict, total=False):
     attachments: list[ResolvedAttachment]
     intent_status: str
     is_reformat_only: bool
+    # True when is_reformat_only=True and the request is to summarize the
+    # WHOLE conversation rather than just reformat the last answer — see
+    # IntentClassification.is_full_history_summary and
+    # AskService._build_full_history_reference.
+    is_full_history_summary: bool
     # True when intent_status=OUT_OF_SCOPE and the question is just a
     # greeting/small talk — see IntentClassification.is_greeting and
     # AskService._out_of_scope_fallback_node.
@@ -323,12 +328,28 @@ class AskService:
             with self._timed_node(state, "reformat"):
                 self._log_node("reformat")
                 history = state.get("history", [])
-                previous_answer = self._last_assistant_answer(history)
+
+                if state.get("is_full_history_summary"):
+                    # See the matching branch in _reformat_node (the
+                    # non-streaming path) for why this needs its own
+                    # transcript/reference building instead of just
+                    # reformatting the single last answer.
+                    transcript = self._format_full_transcript(history)
+                    reference_text, reference_citations = (
+                        self._build_full_history_reference(history)
+                    )
+                    stream = self.generator.summarize_conversation_stream(
+                        state["question"], transcript, reference_text
+                    )
+                else:
+                    previous_answer = self._last_assistant_answer(history)
+                    reference_citations = self._last_assistant_citations(history)
+                    stream = self.generator.reformat_answer_stream(
+                        state["question"], previous_answer
+                    )
 
                 full_answer = ""
-                for text_chunk in self.generator.reformat_answer_stream(
-                    state["question"], previous_answer
-                ):
+                for text_chunk in stream:
                     full_answer += text_chunk
                     yield {"type": "chunk", "text": text_chunk}
 
@@ -340,15 +361,13 @@ class AskService:
                 total_usage = (
                     state.get("token_usage", TokenUsage()) + self.generator.last_usage
                 )
-                # No new document lookup on this turn, but the reformatted
-                # text still carries the SAME "[[n]]" markers copied
-                # verbatim from the answer being reformatted — re-attach
-                # that answer's own citations (see _last_assistant_citations),
-                # filtered down to whichever markers survived the reformat.
+                # No new document lookup on this turn, but the answer still
+                # carries "[[n]]" markers pointing at reference_citations —
+                # filter down to whichever markers actually survived.
                 # Without this, the FE showed those markers as plain grey
                 # numbers, not clickable (no citation for the FE to open).
                 used_citations = self._filter_used_citations(
-                    full_answer, self._last_assistant_citations(history)
+                    full_answer, reference_citations
                 )
                 yield {
                     "type": "citations",
@@ -561,6 +580,7 @@ class AskService:
                 "intent_guard",
                 f"intent={classification.intent.value} "
                 f"is_reformat_only={classification.is_reformat_only} "
+                f"is_full_history_summary={classification.is_full_history_summary} "
                 f"is_greeting={classification.is_greeting} "
                 f"language={classification.language}",
             )
@@ -568,6 +588,7 @@ class AskService:
             return {
                 "intent_status": classification.intent.value,
                 "is_reformat_only": classification.is_reformat_only,
+                "is_full_history_summary": classification.is_full_history_summary,
                 "is_greeting": classification.is_greeting,
                 "language": classification.language,
                 "question_vi": classification.question_vi,
@@ -753,14 +774,33 @@ class AskService:
     def _reformat_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "reformat"):
             self._log_node("reformat")
-            # A request to just re-present the immediately preceding legal
-            # answer — no new document lookup, just transforming the
-            # existing content. The router (_route_intent) has already
-            # made sure the immediately preceding turn is a real assistant
-            # answer before routing into this node.
             history = state.get("history", [])
-            previous_answer = self._last_assistant_answer(history)
-            answer = self.generator.reformat_answer(state["question"], previous_answer)
+
+            if state.get("is_full_history_summary"):
+                # "Summarize this whole conversation" — synthesizes across
+                # every turn, not just the last one, so it needs its own
+                # transcript/reference-building (see
+                # _format_full_transcript/_build_full_history_reference)
+                # instead of the single-answer path below.
+                transcript = self._format_full_transcript(history)
+                reference_text, reference_citations = (
+                    self._build_full_history_reference(history)
+                )
+                answer = self.generator.summarize_conversation(
+                    state["question"], transcript, reference_text
+                )
+            else:
+                # A request to just re-present the immediately preceding
+                # legal answer — no new document lookup, just transforming
+                # the existing content. The router (_route_intent) has
+                # already made sure the immediately preceding turn is a
+                # real assistant answer before routing into this node.
+                previous_answer = self._last_assistant_answer(history)
+                reference_citations = self._last_assistant_citations(history)
+                answer = self.generator.reformat_answer(
+                    state["question"], previous_answer
+                )
+
             usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
 
             if self._is_generation_error(answer):
@@ -771,14 +811,13 @@ class AskService:
                     "token_usage": usage,
                 }
 
-            # No new retrieval on this turn, but the reformatted answer
-            # still carries the SAME "[[n]]" markers copied verbatim from
-            # the answer being reformatted — re-attach that answer's own
-            # citations (see _last_assistant_citations), filtered down to
-            # whichever markers survived the reformat.
-            used_citations = self._filter_used_citations(
-                answer, self._last_assistant_citations(history)
-            )
+            # No new retrieval on this turn, but the answer still carries
+            # "[[n]]" markers pointing at reference_citations (copied
+            # verbatim from the source answer in the single-answer case,
+            # or referencing the freshly-built list in the whole-
+            # conversation case) — filter down to whichever markers
+            # actually survived.
+            used_citations = self._filter_used_citations(answer, reference_citations)
             return {
                 "answer": answer,
                 "citations": used_citations,
@@ -956,6 +995,62 @@ class AskService:
         lines = [f"{turn.role.value}: {turn.content}" for turn in recent_turns]
 
         return "\n".join(lines)
+
+    def _format_full_transcript(self, history: list[ChatTurn]) -> str:
+        """Like _format_history, but for AskService._reformat_node's
+        "summarize the whole conversation" branch — deliberately NOT capped
+        to chat_history_max_turns (that cap exists to keep the cost of
+        EVERY ordinary question small, but a full-conversation summary
+        needs to actually see the whole thing). Still capped to
+        full_history_summary_max_turns as a hard ceiling so a
+        pathologically long session can't blow up the prompt.
+        """
+        recent_turns = history[-self.settings.full_history_summary_max_turns :]
+        lines = [f"{turn.role.value}: {turn.content}" for turn in recent_turns]
+        return "\n".join(lines)
+
+    def _build_full_history_reference(
+        self, history: list[ChatTurn]
+    ) -> tuple[str, list[Citation]]:
+        """Aggregates every citation used across ALL assistant turns in
+        history into ONE fresh, collision-free reference list — needed
+        because each turn numbers its own citations from 1 independently
+        (see Citation.index), so simply concatenating raw index numbers
+        across turns would be ambiguous (turn A's citation 1 and turn B's
+        citation 1 are unrelated documents). Deduped by
+        (document_id, article, clause, point) so a source cited in several
+        turns only appears once. Bounded to the same
+        full_history_summary_max_turns window as _format_full_transcript,
+        so the reference list only ever covers what the transcript itself
+        shows the model.
+        """
+        recent_turns = history[-self.settings.full_history_summary_max_turns :]
+
+        seen: set[tuple] = set()
+        deduped: list[Citation] = []
+        for turn in recent_turns:
+            for citation in turn.citations:
+                key = (
+                    citation.document_id,
+                    citation.article,
+                    citation.clause,
+                    citation.point,
+                )
+                if key not in seen:
+                    seen.add(key)
+                    deduped.append(citation)
+
+        reference_blocks: list[str] = []
+        reindexed: list[Citation] = []
+        for new_index, citation in enumerate(deduped, start=1):
+            reference_blocks.append(
+                f"--- TÀI LIỆU {new_index} ---\n"
+                f"Nguồn: {citation.text}\n"
+                f"Nội dung: {citation.content}\n"
+            )
+            reindexed.append(citation.model_copy(update={"index": new_index}))
+
+        return "\n".join(reference_blocks), reindexed
 
     def _merge_attachments(
         self,

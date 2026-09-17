@@ -116,6 +116,17 @@ class Settings(BaseSettings):
     # used by other nodes.
     reformat_max_output_tokens: int = 2048
     translate_fixed_answer_max_output_tokens: int = 512
+    # A "summarize this whole conversation" request needs to recap
+    # potentially many different topics at once (unlike a normal reformat,
+    # which just re-presents ONE existing answer), so it gets a bigger cap
+    # and, separately, a bigger slice of history to read (see
+    # AskService._build_full_history_reference) — full_history_summary_max_turns
+    # is a hard ceiling on how many turns get fed in even when NestJS sends
+    # more, protecting prompt size/cost for a pathologically long session
+    # (chat_history_max_turns above is unrelated — that one still governs
+    # ordinary per-question context, not this feature).
+    summarize_conversation_max_output_tokens: int = 4096
+    full_history_summary_max_turns: int = 40
 
     retrieval_top_k: int = 5
     retrieval_knn_k: int = 10

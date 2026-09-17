@@ -28,6 +28,13 @@ class IntentClassification(NamedTuple):
     # length/language/style/citations), no new document lookup needed —
     # see AskService._reformat_node.
     is_reformat_only: bool
+    # True when is_reformat_only=True AND the request is to summarize/recap
+    # the WHOLE conversation so far ("summarize this conversation", "tóm
+    # tắt lại phiên/đoạn chat này"), as opposed to reformatting just the
+    # single last answer (translate/shorten/change style/drop citations) —
+    # see AskService._build_full_history_reference. Always False when
+    # is_reformat_only is False.
+    is_full_history_summary: bool
     # True when intent=OUT_OF_SCOPE and the current question is just a
     # greeting/small talk (hello, thanks, how are you...), not an actually
     # out-of-scope topic — used to reply warmly instead of a hard refusal,
@@ -143,6 +150,7 @@ class IntentGuardService:
             return IntentClassification(
                 intent=AskIntent.PROMPT_INJECTION,
                 is_reformat_only=False,
+                is_full_history_summary=False,
                 is_greeting=False,
                 language="",
                 question_vi=question,
@@ -220,6 +228,9 @@ class IntentGuardService:
                 data = json.loads(response.text)
                 label = data.get("label", AskIntent.OUT_OF_SCOPE.value)
                 is_reformat_only = bool(data.get("is_reformat_only", False))
+                is_full_history_summary = is_reformat_only and bool(
+                    data.get("is_full_history_summary", False)
+                )
                 is_greeting = bool(data.get("is_greeting", False))
                 language = str(data.get("language") or "Vietnamese")
                 question_vi = str(data.get("question_vi") or question)
@@ -238,6 +249,7 @@ class IntentGuardService:
                     return IntentClassification(
                         intent=AskIntent.OUT_OF_SCOPE,
                         is_reformat_only=False,
+                        is_full_history_summary=False,
                         is_greeting=is_greeting,
                         language=language,
                         question_vi=question_vi,
@@ -247,6 +259,9 @@ class IntentGuardService:
                 return IntentClassification(
                     intent=intent,
                     is_reformat_only=is_reformat_only if intent == AskIntent.LEGAL else False,
+                    is_full_history_summary=(
+                        is_full_history_summary if intent == AskIntent.LEGAL else False
+                    ),
                     is_greeting=is_greeting if intent == AskIntent.OUT_OF_SCOPE else False,
                     language=language,
                     question_vi=question_vi,
@@ -291,6 +306,7 @@ class IntentGuardService:
                 return IntentClassification(
                     intent=AskIntent.SERVICE_UNAVAILABLE,
                     is_reformat_only=False,
+                    is_full_history_summary=False,
                     is_greeting=False,
                     language="Vietnamese",
                     question_vi=question,
@@ -300,6 +316,7 @@ class IntentGuardService:
         return IntentClassification(
             intent=AskIntent.SERVICE_UNAVAILABLE,
             is_reformat_only=False,
+            is_full_history_summary=False,
             is_greeting=False,
             language="Vietnamese",
             question_vi=question,
