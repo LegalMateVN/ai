@@ -34,6 +34,27 @@ class AttachmentInput(BaseModel):
     resolved_text: str | None = Field(None, alias="extractedText")
 
 
+class Citation(BaseModel):
+    # The original "DOCUMENT n" block number (see
+    # AskService._build_reference) — stable for the whole question-answer
+    # turn, used to match the "[[n]]" marker the model inlines in the
+    # answer to this exact citation, INDEPENDENT of its position in the
+    # returned `citations` array (which can be filtered/reordered). Reset
+    # to 1 for EVERY turn's own retrieval — NOT a globally stable id across
+    # the session (see _last_assistant_citations, which relies on this only
+    # ever being reused against markers copied from that SAME turn).
+    index: int
+    text: str
+    content: str
+    document_title: str | None = None
+    article: str | None = None
+    clause: str | None = None
+    point: str | None = None
+    source_file: str | None = None
+    document_id: int | None = None
+    score: float
+
+
 class ChatTurn(BaseModel):
     role: ChatRole
     content: str
@@ -44,6 +65,14 @@ class ChatTurn(BaseModel):
     # across requests, see ask_service.py). Empty for assistant turns and
     # user turns with no attachment.
     attachments: list[AttachmentInput] = []
+    # Citations THIS assistant turn's answer actually used (see
+    # ChatMessage.citations on the Nest side) — only meaningful on
+    # role="assistant" turns. Needed to re-attach the right sources when a
+    # LATER turn reformats this answer's text (see
+    # AskService._last_assistant_citations) — a reformat does its own
+    # generation call with no new retrieval, so it has no citations of its
+    # own unless we carry these forward. Empty for user turns.
+    citations: list[Citation] = []
 
 
 class AskIntent(StrEnum):
@@ -66,24 +95,6 @@ class AskStatus(StrEnum):
     PROMPT_INJECTION = "prompt_injection"
     ERROR = "error"
     SERVICE_UNAVAILABLE = "service_unavailable"
-
-
-class Citation(BaseModel):
-    # The original "DOCUMENT n" block number (see
-    # AskService._build_reference) — stable for the whole question-answer
-    # turn, used to match the "[[n]]" marker the model inlines in the
-    # answer to this exact citation, INDEPENDENT of its position in the
-    # returned `citations` array (which can be filtered/reordered).
-    index: int
-    text: str
-    content: str
-    document_title: str | None = None
-    article: str | None = None
-    clause: str | None = None
-    point: str | None = None
-    source_file: str | None = None
-    document_id: int | None = None
-    score: float
 
 
 class AskRequest(BaseModel):
