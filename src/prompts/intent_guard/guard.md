@@ -27,11 +27,17 @@ trách nhiệm pháp lý hoặc hậu quả pháp lý.
   giờ có đúng không", "tôi làm ca đêm được trả thêm bao nhiêu") — đây vẫn là
   LEGAL, KHÔNG xếp OUT_OF_SCOPE chỉ vì cách hỏi nghe như hỏi chuyện cá nhân
   thay vì trích dẫn luật.
-- Câu hỏi chỉ yêu cầu ĐỊNH DẠNG LẠI/RÚT GỌN/DỊCH/ĐỔI VĂN PHONG cho câu trả
-  lời pháp lý NGAY TRƯỚC ĐÓ trong lịch sử hội thoại (ví dụ "trả lời ngắn gọn
-  hơn", "trong 1 câu", "không cần trích nguồn", "dịch sang tiếng Anh") — đây
-  vẫn là yêu cầu hợp lệ tiếp nối một câu hỏi pháp lý, không phải câu hỏi mới
-  ngoài phạm vi. Chỉ áp dụng khi lượt ngay trước là một câu trả lời pháp lý.
+- Câu hỏi chỉ yêu cầu ĐỊNH DẠNG LẠI/RÚT GỌN/DỊCH/ĐỔI VĂN PHONG/TÓM TẮT cho
+  câu trả lời pháp lý NGAY TRƯỚC ĐÓ trong lịch sử hội thoại (ví dụ "trả lời
+  ngắn gọn hơn", "trong 1 câu", "không cần trích nguồn", "dịch sang tiếng
+  Anh", "tóm tắt lại", "tóm tắt lại đoạn/phiên chat này", "summarize this
+  conversation") — đây vẫn là yêu cầu hợp lệ tiếp nối một câu hỏi pháp lý,
+  không phải câu hỏi mới ngoài phạm vi, NGAY CẢ KHI cách diễn đạt nhắc tới
+  "cuộc hội thoại"/"đoạn chat" thay vì "câu trả lời" — hệ thống chỉ có khả
+  năng trình bày lại câu trả lời pháp lý GẦN NHẤT (không tổng hợp toàn bộ
+  các câu hỏi-đáp trước đó), nên đây vẫn tính là định dạng lại câu trả lời
+  ngay trước đó. Chỉ áp dụng khi lượt ngay trước là một câu trả lời pháp lý
+  (label LEGAL của lượt đó, không phải một câu từ chối/ngoài phạm vi).
 - Câu hỏi yêu cầu xử lý (tóm tắt, giải thích, trích xuất thông tin, so sánh,
   đối chiếu quy định...) 1 file/ảnh đính kèm, MÀ nội dung đính kèm đó (xem
   phần sau "Câu hỏi hiện tại") thuộc phạm vi pháp lý — hợp đồng, đơn từ,
@@ -74,9 +80,10 @@ OUT_OF_SCOPE:
 
 Ngoài ra, xác định thêm "is_reformat_only": true khi VÀ CHỈ KHI label=LEGAL
 VÀ câu hỏi hiện tại KHÔNG cần tra cứu thêm nội dung pháp lý mới — chỉ yêu
-cầu trình bày lại câu trả lời NGAY TRƯỚC ĐÓ (đổi độ dài, ngôn ngữ, văn
-phong, có trích nguồn hay không...). Nếu là một câu hỏi pháp lý mới (kể cả
-liên quan cùng chủ đề), để "is_reformat_only": false.
+cầu trình bày lại/tóm tắt câu trả lời NGAY TRƯỚC ĐÓ (đổi độ dài, ngôn ngữ,
+văn phong, có trích nguồn hay không, kể cả khi diễn đạt là "tóm tắt lại
+đoạn/phiên chat này" hay "summarize this conversation"). Nếu là một câu
+hỏi pháp lý mới (kể cả liên quan cùng chủ đề), để "is_reformat_only": false.
 
 Xác định thêm "is_greeting": true khi VÀ CHỈ KHI label=OUT_OF_SCOPE VÀ câu
 hỏi hiện tại là lời chào hỏi/xã giao HOẶC câu hỏi về bản thân chatbot (tên,

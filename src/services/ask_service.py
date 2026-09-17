@@ -322,7 +322,8 @@ class AskService:
             # graph).
             with self._timed_node(state, "reformat"):
                 self._log_node("reformat")
-                previous_answer = self._last_assistant_answer(state.get("history", []))
+                history = state.get("history", [])
+                previous_answer = self._last_assistant_answer(history)
 
                 full_answer = ""
                 for text_chunk in self.generator.reformat_answer_stream(
@@ -339,13 +340,20 @@ class AskService:
                 total_usage = (
                     state.get("token_usage", TokenUsage()) + self.generator.last_usage
                 )
-                # No new document lookup here -> no new citation object list
-                # to attach (the reformatted answer may still contain
-                # "[[n]]" markers copied from the original answer, but none
-                # of them map to a citation index for this particular turn
-                # -> the FE shows the marker as a plain static number, not
-                # clickable to open a document).
-                yield {"type": "citations", "citations": []}
+                # No new document lookup on this turn, but the reformatted
+                # text still carries the SAME "[[n]]" markers copied
+                # verbatim from the answer being reformatted — re-attach
+                # that answer's own citations (see _last_assistant_citations),
+                # filtered down to whichever markers survived the reformat.
+                # Without this, the FE showed those markers as plain grey
+                # numbers, not clickable (no citation for the FE to open).
+                used_citations = self._filter_used_citations(
+                    full_answer, self._last_assistant_citations(history)
+                )
+                yield {
+                    "type": "citations",
+                    "citations": [c.model_dump() for c in used_citations],
+                }
                 yield {
                     "type": "done",
                     "status": status,
@@ -750,7 +758,8 @@ class AskService:
             # existing content. The router (_route_intent) has already
             # made sure the immediately preceding turn is a real assistant
             # answer before routing into this node.
-            previous_answer = self._last_assistant_answer(state.get("history", []))
+            history = state.get("history", [])
+            previous_answer = self._last_assistant_answer(history)
             answer = self.generator.reformat_answer(state["question"], previous_answer)
             usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
 
@@ -762,14 +771,17 @@ class AskService:
                     "token_usage": usage,
                 }
 
-            # No new retrieval on this turn, so there's no citation object
-            # list to filter/attach (the reformatted answer might still
-            # contain "[[n]]" markers copied from the original answer, but
-            # none of them map to a citation index for this particular
-            # turn).
+            # No new retrieval on this turn, but the reformatted answer
+            # still carries the SAME "[[n]]" markers copied verbatim from
+            # the answer being reformatted — re-attach that answer's own
+            # citations (see _last_assistant_citations), filtered down to
+            # whichever markers survived the reformat.
+            used_citations = self._filter_used_citations(
+                answer, self._last_assistant_citations(history)
+            )
             return {
                 "answer": answer,
-                "citations": [],
+                "citations": used_citations,
                 "status": AskStatus.ANSWERED.value,
                 "token_usage": usage,
             }
@@ -973,8 +985,8 @@ class AskService:
                 merged.append(attachment)
         return merged
 
-    def _last_assistant_answer(self, history: list[ChatTurn]) -> str | None:
-        """Finds the most recent REAL assistant answer, used as input for a
+    def _last_real_assistant_turn(self, history: list[ChatTurn]) -> ChatTurn | None:
+        """Finds the most recent REAL assistant turn, used as input for a
         reformat request ("put it in a table", "make it shorter"...). If
         the last turn is a system-error sentinel (service-unavailable or
         generation-error, in ANY translation from
@@ -1001,8 +1013,26 @@ class AskService:
             if is_system_error:
                 remaining = remaining[:-2]
                 continue
-            return last.content
+            return last
         return None
+
+    def _last_assistant_answer(self, history: list[ChatTurn]) -> str | None:
+        turn = self._last_real_assistant_turn(history)
+        return turn.content if turn else None
+
+    def _last_assistant_citations(self, history: list[ChatTurn]) -> list[Citation]:
+        """Citations to re-attach when reformatting the last real assistant
+        answer (see _reformat_node/the streaming reformat branch) — a
+        reformat does its own generation call with NO new retrieval, so
+        without this it would have no citations of its own even though the
+        reformatted text still carries the SAME "[[n]]" markers copied from
+        that original answer. Safe to match by index here because a
+        reformat only ever operates on ONE single source turn (never a
+        combination of several), so there's no risk of two different
+        turns' independently-numbered citation lists colliding.
+        """
+        turn = self._last_real_assistant_turn(history)
+        return turn.citations if turn else []
 
     def _resolve_retrieval_query(
         self, question: str, history_text: str, retrieval_query_vi: str
