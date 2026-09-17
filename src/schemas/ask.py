@@ -11,11 +11,6 @@ class ChatRole(StrEnum):
     ASSISTANT = "assistant"
 
 
-class ChatTurn(BaseModel):
-    role: ChatRole
-    content: str
-
-
 class AttachmentInput(BaseModel):
     # object_key points to a file NestJS has already uploaded to Minio (a
     # shared bucket — see ai/src/services/minio_service.py) — the AI
@@ -31,8 +26,24 @@ class AttachmentInput(BaseModel):
     # AttachmentService.resolve() skips the download + parse/OCR step
     # entirely (slow for scanned PDFs) and uses this text directly. Doesn't
     # apply to images (an image always needs its real bytes downloaded at
-    # generate time).
-    resolved_text: str | None = Field(None, alias="resolvedText")
+    # generate time). Alias MUST be "extractedText" — that's the field
+    # name NestJS actually sends (AskAttachment.extractedText /
+    # ChatAttachment.extractedText on that side); it was previously
+    # "resolvedText", a mismatch that silently made this field always None
+    # and defeated the whole skip-reparsing optimization.
+    resolved_text: str | None = Field(None, alias="extractedText")
+
+
+class ChatTurn(BaseModel):
+    role: ChatRole
+    content: str
+    # Attachments sent WITH THIS past turn (see AttachmentInput) — resent
+    # by NestJS as part of `history` (see chat-messages.service.ts::
+    # getRecentHistory) so a follow-up question that doesn't re-attach the
+    # file still has access to it (AskService keeps no memory of its own
+    # across requests, see ask_service.py). Empty for assistant turns and
+    # user turns with no attachment.
+    attachments: list[AttachmentInput] = []
 
 
 class AskIntent(StrEnum):
