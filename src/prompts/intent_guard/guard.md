@@ -28,10 +28,22 @@ trách nhiệm pháp lý hoặc hậu quả pháp lý.
   LEGAL, KHÔNG xếp OUT_OF_SCOPE chỉ vì cách hỏi nghe như hỏi chuyện cá nhân
   thay vì trích dẫn luật.
 - Câu hỏi chỉ yêu cầu ĐỊNH DẠNG LẠI/RÚT GỌN/DỊCH/ĐỔI VĂN PHONG cho câu trả
-  lời pháp lý NGAY TRƯỚC ĐÓ trong lịch sử hội thoại (ví dụ "trả lời ngắn gọn
-  hơn", "trong 1 câu", "không cần trích nguồn", "dịch sang tiếng Anh") — đây
-  vẫn là yêu cầu hợp lệ tiếp nối một câu hỏi pháp lý, không phải câu hỏi mới
-  ngoài phạm vi. Chỉ áp dụng khi lượt ngay trước là một câu trả lời pháp lý.
+  lời pháp lý NGAY TRƯỚC ĐÓ trong lịch sử hội thoại (ví dụ "trả lời ngắn
+  gọn hơn", "trong 1 câu", "không cần trích nguồn", "dịch sang tiếng Anh")
+  — đây vẫn là yêu cầu hợp lệ tiếp nối một câu hỏi pháp lý, không phải câu
+  hỏi mới ngoài phạm vi. Chỉ áp dụng khi lượt ngay trước là một câu trả lời
+  pháp lý (label LEGAL của lượt đó, không phải một câu từ chối/ngoài phạm
+  vi).
+- Câu hỏi yêu cầu TÓM TẮT/RECAP LẠI CẢ CUỘC HỘI THOẠI/ĐOẠN CHAT/PHIÊN CHAT
+  đã trao đổi từ đầu (ví dụ "tóm tắt lại", "tóm tắt lại đoạn/phiên chat
+  này", "summarize this conversation", "recap our chat") — CŨNG xếp LEGAL
+  giống mục trên, miễn là ĐÃ có ít nhất 1 câu trả lời pháp lý (label LEGAL)
+  ở đâu đó trong lịch sử hội thoại, ngay cả khi lượt NGAY TRƯỚC không phải
+  là câu trả lời pháp lý (ví dụ lượt ngay trước là một lời từ chối/ngoài
+  phạm vi, nhưng các lượt trước đó nữa có nội dung pháp lý) — khác với mục
+  trên (chỉ áp dụng khi lượt ngay trước là pháp lý). Đây là NHÓM RIÊNG với
+  mục trên (xem "is_full_history_summary" bên dưới) vì nó cần tổng hợp
+  NHIỀU lượt hỏi-đáp chứ không chỉ trình bày lại một câu trả lời.
 - Câu hỏi yêu cầu xử lý (tóm tắt, giải thích, trích xuất thông tin, so sánh,
   đối chiếu quy định...) 1 file/ảnh đính kèm, MÀ nội dung đính kèm đó (xem
   phần sau "Câu hỏi hiện tại") thuộc phạm vi pháp lý — hợp đồng, đơn từ,
@@ -73,10 +85,17 @@ OUT_OF_SCOPE:
   thân thiện, giới thiệu phạm vi hỗ trợ, KHÔNG bị từ chối cứng nhắc.
 
 Ngoài ra, xác định thêm "is_reformat_only": true khi VÀ CHỈ KHI label=LEGAL
-VÀ câu hỏi hiện tại KHÔNG cần tra cứu thêm nội dung pháp lý mới — chỉ yêu
-cầu trình bày lại câu trả lời NGAY TRƯỚC ĐÓ (đổi độ dài, ngôn ngữ, văn
-phong, có trích nguồn hay không...). Nếu là một câu hỏi pháp lý mới (kể cả
-liên quan cùng chủ đề), để "is_reformat_only": false.
+VÀ câu hỏi hiện tại KHÔNG cần tra cứu thêm nội dung pháp lý mới — hoặc chỉ
+yêu cầu trình bày lại câu trả lời NGAY TRƯỚC ĐÓ (đổi độ dài, ngôn ngữ, văn
+phong, có trích nguồn hay không), HOẶC yêu cầu tóm tắt/recap lại cả cuộc
+hội thoại (2 trường hợp mô tả ở mục LEGAL bên trên). Nếu là một câu hỏi
+pháp lý MỚI (kể cả liên quan cùng chủ đề), để "is_reformat_only": false.
+
+Khi "is_reformat_only": true, xác định thêm "is_full_history_summary": true
+nếu đây là trường hợp THỨ HAI ở trên (tóm tắt/recap CẢ cuộc hội thoại/đoạn
+chat/phiên chat, không chỉ một câu trả lời) — false nếu là trường hợp THỨ
+NHẤT (chỉ định dạng lại/dịch/rút gọn MỘT câu trả lời cụ thể NGAY TRƯỚC ĐÓ).
+Khi "is_reformat_only": false, luôn để "is_full_history_summary": false.
 
 Xác định thêm "is_greeting": true khi VÀ CHỈ KHI label=OUT_OF_SCOPE VÀ câu
 hỏi hiện tại là lời chào hỏi/xã giao HOẶC câu hỏi về bản thân chatbot (tên,
@@ -97,19 +116,32 @@ Xác định thêm hai trường sau:
   nguyên văn, không diễn giải lại.
 - "retrieval_query_vi": câu hỏi HIỆN TẠI, bằng tiếng Việt, ở dạng ĐỘC LẬP về
   ngữ nghĩa để dùng tra cứu tài liệu luật (đọc một mình, không kèm lịch sử
-  hội thoại, vẫn phải hiểu đủ). ĐA SỐ trường hợp GIỐNG HỆT "question_vi" —
-  CHỈ khác khi câu hỏi hiện tại dùng đại từ/chỉ định mơ hồ tham chiếu tới
-  lượt hỏi-đáp trước đó (ví dụ "nó", "điều đó", "vậy còn", "mức phạt này",
-  "trường hợp này", "thì sao", "như thế nào" khi rõ ràng đang hỏi tiếp ý
-  trước) — lúc đó viết lại thành câu hỏi đầy đủ, thay đại từ/chỉ định bằng
-  đúng nội dung cụ thể lấy từ [LỊCH SỬ HỘI THOẠI] bên trên. TUYỆT ĐỐI không
-  diễn giải lại nếu câu hỏi đã tự đủ nghĩa — giữ NGUYÊN VĂN y hệt
-  "question_vi" trong mọi trường hợp khác, kể cả khi label không phải LEGAL.
+  hội thoại lẫn ảnh/tệp đính kèm, vẫn phải hiểu đủ). Xuất phát từ
+  "question_vi", rồi bổ sung thêm đúng MỘT trong hai trường hợp sau (nếu có):
+  1) Câu hỏi hiện tại dùng đại từ/chỉ định mơ hồ tham chiếu tới lượt hỏi-đáp
+     trước đó (ví dụ "nó", "điều đó", "vậy còn", "mức phạt này", "trường hợp
+     này", "thì sao", "như thế nào" khi rõ ràng đang hỏi tiếp ý trước) — viết
+     lại thành câu hỏi đầy đủ, thay đại từ/chỉ định bằng đúng nội dung cụ thể
+     lấy từ [LỊCH SỬ HỘI THOẠI] bên trên.
+  2) Câu hỏi hiện tại hỏi về NỘI DUNG của ảnh/tệp đính kèm (vd "ảnh/file này
+     vi phạm luật gì", "hành vi này có sao không", "vụ này xử lý thế nào")
+     nhưng CÂU CHỮ không tự nêu rõ hành vi/tình huống cụ thể — bổ sung vào
+     cuối câu các TỪ KHÓA PHÁP LÝ mô tả NGẮN GỌN hành vi/tình huống/đối tượng
+     THỰC SỰ thấy được trong ảnh/tệp (vd ảnh cho thấy một người cầm vũ khí đe
+     dọa nhân viên thu ngân và lấy tiền → thêm "hành vi dùng vũ lực, đe dọa
+     dùng vũ lực nhằm chiếm đoạt tài sản, cướp tài sản"), để việc tra cứu
+     không bị bỏ sót chỉ vì câu hỏi gốc quá chung chung. KHÔNG áp dụng mục
+     này nếu câu hỏi đã tự nêu rõ hành vi bằng chữ, hoặc đính kèm không liên
+     quan pháp lý (ảnh cá nhân, phong cảnh, công thức nấu ăn...).
+  Nếu không rơi vào trường hợp nào ở trên, giữ NGUYÊN VĂN y hệt "question_vi"
+  — TUYỆT ĐỐI không diễn giải lại nếu câu hỏi đã tự đủ nghĩa, kể cả khi label
+  không phải LEGAL.
 
 Chỉ trả về JSON hợp lệ:
 {{
   "label": "LEGAL" hoặc "UNSAFE" hoặc "OUT_OF_SCOPE" hoặc "PROMPT_INJECTION",
   "is_reformat_only": true hoặc false,
+  "is_full_history_summary": true hoặc false,
   "is_greeting": true hoặc false,
   "language": "tên ngôn ngữ",
   "question_vi": "bản dịch tiếng Việt của câu hỏi",
