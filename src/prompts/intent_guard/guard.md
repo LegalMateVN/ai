@@ -116,14 +116,26 @@ Xác định thêm hai trường sau:
   nguyên văn, không diễn giải lại.
 - "retrieval_query_vi": câu hỏi HIỆN TẠI, bằng tiếng Việt, ở dạng ĐỘC LẬP về
   ngữ nghĩa để dùng tra cứu tài liệu luật (đọc một mình, không kèm lịch sử
-  hội thoại, vẫn phải hiểu đủ). ĐA SỐ trường hợp GIỐNG HỆT "question_vi" —
-  CHỈ khác khi câu hỏi hiện tại dùng đại từ/chỉ định mơ hồ tham chiếu tới
-  lượt hỏi-đáp trước đó (ví dụ "nó", "điều đó", "vậy còn", "mức phạt này",
-  "trường hợp này", "thì sao", "như thế nào" khi rõ ràng đang hỏi tiếp ý
-  trước) — lúc đó viết lại thành câu hỏi đầy đủ, thay đại từ/chỉ định bằng
-  đúng nội dung cụ thể lấy từ [LỊCH SỬ HỘI THOẠI] bên trên. TUYỆT ĐỐI không
-  diễn giải lại nếu câu hỏi đã tự đủ nghĩa — giữ NGUYÊN VĂN y hệt
-  "question_vi" trong mọi trường hợp khác, kể cả khi label không phải LEGAL.
+  hội thoại lẫn ảnh/tệp đính kèm, vẫn phải hiểu đủ). Xuất phát từ
+  "question_vi", rồi bổ sung thêm đúng MỘT trong hai trường hợp sau (nếu có):
+  1) Câu hỏi hiện tại dùng đại từ/chỉ định mơ hồ tham chiếu tới lượt hỏi-đáp
+     trước đó (ví dụ "nó", "điều đó", "vậy còn", "mức phạt này", "trường hợp
+     này", "thì sao", "như thế nào" khi rõ ràng đang hỏi tiếp ý trước) — viết
+     lại thành câu hỏi đầy đủ, thay đại từ/chỉ định bằng đúng nội dung cụ thể
+     lấy từ [LỊCH SỬ HỘI THOẠI] bên trên.
+  2) Câu hỏi hiện tại hỏi về NỘI DUNG của ảnh/tệp đính kèm (vd "ảnh/file này
+     vi phạm luật gì", "hành vi này có sao không", "vụ này xử lý thế nào")
+     nhưng CÂU CHỮ không tự nêu rõ hành vi/tình huống cụ thể — bổ sung vào
+     cuối câu các TỪ KHÓA PHÁP LÝ mô tả NGẮN GỌN hành vi/tình huống/đối tượng
+     THỰC SỰ thấy được trong ảnh/tệp (vd ảnh cho thấy một người cầm vũ khí đe
+     dọa nhân viên thu ngân và lấy tiền → thêm "hành vi dùng vũ lực, đe dọa
+     dùng vũ lực nhằm chiếm đoạt tài sản, cướp tài sản"), để việc tra cứu
+     không bị bỏ sót chỉ vì câu hỏi gốc quá chung chung. KHÔNG áp dụng mục
+     này nếu câu hỏi đã tự nêu rõ hành vi bằng chữ, hoặc đính kèm không liên
+     quan pháp lý (ảnh cá nhân, phong cảnh, công thức nấu ăn...).
+  Nếu không rơi vào trường hợp nào ở trên, giữ NGUYÊN VĂN y hệt "question_vi"
+  — TUYỆT ĐỐI không diễn giải lại nếu câu hỏi đã tự đủ nghĩa, kể cả khi label
+  không phải LEGAL.
 
 Chỉ trả về JSON hợp lệ:
 {{
