@@ -110,8 +110,12 @@ class RAGState(TypedDict, total=False):
     style_key: str | None
     # File/image attachments for the CURRENT question, bytes already
     # downloaded from Minio and text already extracted (see
-    # AttachmentService.resolve) — only used by _generate_node, doesn't
-    # affect intent_guard/retrieval.
+    # AttachmentService.resolve). Used directly by _generate_node (the
+    # image itself, sent to Gemini). _intent_guard_node also sees it (to
+    # classify LEGAL/UNSAFE/... and to fold image-derived legal keywords
+    # into retrieval_query_vi, see guard.md) — but _retrieve_node itself
+    # (the embedding/BM25 search) never looks at the raw attachment, only
+    # at the text retrieval_query_vi that intent_guard already produced.
     attachments: list[ResolvedAttachment]
     intent_status: str
     is_reformat_only: bool
@@ -616,9 +620,17 @@ class AskService:
             # was taking most of the time. See latency-optimization-notes.md.
             request_id = state.get("request_id", "")
 
+            has_image_attachment = any(
+                attachment.mime_type.startswith("image/")
+                for attachment in state.get("attachments") or []
+            )
+
             rewrite_started = time.perf_counter()
             retrieval_query = self._resolve_retrieval_query(
-                question, history_text, state.get("retrieval_query_vi", "")
+                question,
+                history_text,
+                state.get("retrieval_query_vi", ""),
+                has_image_attachment,
             )
             self.metrics.record(
                 request_id,
@@ -1130,7 +1142,11 @@ class AskService:
         return turn.citations if turn else []
 
     def _resolve_retrieval_query(
-        self, question: str, history_text: str, retrieval_query_vi: str
+        self,
+        question: str,
+        history_text: str,
+        retrieval_query_vi: str,
+        has_image_attachment: bool = False,
     ) -> str:
         """`question` here is ALWAYS question_vi (see the call site in
         _retrieve_node). Same needs_rewrite condition as before (BEHAVIOR
@@ -1142,9 +1158,18 @@ class AskService:
         latency-optimization-notes.md item #10.
         GenerationService.rewrite_query is still kept around (not deleted)
         as a fallback path if evals later show this merge is less accurate.
+
+        has_image_attachment also forces retrieval_query_vi to be trusted
+        even without a context-dependent pronoun: guard.md now asks the
+        model to fold legal keywords describing what it SEES in an attached
+        image into retrieval_query_vi (retrieval itself never looks at the
+        image — see the "attachments" field's comment in RAGState), so a
+        vague first-turn question like "ảnh này vi phạm luật gì" still needs
+        that enrichment even though there's no history to rewrite from.
         """
-        needs_rewrite = history_text.strip() and any(
-            word in question.lower() for word in CONTEXT_DEPENDENT_WORDS
+        needs_rewrite = has_image_attachment or (
+            history_text.strip()
+            and any(word in question.lower() for word in CONTEXT_DEPENDENT_WORDS)
         )
 
         if not needs_rewrite:
