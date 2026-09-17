@@ -212,8 +212,11 @@ class AskService:
             # Resolve ONCE here (download bytes from Minio + parse), not as
             # a separate node in the graph — it only ever runs once per
             # request, so there's no need for an extra node/edge just for
-            # this.
-            "attachments": self.attachment_service.resolve(attachments or []),
+            # this. Merged with attachments carried over from earlier turns
+            # in this session — see _merge_attachments.
+            "attachments": self.attachment_service.resolve(
+                self._merge_attachments(attachments, history)
+            ),
         }
 
         final_state = self.app.invoke(initial_state)
@@ -269,9 +272,14 @@ class AskService:
             "style_key": style_key,
         }
 
-        if attachments:
+        # Merged with attachments carried over from earlier turns in this
+        # session — see _merge_attachments. Determines the "reading
+        # attachment" status event too, since a carried-over file still
+        # needs downloading/re-parsing just like a freshly attached one.
+        merged_attachments = self._merge_attachments(attachments, history)
+        if merged_attachments:
             yield {"type": "status", "text": "Đang đọc tệp đính kèm..."}
-        state["attachments"] = self.attachment_service.resolve(attachments or [])
+        state["attachments"] = self.attachment_service.resolve(merged_attachments)
 
         state.update(self._intent_guard_node(state))
         intent_route = self._route_intent(state)
@@ -925,6 +933,34 @@ class AskService:
         lines = [f"{turn.role.value}: {turn.content}" for turn in recent_turns]
 
         return "\n".join(lines)
+
+    def _merge_attachments(
+        self,
+        current: list[AttachmentInput] | None,
+        history: list[ChatTurn],
+    ) -> list[AttachmentInput]:
+        """A file attached in an earlier turn of this session must still be
+        usable when a later question doesn't re-attach it — this service
+        keeps no memory of its own across requests (fresh graph per call,
+        no checkpointer, see __init__), so NestJS resends each past turn's
+        attachments as ChatTurn.attachments (see getRecentHistory on that
+        side) and we fold them in here, oldest first, current-turn ones
+        last (closest to the actual question). Deduped by object_key —
+        harmless in practice (each upload gets a fresh random object_key)
+        but keeps a resend from ever appearing twice.
+        """
+        seen: set[str] = set()
+        merged: list[AttachmentInput] = []
+        for turn in history:
+            for attachment in turn.attachments:
+                if attachment.object_key not in seen:
+                    seen.add(attachment.object_key)
+                    merged.append(attachment)
+        for attachment in current or []:
+            if attachment.object_key not in seen:
+                seen.add(attachment.object_key)
+                merged.append(attachment)
+        return merged
 
     def _last_assistant_answer(self, history: list[ChatTurn]) -> str | None:
         """Finds the most recent REAL assistant answer, used as input for a
