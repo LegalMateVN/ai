@@ -273,11 +273,22 @@ class AskService:
         }
 
         # Merged with attachments carried over from earlier turns in this
-        # session — see _merge_attachments. Determines the "reading
-        # attachment" status event too, since a carried-over file still
-        # needs downloading/re-parsing just like a freshly attached one.
+        # session — see _merge_attachments.
         merged_attachments = self._merge_attachments(attachments, history)
-        if merged_attachments:
+        # Only show "reading attachment" when resolve() below will actually
+        # do slow work (download from Minio + parse/OCR) — a text/PDF/DOCX
+        # attachment carried over from an earlier turn already has
+        # resolved_text cached (see AttachmentInput.resolved_text /
+        # AttachmentService.resolve_one's early-return) and resolves near
+        # instantly, so showing this status for it would be misleading (a
+        # spinner promising work that isn't happening). Images always need
+        # a fresh download — resolved_text never applies to them.
+        needs_slow_read = any(
+            attachment.mime_type.startswith("image/")
+            or attachment.resolved_text is None
+            for attachment in merged_attachments
+        )
+        if needs_slow_read:
             yield {"type": "status", "text": "Đang đọc tệp đính kèm..."}
         state["attachments"] = self.attachment_service.resolve(merged_attachments)
 
