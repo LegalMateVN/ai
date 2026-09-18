@@ -53,6 +53,15 @@ class Citation(BaseModel):
     source_file: str | None = None
     document_id: int | None = None
     score: float
+    # The page the chunk starts on (see LegalChunker), 1-indexed to match
+    # how the FE's pdf.js viewer numbers pages. None for TXT/DOCX sources
+    # (ParsedPage.page_number is only set by PdfParser) and for documents
+    # ingested before this field existed. Only used as a FALLBACK on the
+    # FE side — a scanned PDF has no text layer for the viewer to search,
+    # so it can't find the exact passage and instead jumps to this page
+    # (see pdf-citation-viewer.tsx); a normal PDF/DOCX/TXT still gets the
+    # precise in-page highlight via text matching, this field is ignored.
+    page: int | None = None
 
 
 class ChatTurn(BaseModel):

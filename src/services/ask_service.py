@@ -1515,6 +1515,7 @@ class AskService:
                     source_file=metadata.get("source_file"),
                     document_id=metadata.get("document_id"),
                     score=score,
+                    page=metadata.get("page"),
                 )
             )
 
