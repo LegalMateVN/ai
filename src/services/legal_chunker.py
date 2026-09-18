@@ -19,8 +19,27 @@ class LegalChunker:
         object_key: str | None = None,
         title: str | None = None,
     ) -> list[LegalChunk]:
-        text = parsed_document.text
         document_title = title or Path(source_file).stem
+
+        # (line, page_number) pairs in document order — reproduces exactly
+        # the same line sequence as parsed_document.text.splitlines() would
+        # (each ParsedPage.text is already .strip()'d by the parser, see
+        # pdf_parser.py, so joining pages with "\n" and splitting again
+        # can't differ from splitting each page's own lines and
+        # concatenating them), but keeps each line's page attached so every
+        # chunk below can record the page it starts on. This is what lets a
+        # SCANNED PDF still navigate to roughly the right spot: the FE's
+        # citation viewer normally finds the exact passage by searching the
+        # rendered PDF's own text layer, but a scanned page has none — a
+        # known `page` lets it fall back to jumping to the right PAGE
+        # instead of guessing (see citation-match.ts / pdf-citation-viewer.tsx
+        # on the fe-be side).
+        tagged_lines: list[tuple[str, int | None]] = [
+            (line.strip(), page.page_number)
+            for page in parsed_document.pages
+            for line in page.text.splitlines()
+            if line.strip()
+        ]
 
         current = {
             "part": None,
@@ -31,8 +50,11 @@ class LegalChunker:
             "article_title": None,
         }
 
-        parent_chunks: list[LegalChunk] = []
-        current_article_lines: list[str] = []
+        # (metadata, tagged_lines) per article — kept as tagged lines
+        # (not yet joined into a plain string) so the child-chunk splitters
+        # below can still tell which page each line came from.
+        parent_records: list[tuple[dict, list[tuple[str, int | None]]]] = []
+        current_article_lines: list[tuple[str, int | None]] = []
         current_article_metadata: dict | None = None
 
         def flush_current_article() -> None:
@@ -41,29 +63,23 @@ class LegalChunker:
             if not current_article_lines or not current_article_metadata:
                 return
 
-            article_text = "\n".join(current_article_lines).strip()
+            article_text = "\n".join(
+                line for line, _ in current_article_lines
+            ).strip()
 
             if len(article_text) < 20:
                 current_article_lines = []
                 current_article_metadata = None
                 return
 
-            parent_chunks.append(
-                LegalChunk(
-                    content=article_text,
-                    metadata=current_article_metadata.copy(),
-                )
+            parent_records.append(
+                (current_article_metadata.copy(), current_article_lines)
             )
 
             current_article_lines = []
             current_article_metadata = None
 
-        for raw_line in text.splitlines():
-            line = raw_line.strip()
-
-            if not line:
-                continue
-
+        for line, page_number in tagged_lines:
             heading = self.detector.detect(line)
 
             if heading and heading.type == LegalHeadingType.PART:
@@ -110,29 +126,33 @@ class LegalChunker:
                     "article_title": current["article_title"],
                     "chunk_level": "article",
                     "source_file": source_file,
+                    "page": page_number,
                 }
 
-                current_article_lines = [line]
+                current_article_lines = [(line, page_number)]
                 continue
 
             if current_article_metadata:
-                current_article_lines.append(line)
+                current_article_lines.append((line, page_number))
 
         flush_current_article()
 
         child_chunks: list[LegalChunk] = []
 
-        for parent_chunk in parent_chunks:
-            child_chunks.extend(self._split_article_into_child_chunks(parent_chunk))
+        for parent_metadata, parent_lines in parent_records:
+            child_chunks.extend(
+                self._split_article_into_child_chunks(parent_metadata, parent_lines)
+            )
 
         return child_chunks
 
     def _split_article_into_child_chunks(
         self,
-        parent_chunk: LegalChunk,
+        parent_metadata: dict,
+        parent_lines: list[tuple[str, int | None]],
     ) -> list[LegalChunk]:
-        parent_text = parent_chunk.content
-        parent_meta = parent_chunk.metadata
+        parent_meta = parent_metadata
+        parent_text = "\n".join(line for line, _ in parent_lines)
 
         max_article_chars = 1800
         max_clause_chars = 1200
@@ -145,6 +165,9 @@ class LegalChunker:
             child_meta["parent_id"] = parent_id
             child_meta["clause"] = None
             child_meta["point"] = None
+            # "page" already carries the article's own start page, copied
+            # from parent_meta above — the whole article fits in one chunk
+            # so its start page is the only page worth pointing to.
 
             return [
                 LegalChunk(
@@ -153,25 +176,28 @@ class LegalChunker:
                 )
             ]
 
-        lines = parent_text.splitlines()
-
-        if not lines:
+        if not parent_lines:
             return []
 
-        article_heading = lines[0].strip()
-        body_lines = lines[1:]
+        article_heading, article_heading_page = parent_lines[0]
+        body_lines = parent_lines[1:]
 
         child_chunks: list[LegalChunk] = []
         current_clause_number: str | None = None
-        current_lines: list[str] = []
+        current_clause_page: int | None = None
+        current_lines: list[tuple[str, int | None]] = []
 
         def flush_current_clause() -> None:
-            nonlocal current_clause_number, current_lines
+            nonlocal current_clause_number, current_lines, current_clause_page
 
             if not current_lines:
                 return
 
-            child_text = article_heading + "\n" + "\n".join(current_lines).strip()
+            child_text = (
+                article_heading
+                + "\n"
+                + "\n".join(line for line, _ in current_lines).strip()
+            )
 
             child_meta = parent_meta.copy()
             child_meta["chunk_level"] = "clause"
@@ -182,6 +208,11 @@ class LegalChunker:
                 else None
             )
             child_meta["point"] = None
+            child_meta["page"] = (
+                current_clause_page
+                if current_clause_page is not None
+                else article_heading_page
+            )
 
             clause_chunk = LegalChunk(
                 content=child_text,
@@ -191,31 +222,29 @@ class LegalChunker:
             child_chunks.extend(
                 self._split_clause_into_point_chunks(
                     clause_chunk,
+                    [(article_heading, article_heading_page), *current_lines],
                     max_clause_chars=max_clause_chars,
                 )
             )
 
             current_lines = []
 
-        for line in body_lines:
-            text = line.strip()
-
-            if not text:
-                continue
-
+        for text, page_number in body_lines:
             heading = self.detector.detect(text)
 
             if heading and heading.type == LegalHeadingType.CLAUSE:
                 flush_current_clause()
                 current_clause_number = heading.number
-                current_lines = [text]
+                current_clause_page = page_number
+                current_lines = [(text, page_number)]
                 continue
 
             if current_lines:
-                current_lines.append(text)
+                current_lines.append((text, page_number))
             else:
                 current_clause_number = None
-                current_lines = [text]
+                current_clause_page = page_number
+                current_lines = [(text, page_number)]
 
         flush_current_clause()
 
@@ -238,6 +267,7 @@ class LegalChunker:
     def _split_clause_into_point_chunks(
         self,
         clause_chunk: LegalChunk,
+        tagged_lines: list[tuple[str, int | None]],
         max_clause_chars: int,
     ) -> list[LegalChunk]:
         clause_text = clause_chunk.content
@@ -246,21 +276,20 @@ class LegalChunker:
         if len(clause_text) <= max_clause_chars:
             return [clause_chunk]
 
-        lines = clause_text.splitlines()
-
-        if len(lines) <= 2:
+        if len(tagged_lines) <= 2:
             return [clause_chunk]
 
-        article_heading = lines[0].strip()
-        clause_heading = lines[1].strip()
-        body_lines = lines[2:]
+        article_heading, _article_heading_page = tagged_lines[0]
+        clause_heading, clause_heading_page = tagged_lines[1]
+        body_lines = tagged_lines[2:]
 
         point_chunks: list[LegalChunk] = []
         current_point_number: str | None = None
-        current_lines: list[str] = []
+        current_point_page: int | None = None
+        current_lines: list[tuple[str, int | None]] = []
 
         def flush_current_point() -> None:
-            nonlocal current_point_number, current_lines
+            nonlocal current_point_number, current_lines, current_point_page
 
             if not current_lines:
                 return
@@ -270,7 +299,7 @@ class LegalChunker:
                 + "\n"
                 + clause_heading
                 + "\n"
-                + "\n".join(current_lines).strip()
+                + "\n".join(line for line, _ in current_lines).strip()
             )
 
             point_meta = clause_meta.copy()
@@ -279,6 +308,11 @@ class LegalChunker:
                 f"Điểm {current_point_number}"
                 if current_point_number
                 else None
+            )
+            point_meta["page"] = (
+                current_point_page
+                if current_point_page is not None
+                else clause_heading_page
             )
 
             point_chunks.append(
@@ -290,25 +324,22 @@ class LegalChunker:
 
             current_lines = []
 
-        for line in body_lines:
-            text = line.strip()
-
-            if not text:
-                continue
-
+        for text, page_number in body_lines:
             heading = self.detector.detect(text)
 
             if heading and heading.type == LegalHeadingType.POINT:
                 flush_current_point()
                 current_point_number = heading.number
-                current_lines = [text]
+                current_point_page = page_number
+                current_lines = [(text, page_number)]
                 continue
 
             if current_lines:
-                current_lines.append(text)
+                current_lines.append((text, page_number))
             else:
                 current_point_number = None
-                current_lines = [text]
+                current_point_page = page_number
+                current_lines = [(text, page_number)]
 
         flush_current_point()
 
