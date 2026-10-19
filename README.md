@@ -1,13 +1,14 @@
 # LegalMate AI — AI Service
 
-FastAPI service that answers legal questions over a Vietnamese legal corpus
-using a LangGraph RAG pipeline (Gemini for embeddings/generation, hybrid
-BM25+vector search on Elasticsearch, optional Cohere reranking). It also
-ingests raw legal documents (PDF/DOCX/TXT) into that search index.
+FastAPI service that powers the **AI Legal Assistant** of LegalMate. It
+answers legal questions over a Vietnamese legal corpus using a LangGraph RAG
+pipeline (Gemini for embeddings/generation, hybrid BM25+vector search on
+Elasticsearch, optional Cohere reranking), and ingests raw legal documents
+(PDF/DOCX/TXT) uploaded by admins into that search index.
 
 This service has **no UI and no user accounts** — it's called exclusively
 by the [`fe-be`](../fe-be) repo's NestJS backend, which is a sibling
-directory (`legalmatevn/fe-be` + `legalmatevn/ai`). It shares that repo's
+directory (`<parent>/fe-be` + `<parent>/ai`). It shares that repo's
 PostgreSQL instance and MinIO bucket (see [Shared infrastructure](#shared-infrastructure-with-fe-be)
 below) — you generally want both repos running together, not this one in
 isolation.
@@ -15,7 +16,39 @@ isolation.
 For the deeper background/diagrams, see [`ai-service-architecture.md`](ai-service-architecture.md)
 (high-level; a few details below are more current/precise than that doc —
 noted inline). This README is the practical "get it running and call it"
-reference.
+reference, plus the conventions to follow when changing it.
+
+## Role in LegalMate
+
+LegalMate is a platform connecting users with verified lawyers (hiring,
+realtime chat/calls, wallet & payments) plus this AI assistant. Phase 1 (the
+chatbot) is done; Phase 2 builds the marketplace — **all of which lives in
+`fe-be`**, see [`../fe-be/README.md`](../fe-be/README.md) for the full
+feature map, roles (User / Lawyer / Admin) and roadmap.
+
+Scope of this repo stays narrow:
+
+| In scope here | Not here (belongs to `fe-be`) |
+|---|---|
+| RAG answering (`/ask`, `/ask/stream`), titles, attachment parsing | Accounts, roles, auth, per-user token quota |
+| Document ingestion, chunking, embedding, index maintenance | Lawyers, consultations, chat/calls between people |
+| Prompts, guardrails, fallback/multilingual templates | Wallet, payments, withdrawals |
+| Answer-quality evals | Storing chat history, popular-question statistics, AI settings UI |
+
+The service is **stateless per request**: it keeps no conversation memory,
+the backend resends history (with attachments and citations) every turn.
+
+### Alignment with the project spec
+
+| Spec requirement (§3.2 / §3.4) | Status |
+|---|---|
+| Answers grounded only in the admin-managed corpus; limit hallucination | ✅ system prompt + retrieval threshold + `no_context` fallback |
+| Citations with document name, Điều, Khoản, Điểm | ✅ see [Citations](#citations) |
+| Fixed reply when nothing relevant is found: *"Tôi không tìm thấy thông tin quy định về vấn đề này trong cơ sở dữ liệu. Bạn có thể tìm kiếm sự hỗ trợ trực tiếp từ các luật sư."* | 🚧 `src/prompts/messages/fallback_answer.md` still has the Phase 1 wording — update it (other languages are translated on the fly). The response `status` is `no_context`, which the FE uses to show a "find a lawyer" CTA |
+| Users can review/continue/manage past AI conversations | ✅ handled in `fe-be` (history is resent to this service) |
+| Admin uploads/updates/deletes legal documents | ✅ `fe-be` uploads to MinIO, then calls the ingestion endpoints here |
+| Admin statistics of popular questions | 🚧 computed in `fe-be` from stored chat messages — no endpoint needed here unless clustering/labelling by LLM is wanted |
+| Vector DB: spec names Qdrant | ✅ **Decided: keep Elasticsearch**, Qdrant dropped — it already does vector (KNN) + BM25 hybrid search (see [Retrieval mechanics](#retrieval-mechanics) and `fe-be` README → Decisions) |
 
 ## Prerequisites
 
@@ -309,6 +342,67 @@ places — trust this README/the code over it for:
   size-based chunking.
 - PostgreSQL is correctly "backup", but the diagram doesn't show it also
   being written to for cross-service progress tracking (see above).
+
+## Development conventions
+
+Read this before changing code here.
+
+**Layout**
+
+```
+src/
+├── main.py        FastAPI app, registers one router per resource
+├── api/           thin routers (APIRouter(prefix=..., tags=[...])) — parse request, call a service, return a schema
+├── schemas/       Pydantic request/response models + StrEnums (AskStatus, AskIntent...) — this IS the contract with fe-be
+├── services/      all logic: AskService (LangGraph), ingestion, parsers/, chunker, stores, Gemini calls
+├── core/          Settings (config.py), Gemini provider/client
+└── prompts/       every prompt and fixed reply as .md files
+tests/             pure unit tests, no infra
+evals/             offline LangSmith evals
+scripts/           debugging/ops tools, never imported by the app
+```
+
+**Rules**
+
+- Code, identifiers, comments and docs are in English; comments explain *why*.
+  Prompt files and user-facing fixed replies are written in Vietnamese (the
+  corpus language) — other languages come from `*_translations/<lang>.md` or
+  on-the-fly translation.
+- **Config**: every new setting is a field on `Settings` in
+  `src/core/config.py`, plus a placeholder in `.env.example` and a row in the
+  [Environment variables](#environment-variables) table. Don't read
+  `os.environ` directly.
+- **Prompts**: never inline prompt text in Python. Add a `.md` file under
+  `src/prompts/` and load it at module level with `load_prompt()` /
+  `load_prompt_dir()`.
+- **Graph changes**: `/ask/stream` re-implements the node sequence by hand
+  (see [Streaming](#streaming)) — any change to the graph must be made in both
+  paths. Then update `tests/test_ask_service_graph.py`, regenerate
+  `graph_diagram.mmd`, and update [Ask / RAG flow](#ask--rag-flow).
+- **Contract with fe-be**: `src/schemas/` mirrors the TS interfaces in
+  `fe-be/backend/src/modules/ai/ai.service.ts`. Adding/renaming a field or a
+  status value needs a matching `fe-be` PR (link them). Prefer additive,
+  optional fields so either side can deploy first.
+- **Shared Postgres**: `fe-be` migrations own the schema of its tables. From
+  here, only write the documented ingestion-progress columns of `documents`
+  (see [Shared infrastructure](#shared-infrastructure-with-fe-be)); never add
+  migrations for `fe-be` tables in this repo.
+- **Privacy**: never log question/answer/attachment content (node metrics log
+  only ids and durations); LangSmith tracing stays limited to `evals/` and
+  `scripts/debug_ask.py`.
+- **Tests**: new logic gets unit tests that mock Gemini/ES/Postgres/MinIO
+  (see `tests/conftest.py`); `poetry run pytest` must pass without a `.env`.
+- Add dependencies with `poetry add` (dev-only: `poetry add --group dev`).
+
+## Git workflow & commits
+
+- Remote: `origin` = `LegalMateVN/ai`.
+- Branches: `main` = stable/release, `develop` = integration. Work on
+  `feat/<topic>`, `fix/<topic>`, `perf/<topic>`, `docs/<topic>` branched from
+  `develop`; PR into `develop`; merge `develop` → `main` for a release.
+- Commits follow **Conventional Commits** in English, imperative mood, with
+  the area as scope: `feat(retrieve): ...`, `fix(ingestion): ...`,
+  `perf(ask): ...`, `docs: ...`.
 
 ## Future improvements
 
