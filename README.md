@@ -1,4 +1,4 @@
-# LegalMateVN — AI Service
+# LegalMate AI — AI Service
 
 FastAPI service that answers legal questions over a Vietnamese legal corpus
 using a LangGraph RAG pipeline (Gemini for embeddings/generation, hybrid
@@ -7,7 +7,7 @@ ingests raw legal documents (PDF/DOCX/TXT) into that search index.
 
 This service has **no UI and no user accounts** — it's called exclusively
 by the [`fe-be`](../fe-be) repo's NestJS backend, which is a sibling
-directory (`LegalMateVN/fe-be` + `LegalMateVN/ai`). It shares that repo's
+directory (`legalmatevn/fe-be` + `legalmatevn/ai`). It shares that repo's
 PostgreSQL instance and MinIO bucket (see [Shared infrastructure](#shared-infrastructure-with-fe-be)
 below) — you generally want both repos running together, not this one in
 isolation.
@@ -38,7 +38,7 @@ class):
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `APP_NAME`, `APP_ENV` | "LegalMateVN AI Service" / "development" | reported by `GET /health` |
+| `APP_NAME`, `APP_ENV` | "LegalMate AI Service" / "development" | reported by `GET /health` |
 | `APP_HOST`, `APP_PORT` | localhost / 8000 | informational only — the actual bind host/port comes from the `uvicorn` command/Dockerfile `CMD` |
 | `OCR_LANG` | `vie+eng` | Tesseract language packs used for OCR |
 | `PDF_TEXT_MIN_CHARS` | 20 | below this many extracted chars, a PDF page is treated as scanned/image-only and OCR'd |
