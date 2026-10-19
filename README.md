@@ -1,4 +1,4 @@
-# LegalMate — AI Service
+# LegalMate AI — AI Service
 
 FastAPI service that powers the **AI Legal Assistant** of LegalMate. It
 answers legal questions over a Vietnamese legal corpus using a LangGraph RAG
@@ -71,7 +71,7 @@ class):
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `APP_NAME`, `APP_ENV` | "LegalAI AI Service" / "development" | reported by `GET /health` |
+| `APP_NAME`, `APP_ENV` | "LegalMate AI Service" / "development" | reported by `GET /health` |
 | `APP_HOST`, `APP_PORT` | localhost / 8000 | informational only — the actual bind host/port comes from the `uvicorn` command/Dockerfile `CMD` |
 | `OCR_LANG` | `vie+eng` | Tesseract language packs used for OCR |
 | `PDF_TEXT_MIN_CHARS` | 20 | below this many extracted chars, a PDF page is treated as scanned/image-only and OCR'd |
