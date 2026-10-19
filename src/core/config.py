@@ -6,7 +6,7 @@ from src.core.gemini_provider import GeminiProvider
 
 
 class Settings(BaseSettings):
-    app_name: str = "LegalMateVN AI Service"
+    app_name: str = "LegalMate AI Service"
     app_env: str = "development"
     app_host: str = "localhost"
     app_port: int = 8000
