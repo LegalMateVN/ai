@@ -69,10 +69,11 @@ class IntentClassification(NamedTuple):
     retrieval_query_vi: str
     # Slug of the practice area the question belongs to, picked from the
     # list NestJS sent (AskRequest.practice_areas) in the SAME Gemini call
-    # as classification — no extra call. Only set when intent=LEGAL and the
-    # model returned a slug that is actually in that list (anything else is
-    # dropped, see _pick_practice_area); None on every other branch. Used
-    # by the backend to suggest lawyers when the answer is no_context.
+    # as classification — no extra call. Only set when intent is LEGAL or
+    # LAWYER and the model returned a slug that is actually in that list
+    # (anything else is dropped, see _pick_practice_area); None on every
+    # other branch. Used by the backend to suggest lawyers when the answer
+    # is no_context.
     practice_area: str | None = None
 
 # This keyword group is kept as a hard LLM-independent blocking layer for a
@@ -299,7 +300,7 @@ class IntentGuardService:
                         self._pick_practice_area(
                             data.get("practice_area"), practice_areas
                         )
-                        if intent == AskIntent.LEGAL
+                        if intent in (AskIntent.LEGAL, AskIntent.LAWYER)
                         else None
                     ),
                 )
