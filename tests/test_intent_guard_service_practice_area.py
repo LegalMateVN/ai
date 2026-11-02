@@ -135,3 +135,12 @@ def test_lawyer_question_is_labelled_and_keeps_its_practice_area(dummy_settings_
 
     assert result.intent == AskIntent.LAWYER
     assert result.practice_area == "dat-dai"
+
+
+def test_how_to_question_is_labelled_guide_without_a_practice_area(dummy_settings_env):
+    service = _guard_returning(AskIntent.GUIDE, "dat-dai")
+
+    result = service.classify("làm sao nạp tiền vào ví", "", None, PRACTICE_AREAS)
+
+    assert result.intent == AskIntent.GUIDE
+    assert result.practice_area is None
