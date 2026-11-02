@@ -17,6 +17,7 @@ def ask(payload: AskRequest) -> AskResponse:
         max_output_tokens=payload.max_output_tokens,
         style_key=payload.style_key,
         attachments=payload.attachments,
+        practice_areas=payload.practice_areas,
     )
 
 
@@ -32,6 +33,7 @@ def ask_stream(payload: AskRequest) -> StreamingResponse:
             payload.max_output_tokens,
             payload.style_key,
             payload.attachments,
+            payload.practice_areas,
         ):
             yield format_sse_event(event)
 

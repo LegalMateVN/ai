@@ -137,6 +137,17 @@ Xác định thêm hai trường sau:
   — TUYỆT ĐỐI không diễn giải lại nếu câu hỏi đã tự đủ nghĩa, kể cả khi label
   không phải LEGAL.
 
+Xác định thêm "practice_area": khi label=LEGAL, chọn ĐÚNG MỘT mã (slug) trong
+danh sách [LĨNH VỰC HÀNH NGHỀ] dưới đây mà vấn đề của người dùng thuộc về
+nhiều nhất — dùng để gợi ý luật sư phù hợp, nên hãy chọn theo TÌNH HUỐNG
+người dùng đang gặp (vd tranh chấp sổ đỏ → đất đai, ly hôn/nuôi con → hôn
+nhân và gia đình, bị nợ lương → lao động), không theo từ ngữ bề mặt. Với yêu
+cầu định dạng lại/tóm tắt, chọn theo chủ đề của cuộc hội thoại. Để null khi
+label khác LEGAL, khi vấn đề không thuộc lĩnh vực nào trong danh sách, hoặc
+khi danh sách trống. TUYỆT ĐỐI không tự đặt mã ngoài danh sách.
+[LĨNH VỰC HÀNH NGHỀ]
+{practice_areas_text}
+
 Chỉ trả về JSON hợp lệ:
 {{
   "label": "LEGAL" hoặc "UNSAFE" hoặc "OUT_OF_SCOPE" hoặc "PROMPT_INJECTION",
@@ -146,6 +157,7 @@ Chỉ trả về JSON hợp lệ:
   "language": "tên ngôn ngữ",
   "question_vi": "bản dịch tiếng Việt của câu hỏi",
   "retrieval_query_vi": "câu hỏi tiếng Việt, đã giải quyết ngữ cảnh, để tra cứu",
+  "practice_area": "mã lĩnh vực trong danh sách" hoặc null,
   "reason": "lý do ngắn"
 }}
 

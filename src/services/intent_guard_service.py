@@ -9,7 +9,7 @@ from src.core.config import get_settings
 from src.core.gemini_provider import GeminiProvider
 from src.core.genai_client import build_genai_client
 from src.prompts import load_prompt
-from src.schemas.ask import AskIntent
+from src.schemas.ask import AskIntent, PracticeAreaOption
 from src.schemas.token_usage import TokenUsage, usage_from_response
 from src.services.attachment_service import ResolvedAttachment, build_multimodal_contents
 
@@ -67,6 +67,13 @@ class IntentClassification(NamedTuple):
     # latency-optimization-notes.md item #10). IDENTICAL to question_vi
     # when the question doesn't depend on prior context (most cases).
     retrieval_query_vi: str
+    # Slug of the practice area the question belongs to, picked from the
+    # list NestJS sent (AskRequest.practice_areas) in the SAME Gemini call
+    # as classification — no extra call. Only set when intent=LEGAL and the
+    # model returned a slug that is actually in that list (anything else is
+    # dropped, see _pick_practice_area); None on every other branch. Used
+    # by the backend to suggest lawyers when the answer is no_context.
+    practice_area: str | None = None
 
 # This keyword group is kept as a hard LLM-independent blocking layer for a
 # reason: these are questions deliberately targeting the classifier itself
@@ -138,6 +145,7 @@ class IntentGuardService:
         question: str,
         history_text: str = "",
         attachments: list[ResolvedAttachment] | None = None,
+        practice_areas: list[PracticeAreaOption] | None = None,
     ) -> IntentClassification:
         self.last_usage = TokenUsage()
 
@@ -157,7 +165,9 @@ class IntentGuardService:
                 retrieval_query_vi=question,
             )
 
-        return self._classify_with_llm(question, history_text, attachments)
+        return self._classify_with_llm(
+            question, history_text, attachments, practice_areas or []
+        )
 
     def _has_injection_keyword(self, question: str) -> bool:
         normalized = self._normalize(question)
@@ -169,15 +179,34 @@ class IntentGuardService:
         text = "".join(ch for ch in text if unicodedata.category(ch) != "Mn")
         return text.replace("đ", "d")
 
+    def _format_practice_areas(self, practice_areas: list[PracticeAreaOption]) -> str:
+        if not practice_areas:
+            return "(trống)"
+        return "\n".join(f"- {area.slug}: {area.name}" for area in practice_areas)
+
+    def _pick_practice_area(
+        self, raw: object, practice_areas: list[PracticeAreaOption]
+    ) -> str | None:
+        # Only trust a slug that is really in the list we sent — the model
+        # could still invent one (or echo the area's display name), and an
+        # unknown slug would make the backend suggest nobody.
+        if not isinstance(raw, str):
+            return None
+        slug = raw.strip()
+        return slug if any(area.slug == slug for area in practice_areas) else None
+
     def _classify_with_llm(
         self,
         question: str,
         history_text: str,
         attachments: list[ResolvedAttachment] | None = None,
+        practice_areas: list[PracticeAreaOption] | None = None,
     ) -> IntentClassification:
+        practice_areas = practice_areas or []
         guard_prompt = GUARD_PROMPT_TEMPLATE.format(
             question=question,
             history_text=history_text.strip() or "(không có)",
+            practice_areas_text=self._format_practice_areas(practice_areas),
         )
         # Include an attachment preview (images sent as raw bytes, text
         # truncated) so the guard can SEE what the attachment is about
@@ -266,6 +295,13 @@ class IntentGuardService:
                     language=language,
                     question_vi=question_vi,
                     retrieval_query_vi=retrieval_query_vi,
+                    practice_area=(
+                        self._pick_practice_area(
+                            data.get("practice_area"), practice_areas
+                        )
+                        if intent == AskIntent.LEGAL
+                        else None
+                    ),
                 )
 
             except Exception as exc:
