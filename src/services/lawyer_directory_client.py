@@ -128,6 +128,17 @@ class LawyerDirectoryClient:
             {
                 "bio": bio[:BIO_CHARS] + ("…" if len(bio) > BIO_CHARS else ""),
                 "bar_association": data.get("barAssociation"),
+                # Where the lawyer works now; the address was checked by
+                # fe-be's admin with the rest of the profile.
+                "current_workplaces": [
+                    {
+                        "position": item["title"],
+                        "organization": item["organization"],
+                        "address": item.get("address"),
+                    }
+                    for item in data.get("experiences", [])
+                    if item["type"] == "work" and item.get("toDate") is None
+                ],
                 "accepting_requests": data.get("isAcceptingRequests"),
                 "services": [
                     {
