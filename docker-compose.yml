@@ -39,6 +39,9 @@ services:
       # (not an underscore) — MinIO's S3 request validation rejects "_" in
       # the Host header with "Invalid Request (invalid hostname)".
       MINIO_ENDPOINT: legalai-minio:9000
+      # The lawyer assistant's tools call fe-be's public lawyer endpoints —
+      # the backend container's name/port on legalai_net.
+      BACKEND_API_URL: http://legalai_backend:3000
       # Chỉ cần khi DEFAULT_GEMINI_PROVIDER hoặc admin chọn provider vertex_ai
       # (xem GeminiProviderSettings bên backend) — trỏ tới file key mount ở
       # dưới, bên trong container. Để trống (không set GCP_KEY_HOST_PATH ở
