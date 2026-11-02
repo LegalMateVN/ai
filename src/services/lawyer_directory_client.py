@@ -20,6 +20,9 @@ SEARCH_LIMIT = 5
 FREE_TIME_DAYS = 3
 FREE_TIMES_PER_DAY = 8
 BIO_CHARS = 300
+# Same limit as fe-be's booking panel textarea and
+# CreateConsultationDto.problemDescription (MAX_PROBLEM_LENGTH).
+MAX_PROBLEM_CHARS = 2000
 
 # Spelled out for the model: only "available_now" can take an instant
 # consultation (fe-be phase2-data-model.md §4, "Luồng tư vấn ngay") — a bare
@@ -188,6 +191,89 @@ class LawyerDirectoryClient:
                 day: times[:FREE_TIMES_PER_DAY] for day, times in picked.items()
             },
             "days_with_free_times": list(days.keys()),
+        }
+
+    def prepare_booking(
+        self,
+        slug: str,
+        service_id: int,
+        mode: str,
+        problem_description: str,
+        date: str | None = None,
+        time: str | None = None,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Checks a booking the user asked for against the live data — the
+        service exists and allows this mode, the start time (Vietnam
+        `date` + `time`) is still free, or the lawyer is available now —
+        and returns the draft the chat turns into a pre-filled booking form
+        (step 9c). Books nothing and holds no money: the user still
+        confirms in the booking panel, where the backend checks it all
+        again. Returns {"error": ...} (with alternatives when it can) when
+        the draft isn't bookable.
+        """
+        profile = self._get(f"/lawyers/{slug}")
+        if not profile.get("isAcceptingRequests"):
+            return {"error": "Luật sư này đang tạm ngừng nhận lịch hẹn."}
+        service = next(
+            (s for s in profile.get("services", []) if s["id"] == service_id), None
+        )
+        if service is None:
+            return {
+                "error": "Luật sư không có dịch vụ này.",
+                "services": [
+                    {"service_id": s["id"], "name": s["name"]}
+                    for s in profile.get("services", [])
+                ],
+            }
+        problem = problem_description.strip()[:MAX_PROBLEM_CHARS]
+        if not problem:
+            return {"error": "Chưa có mô tả vấn đề — hãy hỏi người dùng trước."}
+
+        start_at: str | None = None
+        if mode == "instant":
+            if not service["allowInstant"]:
+                return {"error": "Dịch vụ này không nhận tư vấn ngay, chỉ đặt lịch."}
+            if profile.get("availabilityStatus") != "available_now":
+                return {"error": "Luật sư hiện không sẵn sàng tư vấn ngay, chỉ đặt lịch được."}
+        else:
+            if not service["allowScheduled"]:
+                return {"error": "Dịch vụ này chỉ nhận tư vấn ngay, không đặt lịch."}
+            try:
+                wanted = datetime.strptime(f"{date} {time}", "%Y-%m-%d %H:%M").replace(
+                    tzinfo=VIETNAM_TZ
+                )
+            except (TypeError, ValueError):
+                return {"error": "Cần ngày (YYYY-MM-DD) và giờ (HH:MM) để đặt lịch."}
+            availability = self._get(f"/lawyers/{slug}/availability")
+            starts = free_start_times(
+                availability,
+                service["durationMinutes"],
+                now or datetime.now(timezone.utc),
+            )
+            if wanted not in starts:
+                same_day = [
+                    start.astimezone(VIETNAM_TZ).strftime("%H:%M")
+                    for start in starts
+                    if start.astimezone(VIETNAM_TZ).strftime("%Y-%m-%d") == date
+                ]
+                return {
+                    "error": "Giờ này không còn trống cho dịch vụ đã chọn.",
+                    "free_times_that_day": same_day[:FREE_TIMES_PER_DAY],
+                }
+            start_at = wanted.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+        return {
+            "lawyer_slug": profile["slug"],
+            "lawyer_name": profile["name"],
+            "service_id": service["id"],
+            "service_name": service["name"],
+            "channel": service["channel"],
+            "duration_minutes": service["durationMinutes"],
+            "price": service["price"],
+            "mode": "instant" if mode == "instant" else "scheduled",
+            "start_at": start_at,
+            "problem_description": problem,
         }
 
     def _card(self, item: dict[str, Any]) -> dict[str, Any]:

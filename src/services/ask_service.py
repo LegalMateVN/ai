@@ -15,6 +15,7 @@ from src.schemas.ask import (
     AskResponse,
     AskStatus,
     AttachmentInput,
+    BookingDraft,
     ChatRole,
     ChatTurn,
     Citation,
@@ -149,9 +150,10 @@ class RAGState(TypedDict, total=False):
     # the backend can suggest lawyers on no_context.
     practice_areas: list[PracticeAreaOption]
     practice_area: str | None
-    # Slugs of the lawyers a lawyer_lookup answer names — see
-    # LawyerAnswer.lawyers.
+    # Slugs of the lawyers a lawyer_lookup answer names and the booking it
+    # pre-filled — see LawyerAnswer.lawyers / LawyerAnswer.booking.
     lawyers: list[str]
+    booking: BookingDraft | None
     retrieval_query: str
     reference_text: str
     citations: list[Citation]
@@ -255,6 +257,7 @@ class AskService:
             language=final_state.get("language") or "English",
             practice_area=final_state.get("practice_area"),
             lawyers=final_state.get("lawyers", []),
+            booking=final_state.get("booking"),
         )
 
     def ask_stream(
@@ -287,7 +290,8 @@ class AskService:
         - {"type": "done", "status": "..."}: last event, with the status
           (plus token_usage, language and practice_area — see
           IntentClassification.practice_area — and, after a lawyer_lookup,
-          the named lawyers' slugs in "lawyers").
+          the named lawyers' slugs in "lawyers" and the pre-filled booking,
+          if any, in "booking").
         """
         history_text = self._format_history(history)
         # See the matching comment in ask() — same reason, start embedding
@@ -351,6 +355,9 @@ class AskService:
                 "language": state.get("language") or "English",
                 "practice_area": state.get("practice_area"),
                 "lawyers": result.get("lawyers", []),
+                "booking": (
+                    result["booking"].model_dump() if result.get("booking") else None
+                ),
             }
             return
 
@@ -917,6 +924,7 @@ class AskService:
                 "citations": [],
                 "status": result.status,
                 "lawyers": result.lawyers,
+                "booking": result.booking,
                 "token_usage": state.get("token_usage", TokenUsage())
                 + result.token_usage,
             }
