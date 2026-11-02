@@ -84,6 +84,18 @@ class ChatTurn(BaseModel):
     citations: list[Citation] = []
 
 
+class PracticeAreaOption(BaseModel):
+    # One of the backend's PracticeAreas rows (fe-be
+    # phase2-data-model.md §3.1). NestJS sends the whole list with every
+    # question so intent_guard can tag which area the question belongs to
+    # (see IntentClassification.practice_area) — the backend then suggests
+    # lawyers practicing in that area when the answer is no_context
+    # (step 9). Only the slug comes back; the AI service never stores this
+    # list.
+    slug: str
+    name: str
+
+
 class AskIntent(StrEnum):
     LEGAL = "LEGAL"
     UNSAFE = "UNSAFE"
@@ -154,6 +166,10 @@ class AskRequest(BaseModel):
     # None = use the static default_gemini_model (only happens with an
     # older caller that doesn't send this field).
     gemini_model: str | None = None
+    # The practice areas intent_guard may pick from (see
+    # PracticeAreaOption). Empty = no tagging, practice_area always comes
+    # back None (an older caller that doesn't send this field).
+    practice_areas: list[PracticeAreaOption] = []
 
 
 class AskResponse(BaseModel):
@@ -166,3 +182,7 @@ class AskResponse(BaseModel):
     # conversation title is also in that language, without detecting it
     # again.
     language: str = "Vietnamese"
+    # Slug of the practice area (one of AskRequest.practice_areas) the
+    # question belongs to, or None when it isn't a legal question / matches
+    # none of them — see IntentClassification.practice_area.
+    practice_area: str | None = None
