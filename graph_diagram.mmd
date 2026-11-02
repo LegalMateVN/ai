@@ -11,6 +11,7 @@ graph TD;
 	reformat(reformat)
 	fallback(fallback)
 	lawyer_lookup(lawyer_lookup)
+	platform_guide(platform_guide)
 	safety_fallback(safety_fallback)
 	out_of_scope_fallback(out_of_scope_fallback)
 	security_fallback(security_fallback)
@@ -19,6 +20,7 @@ graph TD;
 	__start__ --> intent_guard;
 	intent_guard -. &nbsp;luat_su&nbsp; .-> lawyer_lookup;
 	intent_guard -. &nbsp;ngoai_pham_vi&nbsp; .-> out_of_scope_fallback;
+	intent_guard -. &nbsp;huong_dan&nbsp; .-> platform_guide;
 	intent_guard -. &nbsp;dinh_dang_lai&nbsp; .-> reformat;
 	intent_guard -. &nbsp;hop_le&nbsp; .-> retrieve;
 	intent_guard -. &nbsp;khong_an_toan&nbsp; .-> safety_fallback;
@@ -30,6 +32,7 @@ graph TD;
 	generate --> __end__;
 	lawyer_lookup --> __end__;
 	out_of_scope_fallback --> __end__;
+	platform_guide --> __end__;
 	reformat --> __end__;
 	safety_fallback --> __end__;
 	security_fallback --> __end__;

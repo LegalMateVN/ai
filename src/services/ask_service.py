@@ -35,6 +35,7 @@ from src.services.generation_service import (
 from src.services.intent_guard_service import IntentGuardService
 from src.services.language_detection import detect_language_offline
 from src.services.lawyer_assistant_service import LawyerAssistantService
+from src.services.platform_guide_service import PlatformGuideService
 from src.services.node_metrics_service import NodeMetricsRecorder
 from src.services.reranker_service import RerankerService
 
@@ -165,8 +166,8 @@ class RAGState(TypedDict, total=False):
 class AskService:
     """LangGraph RAG workflow for legal Q&A.
 
-    START -> intent_guard -> (retrieve | lawyer_lookup | safety_fallback
-    | out_of_scope_fallback | security_fallback) -> retrieve branches further
+    START -> intent_guard -> (retrieve | lawyer_lookup | platform_guide
+    | safety_fallback | out_of_scope_fallback | security_fallback) -> retrieve branches further
     into (generate | fallback) -> END.
     """
 
@@ -193,6 +194,9 @@ class AskService:
         # Questions about the platform's lawyers (AskIntent.LAWYER) — same
         # admin-chosen model as the legal answers.
         self.lawyer_assistant = LawyerAssistantService(provider, model)
+        # How to use LegalMateVN (AskIntent.GUIDE) — answered from the
+        # hand-written guide, same model.
+        self.platform_guide = PlatformGuideService(provider, model)
         self.attachment_service = AttachmentService()
         self.es_store = ElasticsearchChunkStore()
         self.reranker = RerankerService()
@@ -339,6 +343,7 @@ class AskService:
                 yield {"type": "status", "text": "Đang tìm luật sư..."}
             fallback_node = {
                 "luat_su": self._lawyer_lookup_node,
+                "huong_dan": self._platform_guide_node,
                 "khong_an_toan": self._safety_fallback_node,
                 "ngoai_pham_vi": self._out_of_scope_fallback_node,
                 "tan_cong_he_thong": self._security_fallback_node,
@@ -572,6 +577,7 @@ class AskService:
         workflow.add_node("reformat", self._reformat_node)
         workflow.add_node("fallback", self._fallback_node)
         workflow.add_node("lawyer_lookup", self._lawyer_lookup_node)
+        workflow.add_node("platform_guide", self._platform_guide_node)
         workflow.add_node("safety_fallback", self._safety_fallback_node)
         workflow.add_node("out_of_scope_fallback", self._out_of_scope_fallback_node)
         workflow.add_node("security_fallback", self._security_fallback_node)
@@ -588,6 +594,7 @@ class AskService:
                 "hop_le": "retrieve",
                 "dinh_dang_lai": "reformat",
                 "luat_su": "lawyer_lookup",
+                "huong_dan": "platform_guide",
                 "khong_an_toan": "safety_fallback",
                 "ngoai_pham_vi": "out_of_scope_fallback",
                 "tan_cong_he_thong": "security_fallback",
@@ -608,6 +615,7 @@ class AskService:
         workflow.add_edge("reformat", END)
         workflow.add_edge("fallback", END)
         workflow.add_edge("lawyer_lookup", END)
+        workflow.add_edge("platform_guide", END)
         workflow.add_edge("safety_fallback", END)
         workflow.add_edge("out_of_scope_fallback", END)
         workflow.add_edge("security_fallback", END)
@@ -929,6 +937,23 @@ class AskService:
                 + result.token_usage,
             }
 
+    def _platform_guide_node(self, state: RAGState) -> dict:
+        with self._timed_node(state, "platform_guide"):
+            self._log_node("platform_guide")
+            result = self.platform_guide.answer(
+                state["question"],
+                state.get("history_text", ""),
+                state.get("language") or "Vietnamese",
+                state.get("max_output_tokens", 2048),
+            )
+            return {
+                "answer": result.answer,
+                "citations": [],
+                "status": result.status,
+                "token_usage": state.get("token_usage", TokenUsage())
+                + result.token_usage,
+            }
+
     def _safety_fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "safety_fallback"):
             self._log_node("safety_fallback")
@@ -1028,6 +1053,9 @@ class AskService:
 
         if intent_status == AskIntent.LAWYER.value:
             return "luat_su"
+
+        if intent_status == AskIntent.GUIDE.value:
+            return "huong_dan"
 
         if state.get("is_reformat_only") and self._last_assistant_answer(
             state.get("history", [])

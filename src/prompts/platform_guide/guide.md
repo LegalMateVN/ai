@@ -1,0 +1,195 @@
+# Hướng dẫn sử dụng LegalMateVN
+
+LegalMateVN là nền tảng tra cứu pháp luật bằng Trợ lý AI (trả lời kèm trích
+dẫn văn bản luật) và kết nối người dùng với luật sư đã được xác minh: đặt lịch
+hẹn hoặc tư vấn ngay, nhắn tin và gọi điện trong phiên, thanh toán qua ví
+LegalMateVN, đánh giá và khiếu nại sau buổi tư vấn.
+
+Mọi con số về thời hạn, phí, giới hạn tiền trong hướng dẫn này là quy định
+hiện hành của hệ thống.
+
+Đường dẫn trong ngoặc (vd `/wallet`) là trang trên website. Menu tài khoản là
+nút ảnh đại diện ở góc trên bên phải sau khi đăng nhập, gồm: Trợ lý AI, Thông
+tin cá nhân, Lịch hẹn của tôi, Tin nhắn, Ví của tôi, Đăng xuất. Trên điện
+thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu ☰.
+
+## Dành cho khách hàng
+
+### Đăng ký, đăng nhập, quên mật khẩu
+1. Bấm **Đăng ký** ở góc trên (`/register`), nhập Họ và tên, email, số điện
+   thoại, mật khẩu, nhập lại mật khẩu rồi gửi. Đăng ký xong được chuyển sang
+   trang đăng nhập.
+2. Đăng nhập ở **Đăng nhập** (`/login`) bằng email và mật khẩu.
+3. Quên mật khẩu: ở trang đăng nhập chọn **Quên mật khẩu** (`/forgot-password`),
+   nhập email, bấm **Gửi yêu cầu**, rồi mở link trong email để đặt mật khẩu mới.
+- Tài khoản luật sư và quản trị viên đăng nhập ở cổng riêng (xem phần luật sư);
+  đăng nhập nhầm cổng thì trang sẽ chỉ sang đúng cổng.
+
+### Hỏi Trợ lý AI
+1. Vào **Trợ lý AI** (`/assistant`) hoặc bấm bong bóng chat nổi ở góc màn hình.
+2. Mô tả vấn đề; có thể đính kèm tệp (PDF, Word...) hoặc ảnh (hợp đồng, quyết
+   định, biên bản...) để AI đọc cùng câu hỏi.
+3. Câu trả lời kèm trích dẫn Điều, Khoản; bấm vào trích dẫn để xem văn bản gốc.
+4. Các cuộc trò chuyện được lưu ở cột bên trái; bấm **Cuộc trò chuyện mới** để
+   hỏi chủ đề khác.
+- Trợ lý AI cũng tìm được luật sư (theo lĩnh vực, tỉnh/thành, giá, đánh giá,
+  ai đang sẵn sàng tư vấn ngay, ai rảnh ngày nào) và điền sẵn form đặt lịch khi
+  bạn nói rõ luật sư, dịch vụ, giờ và vấn đề — bạn chỉ cần mở form và tự xác
+  nhận. Khi không tìm thấy quy định phù hợp, AI gợi ý luật sư cùng lĩnh vực.
+- Thông tin từ Trợ lý AI chỉ mang tính tham khảo, không thay thế ý kiến luật sư
+  cho vụ việc cụ thể.
+
+### Nạp tiền vào ví
+1. Mở **Ví của tôi** (`/wallet`) trong menu tài khoản, bấm **Nạp tiền**
+   (`/wallet/topup`).
+2. Chọn phương thức: **Chuyển khoản ngân hàng (PayOS)** — quét mã VietQR bằng
+   ứng dụng ngân hàng bất kỳ — hoặc **MoMo** (nếu đang bật).
+3. Nhập số tiền từ {min_topup} đến {max_topup}, bấm **Tiếp tục thanh toán**
+   và thanh toán trên trang của cổng.
+4. Thanh toán xong tiền vào **Số dư khả dụng** ngay. Lệnh chưa thanh toán có
+   thể **Mở lại trang thanh toán** hoặc **Huỷ lệnh nạp**.
+- Lịch sử nạp, thanh toán, hoàn tiền nằm ở mục **Lịch sử giao dịch** trong ví.
+
+### Tìm luật sư
+1. Vào **Luật sư** (`/lawyers`) trên thanh menu, hoặc chọn một lĩnh vực trong
+   **Lĩnh vực**.
+2. Lọc theo lĩnh vực, khu vực, mức giá, đánh giá; bật bộ lọc **Sẵn sàng tư vấn
+   ngay** để chỉ xem luật sư có thể tư vấn liền.
+3. Bấm vào luật sư để xem hồ sơ (`/lawyers/...`): kinh nghiệm, lĩnh vực, học
+   vấn, nơi công tác (kèm địa chỉ), các dịch vụ kèm giá và thời lượng, đánh
+   giá của khách trước.
+- Mọi luật sư hiển thị đều đã được quản trị viên kiểm tra chứng chỉ hành nghề
+  và thẻ luật sư.
+
+### Đặt lịch hẹn với luật sư
+1. Nạp đủ tiền vào ví trước (xem "Nạp tiền vào ví").
+2. Mở hồ sơ luật sư, ở khung **Đặt lịch tư vấn** chọn **Đặt lịch hẹn**.
+3. Chọn dịch vụ (hình thức chat hoặc gọi, thời lượng, giá), chọn ngày rồi chọn
+   giờ còn trống (lịch mở tối đa {schedule_horizon} tới, mỗi mốc cách nhau
+   {slot_step}).
+4. Mô tả ngắn sự việc, câu hỏi chính, giấy tờ đang có để luật sư chuẩn bị.
+5. Bấm **Gửi yêu cầu đặt lịch**, kiểm tra lại ở hộp thoại **Xác nhận đặt lịch**
+   (số dư ví, số dư sau khi đặt) rồi bấm **Xác nhận và thanh toán**.
+6. Tiền được nền tảng giữ trung gian. Luật sư có {request_response} để nhận
+   (hoặc tới giờ hẹn nếu sớm hơn); từ chối hoặc không phản hồi kịp thì yêu cầu tự huỷ và bạn
+   được hoàn 100% vào ví.
+- Theo dõi ở **Lịch hẹn của tôi** (`/consultations`), tab **Sắp tới** / **Đã qua**.
+- Hệ thống nhắc bạn {reminder_before} trước giờ hẹn.
+- Chưa đăng nhập mà bấm đặt lịch thì được đưa tới trang đăng nhập rồi quay lại.
+
+### Tư vấn ngay
+1. Tìm luật sư đang **Sẵn sàng tư vấn ngay** (bộ lọc ở `/lawyers`).
+2. Mở hồ sơ, ở khung **Đặt lịch tư vấn** chọn **Tư vấn ngay**, chọn dịch vụ có
+   tư vấn ngay, mô tả vấn đề, bấm **Gửi yêu cầu tư vấn ngay** và xác nhận.
+3. Luật sư có {instant_response} để nhận; trang chờ có đồng hồ đếm ngược.
+   Nhận thì phòng tư vấn mở ngay. Từ chối hoặc hết thời gian thì hoàn 100% và
+   bạn có thể chọn luật sư khác.
+- Bạn rút lại được yêu cầu khi luật sư chưa nhận (hoàn 100%).
+
+### Huỷ lịch hẹn
+1. Vào **Lịch hẹn của tôi** (`/consultations`), mở lịch hẹn cần huỷ.
+2. Bấm **Huỷ lịch hẹn** và xác nhận.
+- Huỷ được chậm nhất {cancel_cutoff} trước giờ hẹn, hoàn 100% vào ví ngay. Sau mốc đó
+  không huỷ được. Muốn đổi giờ thì huỷ rồi đặt lại.
+- Luật sư huỷ hoặc vắng mặt suốt buổi hẹn thì bạn cũng được hoàn 100%.
+
+### Nhắn tin và gọi điện với luật sư
+1. Mở lịch hẹn trong **Lịch hẹn của tôi** hoặc vào **Tin nhắn** (`/messages`)
+   trong menu tài khoản.
+2. Phòng tư vấn mở từ {join_early} trước giờ hẹn tới khi buổi tư vấn kết thúc;
+   tư vấn ngay thì mở khi luật sư nhận.
+3. Gửi tin nhắn, gửi tệp PDF/JPG/PNG/WEBP tối đa 10MB (cả hai bên xem được).
+4. Dịch vụ hình thức gọi: bấm nút gọi trong phòng khi buổi tư vấn đang diễn ra.
+- Chỉ bạn và luật sư xem được cuộc trò chuyện.
+
+### Sau buổi tư vấn: kết quả, đánh giá, khiếu nại
+1. Buổi tư vấn hoàn thành khi luật sư nộp **Kết quả tư vấn** (tóm tắt, căn cứ
+   pháp lý, khuyến nghị); xem trong chi tiết lịch hẹn, tab **Đã qua**.
+2. **Đánh giá buổi tư vấn**: chọn số sao, viết nhận xét, bấm **Gửi đánh giá**.
+   Có thể chọn **Đánh giá ẩn danh** và sửa lại sau.
+3. **Báo cáo và khiếu nại** (cũng trong chi tiết lịch hẹn):
+   - **Khiếu nại buổi tư vấn** nếu buổi tư vấn không như cam kết, trong
+     {earning_hold} sau khi hoàn thành (thời hạn hiện trên trang). Thu nhập của luật sư bị giữ
+     lại tới khi quản trị viên xử lý; có thể được hoàn một phần hoặc toàn bộ.
+   - **Báo cáo luật sư** khi luật sư có hành vi không phù hợp.
+
+### Rút tiền về ngân hàng
+1. Vào **Ví của tôi** → **Rút tiền** (`/wallet/withdraw`).
+2. Thêm tài khoản ngân hàng nhận tiền, nhập số tiền, bấm **Gửi yêu cầu rút tiền**.
+3. Tiền được chuyển về ngân hàng sau khi quản trị viên duyệt; tối thiểu
+   {min_withdrawal} mỗi lệnh, tổng tối đa {daily_withdrawal_limit} mỗi ngày,
+   không mất phí. Lệnh
+   chưa duyệt có thể tự huỷ, tiền quay lại ví.
+
+### Cập nhật thông tin, xoá tài khoản
+1. Vào **Thông tin cá nhân** (`/profile`) để sửa tên, số điện thoại, ảnh đại
+   diện, mật khẩu.
+2. Xoá tài khoản: cuối trang **Thông tin cá nhân** bấm **Xoá tài khoản**, nhập
+   mật khẩu, chọn lý do và xác nhận.
+- Chỉ xoá được khi ví đã về 0 (rút hết tiền trước), không còn lệnh rút đang xử
+  lý và không còn lịch hẹn chưa kết thúc.
+- Tài khoản bị khoá ngay và xoá vĩnh viễn sau {deletion_grace}; trong thời gian đó chỉ
+  quản trị viên khôi phục được.
+
+### Phí và thanh toán
+- Người dùng trả đúng giá dịch vụ hiện trên hồ sơ luật sư; giá được chốt lúc
+  đặt, luật sư đổi giá sau đó không ảnh hưởng.
+- Tiền được giữ trung gian và chỉ chuyển cho luật sư khi buổi tư vấn hoàn
+  thành; nền tảng thu phí {platform_fee} trên giá dịch vụ từ phía luật sư,
+  người dùng không trả thêm.
+- Mọi trường hợp bị từ chối, hết hạn, huỷ đúng hạn, luật sư vắng mặt đều hoàn
+  100% vào ví.
+
+## Dành cho luật sư
+
+### Đăng ký làm luật sư và gửi duyệt
+1. Trên thanh trên cùng bấm **Đăng ký hợp tác** (hoặc "Đăng ký làm luật sư" ở
+   chân trang) để vào `/lawyer/register`, tạo tài khoản luật sư.
+2. Đăng nhập ở cổng luật sư (`/lawyer/login`), mở **Hồ sơ hành nghề**
+   (`/lawyer/profile`).
+3. Điền giới thiệu, số năm kinh nghiệm, số chứng chỉ hành nghề, đoàn luật sư,
+   chọn ít nhất một lĩnh vực; thêm **Học vấn & công tác** (nơi đang công tác
+   phải có **Địa chỉ nơi công tác**); tải lên **chứng chỉ hành nghề** và **thẻ
+   luật sư** (bắt buộc), **Bằng cấp**, CCCD và giấy tờ khác là tuỳ chọn.
+4. Bấm **Gửi duyệt**. Quản trị viên kiểm tra hồ sơ, kể cả học vấn, nơi công
+   tác và địa chỉ (có thể liên hệ để xác minh), và báo kết quả qua thông báo;
+   bị từ chối thì sửa theo lý do rồi gửi lại.
+- Chỉ luật sư đã được duyệt mới hiện trong tìm kiếm và nhận được yêu cầu.
+- Sau khi duyệt, đổi số chứng chỉ, đoàn luật sư, học vấn/công tác hoặc giấy tờ
+  phải gửi yêu cầu ở mục **Cập nhật chứng chỉ, giấy tờ** trong **Hồ sơ hành
+  nghề** (bấm **Tạo yêu cầu cập nhật**): sửa một mục học vấn/công tác bằng nút
+  **Sửa**, bỏ một mục bằng ô **Gỡ**, thêm mục mới bằng **Thêm học vấn/công
+  tác**, nên tải kèm bằng cấp hoặc giấy tờ chứng minh; rồi bấm **Gửi duyệt cập
+  nhật**. Thông tin cũ vẫn hiển thị tới khi bản mới được duyệt.
+
+### Mở dịch vụ và lịch rảnh
+1. **Dịch vụ** (`/lawyer/services`) → **Thêm dịch vụ**: tên, lĩnh vực, hình
+   thức (chat hoặc gọi), thời lượng (bội số của {slot_step}), giá (từ
+   {min_service_price} đến {max_service_price}), cho phép đặt lịch và/hoặc tư
+   vấn ngay.
+2. **Lịch rảnh** (`/lawyer/schedule`) → **Mở khung giờ**: chọn giờ, có thể mở
+   cho nhiều ngày cùng lúc (tối đa {schedule_horizon} tới).
+3. **Xem trang công khai** để thấy hồ sơ đúng như khách hàng thấy.
+- Xoá khung giờ còn lịch hẹn bên trong sẽ huỷ các lịch hẹn đó và hoàn tiền cho
+  khách.
+
+### Nhận và thực hiện tư vấn
+1. Yêu cầu đặt lịch mới nằm ở **Lịch hẹn** (`/lawyer/consultations`), tab yêu
+   cầu: nhận hoặc từ chối trước hạn ({request_response} hoặc tới giờ hẹn).
+2. Tư vấn ngay: bật công tắc **Sẵn sàng tư vấn ngay** ở đầu trang **Lịch hẹn**
+   (cần có dịch vụ cho phép tư vấn ngay); khi có yêu cầu, hộp thoại đổ chuông
+   hiện ở mọi trang của khu vực luật sư, có {instant_response} để nhận.
+3. Vào phòng tư vấn từ {join_early} trước giờ hẹn để nhắn tin/gọi. Không vào phòng
+   suốt buổi hẹn thì phiên bị huỷ và hoàn tiền cho khách.
+4. Nộp **Kết quả tư vấn** (tóm tắt, căn cứ pháp lý, khuyến nghị) để hoàn thành
+   phiên; được nộp sớm.
+- Luật sư huỷ lịch đã nhận được (chậm nhất {cancel_cutoff} trước giờ hẹn, bắt
+  buộc ghi lý do), khách được hoàn 100%.
+
+### Thu nhập và rút tiền của luật sư
+1. Phiên hoàn thành thì thu nhập (giá trừ phí nền tảng {platform_fee}) vào mục
+   **Đang chờ đối soát** của ví luật sư; sau {earning_hold} không có khiếu nại
+   thì chuyển sang **Số dư khả dụng**.
+2. Xem chi tiết ở **Thu nhập** (`/lawyer/earnings`).
+3. Rút tiền ở **Rút tiền** (`/lawyer/withdraw`): thêm tài khoản ngân hàng, nhập
+   số tiền, gửi yêu cầu; quản trị viên duyệt rồi chuyển khoản.

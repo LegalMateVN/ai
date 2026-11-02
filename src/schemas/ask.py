@@ -102,6 +102,10 @@ class AskIntent(StrEnum):
     # online, free times, prices...) — answered from live data by
     # LawyerAssistantService instead of the legal corpus (step 9).
     LAWYER = "LAWYER"
+    # How to use LegalMateVN itself (sign up, top up, book, cancel, withdraw,
+    # become a lawyer...) — answered by PlatformGuideService from the
+    # hand-written guide, not the legal corpus.
+    GUIDE = "GUIDE"
     UNSAFE = "UNSAFE"
     OUT_OF_SCOPE = "OUT_OF_SCOPE"
     PROMPT_INJECTION = "PROMPT_INJECTION"
@@ -118,6 +122,8 @@ class AskStatus(StrEnum):
     # Answered by LawyerAssistantService from live lawyer data (see
     # AskIntent.LAWYER) — AskResponse.lawyers lists the lawyers it named.
     LAWYER_INFO = "lawyer_info"
+    # Answered by PlatformGuideService (see AskIntent.GUIDE).
+    GUIDE = "guide"
     UNSAFE = "unsafe"
     OUT_OF_SCOPE = "out_of_scope"
     PROMPT_INJECTION = "prompt_injection"

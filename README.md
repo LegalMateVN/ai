@@ -1,6 +1,6 @@
-# LegalMate AI — AI Service
+# LegalMateVN AI — AI Service
 
-FastAPI service that powers the **AI Legal Assistant** of LegalMate. It
+FastAPI service that powers the **AI Legal Assistant** of LegalMateVN. It
 answers legal questions over a Vietnamese legal corpus using a LangGraph RAG
 pipeline (Gemini for embeddings/generation, hybrid BM25+vector search on
 Elasticsearch, optional Cohere reranking), and ingests raw legal documents
@@ -18,9 +18,9 @@ For the deeper background/diagrams, see [`ai-service-architecture.md`](ai-servic
 noted inline). This README is the practical "get it running and call it"
 reference, plus the conventions to follow when changing it.
 
-## Role in LegalMate
+## Role in LegalMateVN
 
-LegalMate is a platform connecting users with verified lawyers (hiring,
+LegalMateVN is a platform connecting users with verified lawyers (hiring,
 realtime chat/calls, wallet & payments) plus this AI assistant. Phase 1 (the
 chatbot) is done; Phase 2 builds the marketplace — **all of which lives in
 `fe-be`**, see [`../fe-be/README.md`](../fe-be/README.md) for the full
@@ -71,7 +71,7 @@ class):
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `APP_NAME`, `APP_ENV` | "LegalMate AI Service" / "development" | reported by `GET /health` |
+| `APP_NAME`, `APP_ENV` | "LegalMateVN AI Service" / "development" | reported by `GET /health` |
 | `APP_HOST`, `APP_PORT` | localhost / 8000 | informational only — the actual bind host/port comes from the `uvicorn` command/Dockerfile `CMD` |
 | `OCR_LANG` | `vie+eng` | Tesseract language packs used for OCR |
 | `PDF_TEXT_MIN_CHARS` | 20 | below this many extracted chars, a PDF page is treated as scanned/image-only and OCR'd |
@@ -243,6 +243,7 @@ re-run the script if you suspect it's gone stale).
 START -> intent_guard -> retrieve -> generate -> END
                        -> reformat -> END
                        -> lawyer_lookup -> END
+                       -> platform_guide -> END
                        -> safety_fallback / out_of_scope_fallback /
                           security_fallback / service_unavailable_fallback -> END
 retrieve -> fallback -> END   (no chunks found)
@@ -250,7 +251,7 @@ retrieve -> fallback -> END   (no chunks found)
 
 1. **`intent_guard`** — a keyword blocklist catches obvious prompt-injection
    attempts without calling the LLM; otherwise Gemini classifies the
-   question (JSON mode) into `LEGAL` / `LAWYER` / `UNSAFE` / `OUT_OF_SCOPE` /
+   question (JSON mode) into `LEGAL` / `LAWYER` / `GUIDE` / `UNSAFE` / `OUT_OF_SCOPE` /
    `PROMPT_INJECTION` / `SERVICE_UNAVAILABLE` (fails closed after repeated
    Gemini errors), and also returns whether it's reformat-only, a greeting,
    the detected language, and a Vietnamese translation of the question
@@ -285,7 +286,18 @@ retrieve -> fallback -> END   (no chunks found)
    books or holds money: the user confirms in the booking panel, where the
    backend checks everything again. The last tool round is called with
    function calling off, so the model always ends with an answer.
-6. **`reformat`** handles "restate/shorten/translate the previous answer"
+6. **`platform_guide`** (`GUIDE` questions — how to use LegalMateVN: sign
+   up, top up, book, cancel, review, withdraw, become a lawyer...) —
+   `PlatformGuideService` answers from the hand-written guide
+   `src/prompts/platform_guide/guide.md`, put whole into the system prompt
+   (a few KB, so no index). Status `guide`; pages are linked with their
+   site paths (`[Ví của tôi](/wallet)`) and the chat opens those in place.
+   Its numbers (cancel deadline, response times, fee, top-up/withdrawal
+   limits...) are placeholders filled from `fe-be`'s public
+   `GET /platform-settings` on every answer, so an admin's change applies at
+   once; if it can't be read, the model is told not to state a figure.
+   Update the guide whenever `fe-be`'s screens, labels or flows change.
+7. **`reformat`** handles "restate/shorten/translate the previous answer"
    without a new retrieval pass, reusing the last real assistant answer
    from `history`.
 
