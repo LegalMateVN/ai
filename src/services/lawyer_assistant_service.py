@@ -87,14 +87,14 @@ def _tool_declarations(
         types.FunctionDeclaration(
             name="search_lawyers",
             description=(
-                "Tìm luật sư đã kiểm duyệt trên LegalMate (tối đa 5 người, mặc "
+                "Tìm luật sư đã kiểm duyệt trên LegalMateVN (tối đa 5 người, mặc "
                 "định đánh giá cao nhất trước)."
             ),
             parameters_json_schema={"type": "object", "properties": search_properties},
         ),
         types.FunctionDeclaration(
             name="get_lawyer_profile",
-            description="Chi tiết một luật sư: giới thiệu và các dịch vụ kèm giá.",
+            description="Chi tiết một luật sư: giới thiệu, nơi đang công tác (kèm địa chỉ) và các dịch vụ kèm giá.",
             parameters_json_schema={
                 "type": "object",
                 "properties": {"slug": {"type": "string"}},
