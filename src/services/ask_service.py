@@ -18,6 +18,7 @@ from src.schemas.ask import (
     ChatRole,
     ChatTurn,
     Citation,
+    PracticeAreaOption,
 )
 from src.schemas.token_usage import TokenUsage
 from src.services.attachment_service import AttachmentService, ResolvedAttachment
@@ -141,6 +142,12 @@ class RAGState(TypedDict, total=False):
     # call when the question depends on conversation context (see
     # _resolve_retrieval_query).
     retrieval_query_vi: str
+    # Practice areas intent_guard may tag the question with (sent by
+    # NestJS, see AskRequest.practice_areas) and the slug it picked — see
+    # IntentClassification.practice_area. Returned with every response so
+    # the backend can suggest lawyers on no_context.
+    practice_areas: list[PracticeAreaOption]
+    practice_area: str | None
     retrieval_query: str
     reference_text: str
     citations: list[Citation]
@@ -202,6 +209,7 @@ class AskService:
         max_output_tokens: int = 2048,
         style_key: str | None = None,
         attachments: list[AttachmentInput] | None = None,
+        practice_areas: list[PracticeAreaOption] | None = None,
     ) -> AskResponse:
         history_text = self._format_history(history)
         # Start embedding early, BEFORE resolving attachments — runs in the
@@ -218,6 +226,7 @@ class AskService:
             "target_words": target_words,
             "max_output_tokens": max_output_tokens,
             "style_key": style_key,
+            "practice_areas": practice_areas or [],
             # Resolve ONCE here (download bytes from Minio + parse), not as
             # a separate node in the graph — it only ever runs once per
             # request, so there's no need for an extra node/edge just for
@@ -236,6 +245,7 @@ class AskService:
             status=AskStatus(final_state["status"]),
             token_usage=final_state.get("token_usage", TokenUsage()),
             language=final_state.get("language") or "English",
+            practice_area=final_state.get("practice_area"),
         )
 
     def ask_stream(
@@ -246,6 +256,7 @@ class AskService:
         max_output_tokens: int = 2048,
         style_key: str | None = None,
         attachments: list[AttachmentInput] | None = None,
+        practice_areas: list[PracticeAreaOption] | None = None,
     ) -> Iterator[dict]:
         """Streaming variant of ask(): reuses the exact same graph node
         methods (instead of going through StateGraph.invoke, which blocks
@@ -264,7 +275,9 @@ class AskService:
           that step can be slow (OCR-ing a scanned PDF), so we signal ahead
           of time to keep the FE from showing a blank screen while it
           waits; no other business meaning.
-        - {"type": "done", "status": "..."}: last event, with the status.
+        - {"type": "done", "status": "..."}: last event, with the status
+          (plus token_usage, language and practice_area — see
+          IntentClassification.practice_area).
         """
         history_text = self._format_history(history)
         # See the matching comment in ask() — same reason, start embedding
@@ -279,6 +292,7 @@ class AskService:
             "target_words": target_words,
             "max_output_tokens": max_output_tokens,
             "style_key": style_key,
+            "practice_areas": practice_areas or [],
         }
 
         # Merged with attachments carried over from earlier turns in this
@@ -320,6 +334,7 @@ class AskService:
                 "status": result["status"],
                 "token_usage": result["token_usage"].model_dump(),
                 "language": state.get("language") or "English",
+                "practice_area": state.get("practice_area"),
             }
             return
 
@@ -382,6 +397,7 @@ class AskService:
                     "status": status,
                     "token_usage": total_usage.model_dump(),
                     "language": state.get("language") or "English",
+                    "practice_area": state.get("practice_area"),
                 }
             return
 
@@ -398,6 +414,7 @@ class AskService:
                 "status": result["status"],
                 "token_usage": result["token_usage"].model_dump(),
                 "language": state.get("language") or "English",
+                "practice_area": state.get("practice_area"),
             }
             return
 
@@ -518,6 +535,7 @@ class AskService:
                 "status": status,
                 "token_usage": total_usage.model_dump(),
                 "language": state.get("language") or "English",
+                "practice_area": state.get("practice_area"),
             }
 
     # --- Graph construction ---------------------------------------------------
@@ -579,6 +597,7 @@ class AskService:
                 state["question"],
                 state.get("history_text", ""),
                 state.get("attachments"),
+                state.get("practice_areas"),
             )
             self._log_node(
                 "intent_guard",
@@ -586,7 +605,8 @@ class AskService:
                 f"is_reformat_only={classification.is_reformat_only} "
                 f"is_full_history_summary={classification.is_full_history_summary} "
                 f"is_greeting={classification.is_greeting} "
-                f"language={classification.language}",
+                f"language={classification.language} "
+                f"practice_area={classification.practice_area}",
             )
             usage = state.get("token_usage", TokenUsage()) + self.guard.last_usage
             return {
@@ -597,6 +617,7 @@ class AskService:
                 "language": classification.language,
                 "question_vi": classification.question_vi,
                 "retrieval_query_vi": classification.retrieval_query_vi,
+                "practice_area": classification.practice_area,
                 "token_usage": usage,
             }
 

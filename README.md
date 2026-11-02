@@ -44,7 +44,7 @@ the backend resends history (with attachments and citations) every turn.
 |---|---|
 | Answers grounded only in the admin-managed corpus; limit hallucination | ✅ system prompt + retrieval threshold + `no_context` fallback |
 | Citations with document name, Điều, Khoản, Điểm | ✅ see [Citations](#citations) |
-| Fixed reply when nothing relevant is found: *"Tôi không tìm thấy thông tin quy định về vấn đề này trong cơ sở dữ liệu. Bạn có thể tìm kiếm sự hỗ trợ trực tiếp từ các luật sư."* | 🚧 `src/prompts/messages/fallback_answer.md` still has the Phase 1 wording — update it (other languages are translated on the fly). The response `status` is `no_context`, which the FE uses to show a "find a lawyer" CTA |
+| Fixed reply when nothing relevant is found: *"Tôi không tìm thấy thông tin quy định về vấn đề này trong cơ sở dữ liệu. Bạn có thể tìm kiếm sự hỗ trợ trực tiếp từ các luật sư."* | ✅ `src/prompts/messages/fallback_answer.md` and rule #1 of `generation/system.md` (other languages are translated on the fly). The response `status` is `no_context`, plus `practice_area` — the slug the intent guard picked from `practice_areas` sent by `fe-be` — so the FE suggests lawyers in that area |
 | Users can review/continue/manage past AI conversations | ✅ handled in `fe-be` (history is resent to this service) |
 | Admin uploads/updates/deletes legal documents | ✅ `fe-be` uploads to MinIO, then calls the ingestion endpoints here |
 | Admin statistics of popular questions | 🚧 computed in `fe-be` from stored chat messages — no endpoint needed here unless clustering/labelling by LLM is wanted |
@@ -155,7 +155,7 @@ Interactive, always-accurate reference: **http://localhost:8000/docs**
 | POST | `/ingestions/documents` | ingest a document already uploaded to MinIO by the backend (`{documentId, objectKey, originalFileName?, title?}`) — runs parse → normalize → chunk → embed → store, returns chunk counts |
 | DELETE | `/ingestions/documents/{document_id}/chunks` | delete all chunks for a document (both stores) |
 | PATCH | `/ingestions/documents/{document_id}/metadata` | update the stored document title on existing chunks (e.g. after a rename) |
-| POST | `/ask` | non-streaming RAG answer (`{question, history, target_words, max_output_tokens, style_key, attachments, gemini_provider?, gemini_model?}` → `{answer, citations, status, token_usage, language}`) |
+| POST | `/ask` | non-streaming RAG answer (`{question, history, target_words, max_output_tokens, style_key, attachments, gemini_provider?, gemini_model?, practice_areas?}` → `{answer, citations, status, token_usage, language, practice_area}`) |
 | POST | `/ask/stream` | same as `/ask`, but `text/event-stream` (SSE) — see [Streaming](#streaming) |
 | POST | `/titles` | generate a short conversation title from a question+answer pair |
 | POST | `/titles/stream` | streaming variant of `/titles` |
@@ -197,7 +197,7 @@ manually so it can stream Gemini's output as it arrives. SSE event types
 - `{"type": "citations", "citations": [...]}` — sent once, **after** the
   full answer, since only then is it known which citation markers actually
   made it into the text
-- `{"type": "done", "status": ..., "token_usage": ..., "language": ...}`
+- `{"type": "done", "status": ..., "token_usage": ..., "language": ..., "practice_area": ...}`
 
 ## Ingestion pipeline
 

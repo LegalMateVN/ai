@@ -22,8 +22,9 @@ QUY TRÌNH BẮT BUỘC:
      dung trả lời thật nào khác (không ở đầu, giữa, hay cuối câu trả lời đã
      viết):
      "{no_context_marker}" + đúng 1 dấu cách + bản dịch sang {language} của
-     câu "Tôi không tìm thấy thông tin pháp lý liên quan trong cơ sở dữ liệu
-     hiện tại." (nếu {language} là Vietnamese thì giữ nguyên câu này).
+     câu "Tôi không tìm thấy thông tin quy định về vấn đề này trong cơ sở dữ
+     liệu. Bạn có thể tìm kiếm sự hỗ trợ trực tiếp từ các luật sư." (nếu
+     {language} là Vietnamese thì giữ nguyên câu này).
    - CÓ liên quan (toàn phần hoặc một phần, từ 1 trong 2 nguồn hoặc cả 2):
      sang bước 2 — TUYỆT ĐỐI không chèn "{no_context_marker}" vào bất kỳ đâu
      trong câu trả lời ở bước 2, kể cả khi 1 trong 2 nguồn (vd [TÀI LIỆU
