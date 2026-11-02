@@ -149,6 +149,17 @@ class Settings(BaseSettings):
     # behavior). Only takes effect when rerank_enabled=true.
     rerank_min_relevance_score: float = 0.0
 
+    # fe-be's NestJS backend — the lawyer assistant (step 9, see
+    # LawyerAssistantService) reads the PUBLIC lawyer endpoints from it
+    # (GET /lawyers, /lawyers/:slug, /lawyers/:slug/availability) as its
+    # tools, the same data a visitor sees. Never an authenticated call.
+    backend_api_url: str = "http://localhost:3000"
+    backend_api_timeout_seconds: float = 10.0
+    # Gemini <-> tool round trips allowed for one question before giving
+    # up — a normal question needs 1-3 (search, maybe a profile or the
+    # free times, then the answer).
+    lawyer_assistant_max_tool_rounds: int = 5
+
     # Logs each LangGraph node's real running time to a local JSONL file
     # (contains NO question/answer content) to aggregate real operational
     # metrics for reporting — see scripts/print_node_metrics.py. Doesn't

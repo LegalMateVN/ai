@@ -30,7 +30,7 @@ Scope of this repo stays narrow:
 
 | In scope here | Not here (belongs to `fe-be`) |
 |---|---|
-| RAG answering (`/ask`, `/ask/stream`), titles, attachment parsing | Accounts, roles, auth, per-user token quota |
+| RAG answering (`/ask`, `/ask/stream`), titles, attachment parsing; answering questions *about* lawyers by reading `fe-be`'s public lawyer endpoints (step 9) | Accounts, roles, auth, per-user token quota; the lawyer data itself |
 | Document ingestion, chunking, embedding, index maintenance | Lawyers, consultations, chat/calls between people |
 | Prompts, guardrails, fallback/multilingual templates | Wallet, payments, withdrawals |
 | Answer-quality evals | Storing chat history, popular-question statistics, AI settings UI |
@@ -87,6 +87,7 @@ class):
 | `POSTGRES_VECTOR_DIMENSIONS` | 768 | pgvector column width, backup chunk store |
 | `ELASTICSEARCH_URL`, `ELASTICSEARCH_INDEX` | `http://localhost:9200` / `legal_hybrid_index` | primary retrieval store (hybrid BM25 + KNN) |
 | `RERANK_ENABLED`, `COHERE_API_KEY`, `RERANK_MODEL`, `RERANK_CANDIDATE_POOL_SIZE`, `RERANK_TIMEOUT_SECONDS`, `RERANK_MIN_RELEVANCE_SCORE` | false / … | optional Cohere reranking pass over retrieved chunks; `COHERE_API_KEY` only required when enabled |
+| `BACKEND_API_URL`, `BACKEND_API_TIMEOUT_SECONDS`, `LAWYER_ASSISTANT_MAX_TOOL_ROUNDS` | `http://localhost:3000` / 10 / 5 | `fe-be` backend whose **public** lawyer endpoints the lawyer assistant calls as tools (no auth header is ever sent); Docker overrides it to `http://legalai_backend:3000` |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET`, `MINIO_SECURE` | localhost:9000 / minioadmin / minioadmin123 / legal-documents / false | **same MinIO bucket `fe-be` uploads to** — this service reads document bytes by `object_key`, it's never sent file contents over HTTP |
 | `DEFAULT_GEMINI_MODEL` | `gemini-3.8-flash` | fallback only, same override pattern as `DEFAULT_GEMINI_PROVIDER` |
 | `GENERATION_TEMPERATURE` | 0.3 | main answer-generation call |
@@ -155,7 +156,7 @@ Interactive, always-accurate reference: **http://localhost:8000/docs**
 | POST | `/ingestions/documents` | ingest a document already uploaded to MinIO by the backend (`{documentId, objectKey, originalFileName?, title?}`) — runs parse → normalize → chunk → embed → store, returns chunk counts |
 | DELETE | `/ingestions/documents/{document_id}/chunks` | delete all chunks for a document (both stores) |
 | PATCH | `/ingestions/documents/{document_id}/metadata` | update the stored document title on existing chunks (e.g. after a rename) |
-| POST | `/ask` | non-streaming RAG answer (`{question, history, target_words, max_output_tokens, style_key, attachments, gemini_provider?, gemini_model?, practice_areas?}` → `{answer, citations, status, token_usage, language, practice_area}`) |
+| POST | `/ask` | non-streaming RAG answer (`{question, history, target_words, max_output_tokens, style_key, attachments, gemini_provider?, gemini_model?, practice_areas?}` → `{answer, citations, status, token_usage, language, practice_area, lawyers}`) |
 | POST | `/ask/stream` | same as `/ask`, but `text/event-stream` (SSE) — see [Streaming](#streaming) |
 | POST | `/titles` | generate a short conversation title from a question+answer pair |
 | POST | `/titles/stream` | streaming variant of `/titles` |
@@ -197,7 +198,7 @@ manually so it can stream Gemini's output as it arrives. SSE event types
 - `{"type": "citations", "citations": [...]}` — sent once, **after** the
   full answer, since only then is it known which citation markers actually
   made it into the text
-- `{"type": "done", "status": ..., "token_usage": ..., "language": ..., "practice_area": ...}`
+- `{"type": "done", "status": ..., "token_usage": ..., "language": ..., "practice_area": ..., "lawyers": [...]}` (`lawyers` only after a lawyer question)
 
 ## Ingestion pipeline
 
@@ -241,6 +242,7 @@ re-run the script if you suspect it's gone stale).
 ```
 START -> intent_guard -> retrieve -> generate -> END
                        -> reformat -> END
+                       -> lawyer_lookup -> END
                        -> safety_fallback / out_of_scope_fallback /
                           security_fallback / service_unavailable_fallback -> END
 retrieve -> fallback -> END   (no chunks found)
@@ -248,7 +250,7 @@ retrieve -> fallback -> END   (no chunks found)
 
 1. **`intent_guard`** — a keyword blocklist catches obvious prompt-injection
    attempts without calling the LLM; otherwise Gemini classifies the
-   question (JSON mode) into `LEGAL` / `UNSAFE` / `OUT_OF_SCOPE` /
+   question (JSON mode) into `LEGAL` / `LAWYER` / `UNSAFE` / `OUT_OF_SCOPE` /
    `PROMPT_INJECTION` / `SERVICE_UNAVAILABLE` (fails closed after repeated
    Gemini errors), and also returns whether it's reformat-only, a greeting,
    the detected language, and a Vietnamese translation of the question
@@ -264,7 +266,18 @@ retrieve -> fallback -> END   (no chunks found)
 4. **Fallback nodes** return fixed, pre-written multilingual templates
    (`src/prompts/messages/`) instead of a fresh generation call — translated
    on the fly if the detected language isn't Vietnamese.
-5. **`reformat`** handles "restate/shorten/translate the previous answer"
+5. **`lawyer_lookup`** (`LAWYER` questions — "who practises land law in
+   Hà Nội", "who is available now", "is LS X free on Thursday") —
+   `LawyerAssistantService` runs Gemini function calling over three tools
+   (`search_lawyers`, `get_lawyer_profile`, `get_free_times`) backed by
+   `fe-be`'s public `GET /lawyers`, `/lawyers/:slug`,
+   `/lawyers/:slug/availability` (`LawyerDirectoryClient`). Data is fetched
+   live per question, never pre-loaded into the prompt; practice areas and
+   provinces are tool-schema enums so filters always match. Status
+   `lawyer_info`, plus `lawyers` = slugs of the lawyers the answer names
+   (the chat shows a card for each). Free start times follow the same rule
+   as `fe-be`'s booking panel (`frontend/lib/booking-slots.ts`).
+6. **`reformat`** handles "restate/shorten/translate the previous answer"
    without a new retrieval pass, reusing the last real assistant answer
    from `history`.
 

@@ -124,3 +124,14 @@ def test_rule_based_injection_block_has_no_practice_area(dummy_settings_env):
 
     assert result.intent == AskIntent.PROMPT_INJECTION
     assert result.practice_area is None
+
+
+def test_lawyer_question_is_labelled_and_keeps_its_practice_area(dummy_settings_env):
+    service = _guard_returning(AskIntent.LAWYER, "dat-dai")
+
+    result = service.classify(
+        "luật sư đất đai nào giỏi ở Hà Nội", "", None, PRACTICE_AREAS
+    )
+
+    assert result.intent == AskIntent.LAWYER
+    assert result.practice_area == "dat-dai"

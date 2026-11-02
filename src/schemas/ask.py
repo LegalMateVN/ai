@@ -98,6 +98,10 @@ class PracticeAreaOption(BaseModel):
 
 class AskIntent(StrEnum):
     LEGAL = "LEGAL"
+    # A question about the platform's lawyers (who practises X, who is
+    # online, free times, prices...) — answered from live data by
+    # LawyerAssistantService instead of the legal corpus (step 9).
+    LAWYER = "LAWYER"
     UNSAFE = "UNSAFE"
     OUT_OF_SCOPE = "OUT_OF_SCOPE"
     PROMPT_INJECTION = "PROMPT_INJECTION"
@@ -111,6 +115,9 @@ class AskIntent(StrEnum):
 class AskStatus(StrEnum):
     ANSWERED = "answered"
     NO_CONTEXT = "no_context"
+    # Answered by LawyerAssistantService from live lawyer data (see
+    # AskIntent.LAWYER) — AskResponse.lawyers lists the lawyers it named.
+    LAWYER_INFO = "lawyer_info"
     UNSAFE = "unsafe"
     OUT_OF_SCOPE = "out_of_scope"
     PROMPT_INJECTION = "prompt_injection"
@@ -186,3 +193,6 @@ class AskResponse(BaseModel):
     # question belongs to, or None when it isn't a legal question / matches
     # none of them — see IntentClassification.practice_area.
     practice_area: str | None = None
+    # Slugs of the lawyers a lawyer_info answer names, in order — the chat
+    # shows a card for each. Empty for every other status.
+    lawyers: list[str] = []
