@@ -170,3 +170,61 @@ def test_free_times_for_a_day_without_any(dummy_settings_env):
     assert result["service_id"] == 7
     assert result["free_times_vietnam"] == {"2026-11-05": []}
     assert result["days_with_free_times"] == ["2026-11-03"]
+
+
+def _book(**overrides):
+    args = {
+        "slug": "tuan",
+        "service_id": 6,
+        "mode": "scheduled",
+        "problem_description": "  Hàng xóm xây tường lấn sang đất nhà tôi.  ",
+        "date": "2026-11-03",
+        "time": "09:30",
+        "now": NOW,
+    }
+    args.update(overrides)
+    return _client([]).prepare_booking(**args)
+
+
+def test_prepare_booking_returns_a_draft_starting_in_utc(dummy_settings_env):
+    draft = _book()
+
+    assert draft == {
+        "lawyer_slug": "tuan",
+        "lawyer_name": "Nguyễn Minh Tuấn",
+        "service_id": 6,
+        "service_name": "Hỏi nhanh",
+        "channel": "chat",
+        "duration_minutes": 30,
+        "price": 280000,
+        "mode": "scheduled",
+        "start_at": "2026-11-03T02:30:00.000Z",
+        "problem_description": "Hàng xóm xây tường lấn sang đất nhà tôi.",
+    }
+
+
+def test_prepare_booking_refuses_a_taken_time_and_offers_that_day(dummy_settings_env):
+    # The 60-minute service no longer fits at 09:30 (the window ends 10:00).
+    result = _book(service_id=7, time="09:30")
+
+    assert result == {
+        "error": "Giờ này không còn trống cho dịch vụ đã chọn.",
+        "free_times_that_day": ["09:00"],
+    }
+
+
+def test_prepare_booking_needs_a_date_and_time_when_scheduled(dummy_settings_env):
+    assert "error" in _book(date=None, time=None)
+
+
+def test_prepare_booking_instant_needs_an_instant_service(dummy_settings_env):
+    assert _book(service_id=7, mode="instant")["error"].startswith("Dịch vụ này")
+    draft = _book(mode="instant", date=None, time=None)
+    assert draft["mode"] == "instant"
+    assert draft["start_at"] is None
+
+
+def test_prepare_booking_refuses_an_unknown_service_or_empty_problem(dummy_settings_env):
+    unknown = _book(service_id=99)
+    assert [s["service_id"] for s in unknown["services"]] == [7, 6]
+    assert "error" in _book(problem_description="   ")

@@ -179,6 +179,24 @@ class AskRequest(BaseModel):
     practice_areas: list[PracticeAreaOption] = []
 
 
+class BookingDraft(BaseModel):
+    # A booking the lawyer assistant filled in from the conversation and
+    # checked against the live data (LawyerDirectoryClient.prepare_booking)
+    # — the chat turns it into a pre-filled booking form (step 9c). Never
+    # a booking: the user still confirms it in fe-be's booking panel.
+    lawyer_slug: str
+    lawyer_name: str
+    service_id: int
+    service_name: str
+    channel: str
+    duration_minutes: int
+    price: int
+    mode: str  # "scheduled" | "instant"
+    # UTC ISO start of a scheduled booking; None for an instant one.
+    start_at: str | None = None
+    problem_description: str
+
+
 class AskResponse(BaseModel):
     answer: str
     citations: list[Citation] = []
@@ -196,3 +214,6 @@ class AskResponse(BaseModel):
     # Slugs of the lawyers a lawyer_info answer names, in order — the chat
     # shows a card for each. Empty for every other status.
     lawyers: list[str] = []
+    # The booking a lawyer_info answer pre-filled, if the user asked to book
+    # — see BookingDraft. None for every other answer.
+    booking: BookingDraft | None = None
