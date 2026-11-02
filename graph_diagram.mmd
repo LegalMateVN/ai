@@ -10,23 +10,29 @@ graph TD;
 	generate(generate)
 	reformat(reformat)
 	fallback(fallback)
+	lawyer_lookup(lawyer_lookup)
+	platform_guide(platform_guide)
 	safety_fallback(safety_fallback)
 	out_of_scope_fallback(out_of_scope_fallback)
 	security_fallback(security_fallback)
 	service_unavailable_fallback(service_unavailable_fallback)
 	__end__([<p>__end__</p>]):::last
 	__start__ --> intent_guard;
-	intent_guard -. &nbsp;out of scope&nbsp; .-> out_of_scope_fallback;
-	intent_guard -. &nbsp;reformat request&nbsp; .-> reformat;
-	intent_guard -. &nbsp;valid&nbsp; .-> retrieve;
-	intent_guard -. &nbsp;unsafe&nbsp; .-> safety_fallback;
-	intent_guard -. &nbsp;attack detected&nbsp; .-> security_fallback;
-	intent_guard -. &nbsp;system error&nbsp; .-> service_unavailable_fallback;
-	retrieve -. &nbsp;no data found&nbsp; .-> fallback;
-	retrieve -. &nbsp;data found&nbsp; .-> generate;
+	intent_guard -. &nbsp;luat_su&nbsp; .-> lawyer_lookup;
+	intent_guard -. &nbsp;ngoai_pham_vi&nbsp; .-> out_of_scope_fallback;
+	intent_guard -. &nbsp;huong_dan&nbsp; .-> platform_guide;
+	intent_guard -. &nbsp;dinh_dang_lai&nbsp; .-> reformat;
+	intent_guard -. &nbsp;hop_le&nbsp; .-> retrieve;
+	intent_guard -. &nbsp;khong_an_toan&nbsp; .-> safety_fallback;
+	intent_guard -. &nbsp;tan_cong_he_thong&nbsp; .-> security_fallback;
+	intent_guard -. &nbsp;loi_he_thong&nbsp; .-> service_unavailable_fallback;
+	retrieve -. &nbsp;khong_co_du_lieu&nbsp; .-> fallback;
+	retrieve -. &nbsp;co_du_lieu&nbsp; .-> generate;
 	fallback --> __end__;
 	generate --> __end__;
+	lawyer_lookup --> __end__;
 	out_of_scope_fallback --> __end__;
+	platform_guide --> __end__;
 	reformat --> __end__;
 	safety_fallback --> __end__;
 	security_fallback --> __end__;
