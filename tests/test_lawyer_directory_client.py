@@ -71,6 +71,32 @@ PROFILE = {
     "availabilityStatus": "available_now",
     "priceFrom": 280000,
     "barAssociation": "Đoàn LS TP.HCM",
+    "experiences": [
+        {
+            "type": "work",
+            "title": "Luật sư điều hành",
+            "organization": "VP Minh Tuấn",
+            "address": "45 Nguyễn Thị Minh Khai, Quận 1, TP. Hồ Chí Minh",
+            "fromDate": "2010-01-01",
+            "toDate": None,
+        },
+        {
+            "type": "work",
+            "title": "Chuyên viên pháp lý",
+            "organization": "Công ty cũ",
+            "address": None,
+            "fromDate": "2006-01-01",
+            "toDate": "2009-12-31",
+        },
+        {
+            "type": "education",
+            "title": "Cử nhân Luật",
+            "organization": "ĐH Luật TP.HCM",
+            "address": None,
+            "fromDate": None,
+            "toDate": None,
+        },
+    ],
     "isAcceptingRequests": True,
     "services": [
         {
@@ -152,6 +178,13 @@ def test_profile_lists_services_and_trims_the_bio(dummy_settings_env):
     assert len(profile["bio"]) == 301
     assert [s["service_id"] for s in profile["services"]] == [7, 6]
     assert profile["services"][1]["channel"] == "chat"
+    assert profile["current_workplaces"] == [
+        {
+            "position": "Luật sư điều hành",
+            "organization": "VP Minh Tuấn",
+            "address": "45 Nguyễn Thị Minh Khai, Quận 1, TP. Hồ Chí Minh",
+        }
+    ]
 
 
 def test_free_times_default_to_the_shortest_service_in_vietnam_time(dummy_settings_env):
