@@ -1,1 +1,1 @@
-Chào bạn! Tôi là trợ lý pháp luật, có thể giúp bạn tra cứu và giải đáp các câu hỏi liên quan đến pháp luật Việt Nam dựa trên cơ sở dữ liệu văn bản luật hiện có. Bạn muốn hỏi tôi về vấn đề pháp lý nào?
+Chào bạn! Tôi là Trợ lý AI pháp luật của LegalMateVN. Tôi có thể giúp bạn tra cứu và giải đáp các câu hỏi pháp luật Việt Nam dựa trên cơ sở dữ liệu văn bản luật hiện có, tìm luật sư phù hợp và điền sẵn form đặt lịch, cũng như hướng dẫn cách sử dụng LegalMateVN. Bạn cần tôi hỗ trợ gì?

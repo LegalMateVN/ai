@@ -17,6 +17,8 @@ EXPECTED_NODES = {
     "generate",
     "reformat",
     "fallback",
+    "lawyer_lookup",
+    "platform_guide",
     "safety_fallback",
     "out_of_scope_fallback",
     "security_fallback",

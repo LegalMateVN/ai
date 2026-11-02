@@ -1,6 +1,6 @@
-# LegalMate AI — AI Service
+# LegalMateVN AI — AI Service
 
-FastAPI service that powers the **AI Legal Assistant** of LegalMate. It
+FastAPI service that powers the **AI Legal Assistant** of LegalMateVN. It
 answers legal questions over a Vietnamese legal corpus using a LangGraph RAG
 pipeline (Gemini for embeddings/generation, hybrid BM25+vector search on
 Elasticsearch, optional Cohere reranking), and ingests raw legal documents
@@ -18,9 +18,9 @@ For the deeper background/diagrams, see [`ai-service-architecture.md`](ai-servic
 noted inline). This README is the practical "get it running and call it"
 reference, plus the conventions to follow when changing it.
 
-## Role in LegalMate
+## Role in LegalMateVN
 
-LegalMate is a platform connecting users with verified lawyers (hiring,
+LegalMateVN is a platform connecting users with verified lawyers (hiring,
 realtime chat/calls, wallet & payments) plus this AI assistant. Phase 1 (the
 chatbot) is done; Phase 2 builds the marketplace — **all of which lives in
 `fe-be`**, see [`../fe-be/README.md`](../fe-be/README.md) for the full
@@ -30,7 +30,7 @@ Scope of this repo stays narrow:
 
 | In scope here | Not here (belongs to `fe-be`) |
 |---|---|
-| RAG answering (`/ask`, `/ask/stream`), titles, attachment parsing | Accounts, roles, auth, per-user token quota |
+| RAG answering (`/ask`, `/ask/stream`), titles, attachment parsing; answering questions *about* lawyers by reading `fe-be`'s public lawyer endpoints (step 9) | Accounts, roles, auth, per-user token quota; the lawyer data itself |
 | Document ingestion, chunking, embedding, index maintenance | Lawyers, consultations, chat/calls between people |
 | Prompts, guardrails, fallback/multilingual templates | Wallet, payments, withdrawals |
 | Answer-quality evals | Storing chat history, popular-question statistics, AI settings UI |
@@ -44,7 +44,7 @@ the backend resends history (with attachments and citations) every turn.
 |---|---|
 | Answers grounded only in the admin-managed corpus; limit hallucination | ✅ system prompt + retrieval threshold + `no_context` fallback |
 | Citations with document name, Điều, Khoản, Điểm | ✅ see [Citations](#citations) |
-| Fixed reply when nothing relevant is found: *"Tôi không tìm thấy thông tin quy định về vấn đề này trong cơ sở dữ liệu. Bạn có thể tìm kiếm sự hỗ trợ trực tiếp từ các luật sư."* | 🚧 `src/prompts/messages/fallback_answer.md` still has the Phase 1 wording — update it (other languages are translated on the fly). The response `status` is `no_context`, which the FE uses to show a "find a lawyer" CTA |
+| Fixed reply when nothing relevant is found: *"Tôi không tìm thấy thông tin quy định về vấn đề này trong cơ sở dữ liệu. Bạn có thể tìm kiếm sự hỗ trợ trực tiếp từ các luật sư."* | ✅ `src/prompts/messages/fallback_answer.md` and rule #1 of `generation/system.md` (other languages are translated on the fly). The response `status` is `no_context`, plus `practice_area` — the slug the intent guard picked from `practice_areas` sent by `fe-be` — so the FE suggests lawyers in that area |
 | Users can review/continue/manage past AI conversations | ✅ handled in `fe-be` (history is resent to this service) |
 | Admin uploads/updates/deletes legal documents | ✅ `fe-be` uploads to MinIO, then calls the ingestion endpoints here |
 | Admin statistics of popular questions | 🚧 computed in `fe-be` from stored chat messages — no endpoint needed here unless clustering/labelling by LLM is wanted |
@@ -71,7 +71,7 @@ class):
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `APP_NAME`, `APP_ENV` | "LegalMate AI Service" / "development" | reported by `GET /health` |
+| `APP_NAME`, `APP_ENV` | "LegalMateVN AI Service" / "development" | reported by `GET /health` |
 | `APP_HOST`, `APP_PORT` | localhost / 8000 | informational only — the actual bind host/port comes from the `uvicorn` command/Dockerfile `CMD` |
 | `OCR_LANG` | `vie+eng` | Tesseract language packs used for OCR |
 | `PDF_TEXT_MIN_CHARS` | 20 | below this many extracted chars, a PDF page is treated as scanned/image-only and OCR'd |
@@ -87,6 +87,7 @@ class):
 | `POSTGRES_VECTOR_DIMENSIONS` | 768 | pgvector column width, backup chunk store |
 | `ELASTICSEARCH_URL`, `ELASTICSEARCH_INDEX` | `http://localhost:9200` / `legal_hybrid_index` | primary retrieval store (hybrid BM25 + KNN) |
 | `RERANK_ENABLED`, `COHERE_API_KEY`, `RERANK_MODEL`, `RERANK_CANDIDATE_POOL_SIZE`, `RERANK_TIMEOUT_SECONDS`, `RERANK_MIN_RELEVANCE_SCORE` | false / … | optional Cohere reranking pass over retrieved chunks; `COHERE_API_KEY` only required when enabled |
+| `BACKEND_API_URL`, `BACKEND_API_TIMEOUT_SECONDS`, `LAWYER_ASSISTANT_MAX_TOOL_ROUNDS` | `http://localhost:3000` / 10 / 7 | `fe-be` backend whose **public** lawyer endpoints the lawyer assistant calls as tools (no auth header is ever sent); Docker overrides it to `http://legalai_backend:3000` |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET`, `MINIO_SECURE` | localhost:9000 / minioadmin / minioadmin123 / legal-documents / false | **same MinIO bucket `fe-be` uploads to** — this service reads document bytes by `object_key`, it's never sent file contents over HTTP |
 | `DEFAULT_GEMINI_MODEL` | `gemini-3.8-flash` | fallback only, same override pattern as `DEFAULT_GEMINI_PROVIDER` |
 | `GENERATION_TEMPERATURE` | 0.3 | main answer-generation call |
@@ -155,7 +156,7 @@ Interactive, always-accurate reference: **http://localhost:8000/docs**
 | POST | `/ingestions/documents` | ingest a document already uploaded to MinIO by the backend (`{documentId, objectKey, originalFileName?, title?}`) — runs parse → normalize → chunk → embed → store, returns chunk counts |
 | DELETE | `/ingestions/documents/{document_id}/chunks` | delete all chunks for a document (both stores) |
 | PATCH | `/ingestions/documents/{document_id}/metadata` | update the stored document title on existing chunks (e.g. after a rename) |
-| POST | `/ask` | non-streaming RAG answer (`{question, history, target_words, max_output_tokens, style_key, attachments, gemini_provider?, gemini_model?}` → `{answer, citations, status, token_usage, language}`) |
+| POST | `/ask` | non-streaming RAG answer (`{question, history, target_words, max_output_tokens, style_key, attachments, gemini_provider?, gemini_model?, practice_areas?}` → `{answer, citations, status, token_usage, language, practice_area, lawyers, booking}`) |
 | POST | `/ask/stream` | same as `/ask`, but `text/event-stream` (SSE) — see [Streaming](#streaming) |
 | POST | `/titles` | generate a short conversation title from a question+answer pair |
 | POST | `/titles/stream` | streaming variant of `/titles` |
@@ -197,7 +198,7 @@ manually so it can stream Gemini's output as it arrives. SSE event types
 - `{"type": "citations", "citations": [...]}` — sent once, **after** the
   full answer, since only then is it known which citation markers actually
   made it into the text
-- `{"type": "done", "status": ..., "token_usage": ..., "language": ...}`
+- `{"type": "done", "status": ..., "token_usage": ..., "language": ..., "practice_area": ..., "lawyers": [...], "booking": {...}|null}` (`lawyers`/`booking` only after a lawyer question)
 
 ## Ingestion pipeline
 
@@ -241,6 +242,8 @@ re-run the script if you suspect it's gone stale).
 ```
 START -> intent_guard -> retrieve -> generate -> END
                        -> reformat -> END
+                       -> lawyer_lookup -> END
+                       -> platform_guide -> END
                        -> safety_fallback / out_of_scope_fallback /
                           security_fallback / service_unavailable_fallback -> END
 retrieve -> fallback -> END   (no chunks found)
@@ -248,7 +251,7 @@ retrieve -> fallback -> END   (no chunks found)
 
 1. **`intent_guard`** — a keyword blocklist catches obvious prompt-injection
    attempts without calling the LLM; otherwise Gemini classifies the
-   question (JSON mode) into `LEGAL` / `UNSAFE` / `OUT_OF_SCOPE` /
+   question (JSON mode) into `LEGAL` / `LAWYER` / `GUIDE` / `UNSAFE` / `OUT_OF_SCOPE` /
    `PROMPT_INJECTION` / `SERVICE_UNAVAILABLE` (fails closed after repeated
    Gemini errors), and also returns whether it's reformat-only, a greeting,
    the detected language, and a Vietnamese translation of the question
@@ -264,7 +267,37 @@ retrieve -> fallback -> END   (no chunks found)
 4. **Fallback nodes** return fixed, pre-written multilingual templates
    (`src/prompts/messages/`) instead of a fresh generation call — translated
    on the fly if the detected language isn't Vietnamese.
-5. **`reformat`** handles "restate/shorten/translate the previous answer"
+5. **`lawyer_lookup`** (`LAWYER` questions — "who practises land law in
+   Hà Nội", "who is available now", "is LS X free on Thursday") —
+   `LawyerAssistantService` runs Gemini function calling over four tools
+   (`search_lawyers`, `get_lawyer_profile`, `get_free_times`,
+   `prepare_booking`) backed by
+   `fe-be`'s public `GET /lawyers`, `/lawyers/:slug`,
+   `/lawyers/:slug/availability` (`LawyerDirectoryClient`). Data is fetched
+   live per question, never pre-loaded into the prompt; practice areas and
+   provinces are tool-schema enums so filters always match. Status
+   `lawyer_info`, plus `lawyers` = slugs of the lawyers the answer names
+   (the chat shows a card for each). Free start times follow the same rule
+   as `fe-be`'s booking panel (`frontend/lib/booking-slots.ts`). When the
+   user asks to book, `prepare_booking` checks the service, the free time
+   (or that the lawyer is available now) and the problem description the
+   model wrote from the conversation, and returns `booking` — a
+   `BookingDraft` the chat turns into a pre-filled booking form. It never
+   books or holds money: the user confirms in the booking panel, where the
+   backend checks everything again. The last tool round is called with
+   function calling off, so the model always ends with an answer.
+6. **`platform_guide`** (`GUIDE` questions — how to use LegalMateVN: sign
+   up, top up, book, cancel, review, withdraw, become a lawyer...) —
+   `PlatformGuideService` answers from the hand-written guide
+   `src/prompts/platform_guide/guide.md`, put whole into the system prompt
+   (a few KB, so no index). Status `guide`; pages are linked with their
+   site paths (`[Ví của tôi](/wallet)`) and the chat opens those in place.
+   Its numbers (cancel deadline, response times, fee, top-up/withdrawal
+   limits...) are placeholders filled from `fe-be`'s public
+   `GET /platform-settings` on every answer, so an admin's change applies at
+   once; if it can't be read, the model is told not to state a figure.
+   Update the guide whenever `fe-be`'s screens, labels or flows change.
+7. **`reformat`** handles "restate/shorten/translate the previous answer"
    without a new retrieval pass, reusing the last real assistant answer
    from `history`.
 

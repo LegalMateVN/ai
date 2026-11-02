@@ -6,7 +6,7 @@ from src.core.gemini_provider import GeminiProvider
 
 
 class Settings(BaseSettings):
-    app_name: str = "LegalMate AI Service"
+    app_name: str = "LegalMateVN AI Service"
     app_env: str = "development"
     app_host: str = "localhost"
     app_port: int = 8000
@@ -148,6 +148,17 @@ class Settings(BaseSettings):
     # after reranking — defaults to 0.0 (no filtering, preserves old
     # behavior). Only takes effect when rerank_enabled=true.
     rerank_min_relevance_score: float = 0.0
+
+    # fe-be's NestJS backend — the lawyer assistant (step 9, see
+    # LawyerAssistantService) reads the PUBLIC lawyer endpoints from it
+    # (GET /lawyers, /lawyers/:slug, /lawyers/:slug/availability) as its
+    # tools, the same data a visitor sees. Never an authenticated call.
+    backend_api_url: str = "http://localhost:3000"
+    backend_api_timeout_seconds: float = 10.0
+    # Gemini calls allowed for one question, the last one without tools
+    # (it must answer) — a lookup needs 2-3, a booking 5-6 (search,
+    # profile, free times, prepare_booking, then the answer).
+    lawyer_assistant_max_tool_rounds: int = 7
 
     # Logs each LangGraph node's real running time to a local JSONL file
     # (contains NO question/answer content) to aggregate real operational

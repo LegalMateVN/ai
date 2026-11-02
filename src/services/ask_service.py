@@ -15,9 +15,11 @@ from src.schemas.ask import (
     AskResponse,
     AskStatus,
     AttachmentInput,
+    BookingDraft,
     ChatRole,
     ChatTurn,
     Citation,
+    PracticeAreaOption,
 )
 from src.schemas.token_usage import TokenUsage
 from src.services.attachment_service import AttachmentService, ResolvedAttachment
@@ -32,6 +34,8 @@ from src.services.generation_service import (
 )
 from src.services.intent_guard_service import IntentGuardService
 from src.services.language_detection import detect_language_offline
+from src.services.lawyer_assistant_service import LawyerAssistantService
+from src.services.platform_guide_service import PlatformGuideService
 from src.services.node_metrics_service import NodeMetricsRecorder
 from src.services.reranker_service import RerankerService
 
@@ -141,6 +145,16 @@ class RAGState(TypedDict, total=False):
     # call when the question depends on conversation context (see
     # _resolve_retrieval_query).
     retrieval_query_vi: str
+    # Practice areas intent_guard may tag the question with (sent by
+    # NestJS, see AskRequest.practice_areas) and the slug it picked — see
+    # IntentClassification.practice_area. Returned with every response so
+    # the backend can suggest lawyers on no_context.
+    practice_areas: list[PracticeAreaOption]
+    practice_area: str | None
+    # Slugs of the lawyers a lawyer_lookup answer names and the booking it
+    # pre-filled — see LawyerAnswer.lawyers / LawyerAnswer.booking.
+    lawyers: list[str]
+    booking: BookingDraft | None
     retrieval_query: str
     reference_text: str
     citations: list[Citation]
@@ -152,8 +166,9 @@ class RAGState(TypedDict, total=False):
 class AskService:
     """LangGraph RAG workflow for legal Q&A.
 
-    START -> intent_guard -> (retrieve | safety_fallback | out_of_scope_fallback
-    | security_fallback) -> retrieve branches further into (generate | fallback) -> END.
+    START -> intent_guard -> (retrieve | lawyer_lookup | platform_guide
+    | safety_fallback | out_of_scope_fallback | security_fallback) -> retrieve branches further
+    into (generate | fallback) -> END.
     """
 
     def __init__(
@@ -176,6 +191,12 @@ class AskService:
         # picks for AI Studio/Vertex AI.
         self.embedder = EmbeddingService(provider)
         self.generator = GenerationService(provider, model)
+        # Questions about the platform's lawyers (AskIntent.LAWYER) — same
+        # admin-chosen model as the legal answers.
+        self.lawyer_assistant = LawyerAssistantService(provider, model)
+        # How to use LegalMateVN (AskIntent.GUIDE) — answered from the
+        # hand-written guide, same model.
+        self.platform_guide = PlatformGuideService(provider, model)
         self.attachment_service = AttachmentService()
         self.es_store = ElasticsearchChunkStore()
         self.reranker = RerankerService()
@@ -202,6 +223,7 @@ class AskService:
         max_output_tokens: int = 2048,
         style_key: str | None = None,
         attachments: list[AttachmentInput] | None = None,
+        practice_areas: list[PracticeAreaOption] | None = None,
     ) -> AskResponse:
         history_text = self._format_history(history)
         # Start embedding early, BEFORE resolving attachments — runs in the
@@ -218,6 +240,7 @@ class AskService:
             "target_words": target_words,
             "max_output_tokens": max_output_tokens,
             "style_key": style_key,
+            "practice_areas": practice_areas or [],
             # Resolve ONCE here (download bytes from Minio + parse), not as
             # a separate node in the graph — it only ever runs once per
             # request, so there's no need for an extra node/edge just for
@@ -236,6 +259,9 @@ class AskService:
             status=AskStatus(final_state["status"]),
             token_usage=final_state.get("token_usage", TokenUsage()),
             language=final_state.get("language") or "English",
+            practice_area=final_state.get("practice_area"),
+            lawyers=final_state.get("lawyers", []),
+            booking=final_state.get("booking"),
         )
 
     def ask_stream(
@@ -246,6 +272,7 @@ class AskService:
         max_output_tokens: int = 2048,
         style_key: str | None = None,
         attachments: list[AttachmentInput] | None = None,
+        practice_areas: list[PracticeAreaOption] | None = None,
     ) -> Iterator[dict]:
         """Streaming variant of ask(): reuses the exact same graph node
         methods (instead of going through StateGraph.invoke, which blocks
@@ -264,7 +291,11 @@ class AskService:
           that step can be slow (OCR-ing a scanned PDF), so we signal ahead
           of time to keep the FE from showing a blank screen while it
           waits; no other business meaning.
-        - {"type": "done", "status": "..."}: last event, with the status.
+        - {"type": "done", "status": "..."}: last event, with the status
+          (plus token_usage, language and practice_area — see
+          IntentClassification.practice_area — and, after a lawyer_lookup,
+          the named lawyers' slugs in "lawyers" and the pre-filled booking,
+          if any, in "booking").
         """
         history_text = self._format_history(history)
         # See the matching comment in ask() — same reason, start embedding
@@ -279,6 +310,7 @@ class AskService:
             "target_words": target_words,
             "max_output_tokens": max_output_tokens,
             "style_key": style_key,
+            "practice_areas": practice_areas or [],
         }
 
         # Merged with attachments carried over from earlier turns in this
@@ -305,7 +337,13 @@ class AskService:
         intent_route = self._route_intent(state)
 
         if intent_route not in ("hop_le", "dinh_dang_lai"):
+            if intent_route == "luat_su":
+                # The tool round trips take a few seconds before any text
+                # exists — same placeholder idea as reading attachments.
+                yield {"type": "status", "text": "Đang tìm luật sư..."}
             fallback_node = {
+                "luat_su": self._lawyer_lookup_node,
+                "huong_dan": self._platform_guide_node,
                 "khong_an_toan": self._safety_fallback_node,
                 "ngoai_pham_vi": self._out_of_scope_fallback_node,
                 "tan_cong_he_thong": self._security_fallback_node,
@@ -320,6 +358,11 @@ class AskService:
                 "status": result["status"],
                 "token_usage": result["token_usage"].model_dump(),
                 "language": state.get("language") or "English",
+                "practice_area": state.get("practice_area"),
+                "lawyers": result.get("lawyers", []),
+                "booking": (
+                    result["booking"].model_dump() if result.get("booking") else None
+                ),
             }
             return
 
@@ -382,6 +425,7 @@ class AskService:
                     "status": status,
                     "token_usage": total_usage.model_dump(),
                     "language": state.get("language") or "English",
+                    "practice_area": state.get("practice_area"),
                 }
             return
 
@@ -398,6 +442,7 @@ class AskService:
                 "status": result["status"],
                 "token_usage": result["token_usage"].model_dump(),
                 "language": state.get("language") or "English",
+                "practice_area": state.get("practice_area"),
             }
             return
 
@@ -518,6 +563,7 @@ class AskService:
                 "status": status,
                 "token_usage": total_usage.model_dump(),
                 "language": state.get("language") or "English",
+                "practice_area": state.get("practice_area"),
             }
 
     # --- Graph construction ---------------------------------------------------
@@ -530,6 +576,8 @@ class AskService:
         workflow.add_node("generate", self._generate_node)
         workflow.add_node("reformat", self._reformat_node)
         workflow.add_node("fallback", self._fallback_node)
+        workflow.add_node("lawyer_lookup", self._lawyer_lookup_node)
+        workflow.add_node("platform_guide", self._platform_guide_node)
         workflow.add_node("safety_fallback", self._safety_fallback_node)
         workflow.add_node("out_of_scope_fallback", self._out_of_scope_fallback_node)
         workflow.add_node("security_fallback", self._security_fallback_node)
@@ -545,6 +593,8 @@ class AskService:
             {
                 "hop_le": "retrieve",
                 "dinh_dang_lai": "reformat",
+                "luat_su": "lawyer_lookup",
+                "huong_dan": "platform_guide",
                 "khong_an_toan": "safety_fallback",
                 "ngoai_pham_vi": "out_of_scope_fallback",
                 "tan_cong_he_thong": "security_fallback",
@@ -564,6 +614,8 @@ class AskService:
         workflow.add_edge("generate", END)
         workflow.add_edge("reformat", END)
         workflow.add_edge("fallback", END)
+        workflow.add_edge("lawyer_lookup", END)
+        workflow.add_edge("platform_guide", END)
         workflow.add_edge("safety_fallback", END)
         workflow.add_edge("out_of_scope_fallback", END)
         workflow.add_edge("security_fallback", END)
@@ -579,6 +631,7 @@ class AskService:
                 state["question"],
                 state.get("history_text", ""),
                 state.get("attachments"),
+                state.get("practice_areas"),
             )
             self._log_node(
                 "intent_guard",
@@ -586,7 +639,8 @@ class AskService:
                 f"is_reformat_only={classification.is_reformat_only} "
                 f"is_full_history_summary={classification.is_full_history_summary} "
                 f"is_greeting={classification.is_greeting} "
-                f"language={classification.language}",
+                f"language={classification.language} "
+                f"practice_area={classification.practice_area}",
             )
             usage = state.get("token_usage", TokenUsage()) + self.guard.last_usage
             return {
@@ -597,6 +651,7 @@ class AskService:
                 "language": classification.language,
                 "question_vi": classification.question_vi,
                 "retrieval_query_vi": classification.retrieval_query_vi,
+                "practice_area": classification.practice_area,
                 "token_usage": usage,
             }
 
@@ -862,6 +917,43 @@ class AskService:
                 "token_usage": usage,
             }
 
+    def _lawyer_lookup_node(self, state: RAGState) -> dict:
+        with self._timed_node(state, "lawyer_lookup"):
+            self._log_node("lawyer_lookup")
+            result = self.lawyer_assistant.answer(
+                state["question"],
+                state.get("history_text", ""),
+                state.get("language") or "Vietnamese",
+                state.get("practice_areas", []),
+                state.get("max_output_tokens", 2048),
+            )
+            return {
+                "answer": result.answer,
+                "citations": [],
+                "status": result.status,
+                "lawyers": result.lawyers,
+                "booking": result.booking,
+                "token_usage": state.get("token_usage", TokenUsage())
+                + result.token_usage,
+            }
+
+    def _platform_guide_node(self, state: RAGState) -> dict:
+        with self._timed_node(state, "platform_guide"):
+            self._log_node("platform_guide")
+            result = self.platform_guide.answer(
+                state["question"],
+                state.get("history_text", ""),
+                state.get("language") or "Vietnamese",
+                state.get("max_output_tokens", 2048),
+            )
+            return {
+                "answer": result.answer,
+                "citations": [],
+                "status": result.status,
+                "token_usage": state.get("token_usage", TokenUsage())
+                + result.token_usage,
+            }
+
     def _safety_fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "safety_fallback"):
             self._log_node("safety_fallback")
@@ -958,6 +1050,12 @@ class AskService:
 
         if intent_status == AskIntent.SERVICE_UNAVAILABLE.value:
             return "loi_he_thong"
+
+        if intent_status == AskIntent.LAWYER.value:
+            return "luat_su"
+
+        if intent_status == AskIntent.GUIDE.value:
+            return "huong_dan"
 
         if state.get("is_reformat_only") and self._last_assistant_answer(
             state.get("history", [])
