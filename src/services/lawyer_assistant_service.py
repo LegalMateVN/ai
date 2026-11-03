@@ -8,7 +8,7 @@ from src.core.config import get_settings
 from src.core.gemini_provider import GeminiProvider
 from src.core.genai_client import build_genai_client
 from src.prompts import load_prompt
-from src.schemas.ask import AskStatus, PracticeAreaOption
+from src.schemas.ask import AskStatus, BookingDraft, PracticeAreaOption
 from src.schemas.token_usage import TokenUsage, usage_from_response
 from src.services.generation_service import (
     GENERATION_ERROR_ANSWER,
@@ -38,6 +38,9 @@ class LawyerAnswer(NamedTuple):
     lawyers: list[str]
     status: str
     token_usage: TokenUsage
+    # The booking the answer pre-filled (the last prepare_booking that
+    # succeeded this turn), or None — see BookingDraft.
+    booking: BookingDraft | None = None
 
 
 def _vietnam_now_text(now: datetime) -> str:
@@ -84,14 +87,14 @@ def _tool_declarations(
         types.FunctionDeclaration(
             name="search_lawyers",
             description=(
-                "Tìm luật sư đã kiểm duyệt trên LegalMate (tối đa 5 người, mặc "
+                "Tìm luật sư đã kiểm duyệt trên LegalMateVN (tối đa 5 người, mặc "
                 "định đánh giá cao nhất trước)."
             ),
             parameters_json_schema={"type": "object", "properties": search_properties},
         ),
         types.FunctionDeclaration(
             name="get_lawyer_profile",
-            description="Chi tiết một luật sư: giới thiệu và các dịch vụ kèm giá.",
+            description="Chi tiết một luật sư: giới thiệu, nơi đang công tác (kèm địa chỉ) và các dịch vụ kèm giá.",
             parameters_json_schema={
                 "type": "object",
                 "properties": {"slug": {"type": "string"}},
@@ -115,6 +118,42 @@ def _tool_declarations(
                     "date": {"type": "string", "description": "Ngày dạng YYYY-MM-DD"},
                 },
                 "required": ["slug"],
+            },
+        ),
+        types.FunctionDeclaration(
+            name="prepare_booking",
+            description=(
+                "Kiểm tra và điền sẵn form đặt lịch cho người dùng (KHÔNG đặt lịch, "
+                "không trừ tiền — người dùng tự xác nhận). Gọi khi đã đủ luật sư, "
+                "dịch vụ, cách tư vấn, ngày giờ (với đặt lịch) và mô tả vấn đề."
+            ),
+            parameters_json_schema={
+                "type": "object",
+                "properties": {
+                    "slug": {"type": "string"},
+                    "service_id": {"type": "integer"},
+                    "mode": {
+                        "type": "string",
+                        "enum": ["scheduled", "instant"],
+                        "description": "scheduled = đặt lịch; instant = tư vấn ngay",
+                    },
+                    "date": {
+                        "type": "string",
+                        "description": "Ngày hẹn YYYY-MM-DD (giờ Việt Nam), bắt buộc khi scheduled",
+                    },
+                    "time": {
+                        "type": "string",
+                        "description": "Giờ bắt đầu HH:MM (giờ Việt Nam), bắt buộc khi scheduled",
+                    },
+                    "problem_description": {
+                        "type": "string",
+                        "description": (
+                            "Mô tả vấn đề gửi luật sư, viết ở ngôi thứ nhất từ những gì "
+                            "người dùng đã kể"
+                        ),
+                    },
+                },
+                "required": ["slug", "service_id", "mode", "problem_description"],
             },
         ),
     ]
@@ -166,6 +205,9 @@ class LawyerAssistantService:
         # slug -> name of every lawyer a tool returned this turn, to map the
         # names in the final answer back to cards.
         seen: dict[str, str] = {}
+        # A one-item box so _run_tool can hand back the draft of a
+        # prepare_booking that succeeded.
+        booking: list[BookingDraft] = []
         try:
             provinces = self.directory.provinces()
         except httpx.HTTPError as exc:
@@ -205,22 +247,48 @@ class LawyerAssistantService:
             )
         ]
 
+        # The last round may not call tools, so the model has to answer from
+        # what it already fetched instead of running out of rounds (a booking
+        # takes 4-5 calls: search, profile, free times, prepare_booking).
+        final_config = config.model_copy(
+            update={
+                "tool_config": types.ToolConfig(
+                    function_calling_config=types.FunctionCallingConfig(
+                        mode=types.FunctionCallingConfigMode.NONE
+                    )
+                )
+            }
+        )
+        rounds = self.settings.lawyer_assistant_max_tool_rounds
+
         try:
-            for _ in range(self.settings.lawyer_assistant_max_tool_rounds):
+            for round_no in range(rounds):
+                is_last = round_no == rounds - 1
                 response = self.client.models.generate_content(
-                    model=self.model, contents=contents, config=config
+                    model=self.model,
+                    contents=contents,
+                    config=final_config if is_last else config,
                 )
                 usage = usage + usage_from_response(response.usage_metadata)
                 calls = response.function_calls or []
+                if calls and is_last:
+                    break
                 if not calls:
                     answer = (response.text or "").strip()
                     if not answer:
                         break
+                    draft = booking[-1] if booking else None
                     return LawyerAnswer(
                         answer=answer,
-                        lawyers=self._named_lawyers(answer, seen),
+                        # The booking card already shows the lawyer it is for.
+                        lawyers=[
+                            slug
+                            for slug in self._named_lawyers(answer, seen)
+                            if draft is None or slug != draft.lawyer_slug
+                        ],
                         status=AskStatus.LAWYER_INFO.value,
                         token_usage=usage,
+                        booking=draft,
                     )
                 # The model's turn goes back unchanged (it carries the
                 # thought signatures Gemini needs to continue).
@@ -231,7 +299,9 @@ class LawyerAssistantService:
                         parts=[
                             types.Part.from_function_response(
                                 name=call.name,
-                                response=self._run_tool(call.name, call.args or {}, seen),
+                                response=self._run_tool(
+                                    call.name, call.args or {}, seen, booking
+                                ),
                             )
                             for call in calls
                         ],
@@ -251,7 +321,11 @@ class LawyerAssistantService:
         )
 
     def _run_tool(
-        self, name: str, args: dict[str, Any], seen: dict[str, str]
+        self,
+        name: str,
+        args: dict[str, Any],
+        seen: dict[str, str],
+        booking: list[BookingDraft],
     ) -> dict[str, Any]:
         print(f"[lawyer_assistant] tool={name} args={args}")
         try:
@@ -277,12 +351,29 @@ class LawyerAssistantService:
                     service_id=args.get("service_id"),
                     date=args.get("date"),
                 )
+            if name == "prepare_booking":
+                result = self.directory.prepare_booking(
+                    str(args["slug"]),
+                    service_id=int(args["service_id"]),
+                    mode=str(args.get("mode") or "scheduled"),
+                    problem_description=str(args.get("problem_description") or ""),
+                    date=args.get("date"),
+                    time=args.get("time"),
+                )
+                if "error" in result:
+                    return result
+                booking.append(BookingDraft(**result))
+                return {
+                    "ok": True,
+                    "note": "Form đã được điền sẵn; người dùng tự kiểm tra và bấm đặt.",
+                    **result,
+                }
             return {"error": f"Không có công cụ {name}."}
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:
                 return {"error": "Không tìm thấy luật sư này."}
             return {"error": "Không đọc được dữ liệu luật sư, hãy thử lại sau."}
-        except (httpx.HTTPError, KeyError, ValueError) as exc:
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
             print(f"[lawyer_assistant] tool {name} failed: {exc}")
             return {"error": "Không đọc được dữ liệu luật sư, hãy thử lại sau."}
 

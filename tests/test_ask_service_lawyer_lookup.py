@@ -6,13 +6,25 @@ Uses dummy_settings_env (see conftest.py); the guard and the lawyer
 assistant are stubbed, so neither Gemini nor the backend is called.
 """
 
-from src.schemas.ask import AskIntent, AskStatus, PracticeAreaOption
+from src.schemas.ask import AskIntent, AskStatus, BookingDraft, PracticeAreaOption
 from src.schemas.token_usage import TokenUsage
 from src.services.ask_service import AskService
 from src.services.intent_guard_service import IntentClassification
 from src.services.lawyer_assistant_service import LawyerAnswer
 
 AREAS = [PracticeAreaOption(slug="dat-dai", name="Đất đai")]
+DRAFT = BookingDraft(
+    lawyer_slug="tuan",
+    lawyer_name="Nguyễn Minh Tuấn",
+    service_id=6,
+    service_name="Hỏi nhanh",
+    allows_call=False,
+    duration_minutes=30,
+    price=280000,
+    mode="scheduled",
+    start_at="2026-11-05T02:00:00.000Z",
+    problem_description="Hàng xóm lấn đất nhà tôi.",
+)
 
 
 def _service(monkeypatch) -> AskService:
@@ -47,6 +59,7 @@ def _service(monkeypatch) -> AskService:
             lawyers=["tuan"],
             status=AskStatus.LAWYER_INFO.value,
             token_usage=TokenUsage(total_tokens=7),
+            booking=DRAFT,
         ),
     )
     return service
@@ -68,6 +81,7 @@ def test_stream_shows_a_placeholder_then_answers_with_the_named_lawyers(
     assert done["lawyers"] == ["tuan"]
     assert done["practice_area"] == "dat-dai"
     assert done["token_usage"]["total_tokens"] == 7
+    assert done["booking"] == DRAFT.model_dump()
 
 
 def test_ask_response_carries_the_named_lawyers(dummy_settings_env, monkeypatch):
@@ -78,3 +92,4 @@ def test_ask_response_carries_the_named_lawyers(dummy_settings_env, monkeypatch)
 
     assert response.status == AskStatus.LAWYER_INFO
     assert response.lawyers == ["tuan"]
+    assert response.booking == DRAFT

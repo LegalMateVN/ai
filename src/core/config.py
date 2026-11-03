@@ -6,7 +6,7 @@ from src.core.gemini_provider import GeminiProvider
 
 
 class Settings(BaseSettings):
-    app_name: str = "LegalMate AI Service"
+    app_name: str = "LegalMateVN AI Service"
     app_env: str = "development"
     app_host: str = "localhost"
     app_port: int = 8000
@@ -155,10 +155,10 @@ class Settings(BaseSettings):
     # tools, the same data a visitor sees. Never an authenticated call.
     backend_api_url: str = "http://localhost:3000"
     backend_api_timeout_seconds: float = 10.0
-    # Gemini <-> tool round trips allowed for one question before giving
-    # up — a normal question needs 1-3 (search, maybe a profile or the
-    # free times, then the answer).
-    lawyer_assistant_max_tool_rounds: int = 5
+    # Gemini calls allowed for one question, the last one without tools
+    # (it must answer) — a lookup needs 2-3, a booking 5-6 (search,
+    # profile, free times, prepare_booking, then the answer).
+    lawyer_assistant_max_tool_rounds: int = 7
 
     # Logs each LangGraph node's real running time to a local JSONL file
     # (contains NO question/answer content) to aggregate real operational
