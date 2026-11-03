@@ -76,7 +76,7 @@ PROFILE = {
         {
             "id": 7,
             "name": "Tư vấn chuyên sâu",
-            "channel": "call",
+            "allowsCall": True,
             "durationMinutes": 60,
             "price": 560000,
             "allowScheduled": True,
@@ -86,7 +86,7 @@ PROFILE = {
         {
             "id": 6,
             "name": "Hỏi nhanh",
-            "channel": "chat",
+            "allowsCall": False,
             "durationMinutes": 30,
             "price": 280000,
             "allowScheduled": True,
@@ -151,7 +151,7 @@ def test_profile_lists_services_and_trims_the_bio(dummy_settings_env):
 
     assert len(profile["bio"]) == 301
     assert [s["service_id"] for s in profile["services"]] == [7, 6]
-    assert profile["services"][1]["channel"] == "chat"
+    assert profile["services"][1]["can_be_a_call"] is False
 
 
 def test_free_times_default_to_the_shortest_service_in_vietnam_time(dummy_settings_env):
