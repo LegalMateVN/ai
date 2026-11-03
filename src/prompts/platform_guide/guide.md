@@ -64,9 +64,10 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
 ### Đặt lịch hẹn với luật sư
 1. Nạp đủ tiền vào ví trước (xem "Nạp tiền vào ví").
 2. Mở hồ sơ luật sư, ở khung **Đặt lịch tư vấn** chọn **Đặt lịch hẹn**.
-3. Chọn dịch vụ (hình thức chat hoặc gọi, thời lượng, giá), chọn ngày rồi chọn
-   giờ còn trống (lịch mở tối đa {schedule_horizon} tới, mỗi mốc cách nhau
-   {slot_step}).
+3. Chọn dịch vụ (thời lượng, giá) và hình thức: **chỉ nhắn tin** hay **nhắn
+   tin + gọi điện** — chỉ chọn được gọi điện nếu dịch vụ đó cho gọi. Rồi
+   chọn ngày và giờ còn trống (lịch mở tối đa {schedule_horizon} tới, mỗi
+   mốc cách nhau {slot_step}).
 4. Mô tả ngắn sự việc, câu hỏi chính, giấy tờ đang có để luật sư chuẩn bị.
 5. Bấm **Gửi yêu cầu đặt lịch**, kiểm tra lại ở hộp thoại **Xác nhận đặt lịch**
    (số dư ví, số dư sau khi đặt) rồi bấm **Xác nhận và thanh toán**.
@@ -99,7 +100,8 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
 2. Phòng tư vấn mở từ {join_early} trước giờ hẹn tới khi buổi tư vấn kết thúc;
    tư vấn ngay thì mở khi luật sư nhận.
 3. Gửi tin nhắn, gửi tệp PDF/JPG/PNG/WEBP tối đa 10MB (cả hai bên xem được).
-4. Dịch vụ hình thức gọi: bấm nút gọi trong phòng khi buổi tư vấn đang diễn ra.
+4. Buổi tư vấn đã đặt kèm gọi điện: bấm nút gọi trong phòng khi buổi tư vấn
+   đang diễn ra.
 - Chỉ bạn và luật sư xem được cuộc trò chuyện.
 
 ### Sau buổi tư vấn: kết quả, đánh giá, khiếu nại

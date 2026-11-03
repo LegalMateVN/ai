@@ -144,7 +144,11 @@ class LawyerDirectoryClient:
                     {
                         "service_id": service["id"],
                         "name": service["name"],
-                        "channel": "chat" if service["channel"] == "chat" else "gọi điện",
+                        # A service no longer dictates how it is held: every
+                        # consultation has its chat room, and this says whether
+                        # it may also be held as a call. The client picks when
+                        # they book.
+                        "can_be_a_call": service["allowsCall"],
                         "duration_minutes": service["durationMinutes"],
                         "price_vnd": service["price"],
                         "can_book_scheduled": service["allowScheduled"],
@@ -279,7 +283,7 @@ class LawyerDirectoryClient:
             "lawyer_name": profile["name"],
             "service_id": service["id"],
             "service_name": service["name"],
-            "channel": service["channel"],
+            "allows_call": service["allowsCall"],
             "duration_minutes": service["durationMinutes"],
             "price": service["price"],
             "mode": "instant" if mode == "instant" else "scheduled",

@@ -75,7 +75,7 @@ class _FakeDirectory:
             "lawyer_name": "Nguyễn Minh Tuấn",
             "service_id": service_id,
             "service_name": "Hỏi nhanh",
-            "channel": "chat",
+            "allows_call": False,
             "duration_minutes": 30,
             "price": 280000,
             "mode": mode,
