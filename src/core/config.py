@@ -185,6 +185,12 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
+        # The same .env also carries variables docker compose reads and the
+        # app never does (AI_SERVICE_HOST_PORT, ELASTICSEARCH_HOST_PORT —
+        # the host ports, shifted so this project runs beside another one).
+        # Rejecting them would mean nothing on the host could load the
+        # settings, pytest included.
+        extra="ignore",
     )
 
 
