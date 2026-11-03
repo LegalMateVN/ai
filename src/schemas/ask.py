@@ -194,7 +194,9 @@ class BookingDraft(BaseModel):
     lawyer_name: str
     service_id: int
     service_name: str
-    channel: str
+    # Whether the service may also be held as a call — the user picks
+    # messages only, or messages plus a call, in the booking panel.
+    allows_call: bool
     duration_minutes: int
     price: int
     mode: str  # "scheduled" | "instant"
