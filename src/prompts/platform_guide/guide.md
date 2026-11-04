@@ -26,7 +26,9 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
   đăng nhập nhầm cổng thì trang sẽ chỉ sang đúng cổng.
 
 ### Hỏi Trợ lý AI
-1. Vào **Trợ lý AI** (`/assistant`) hoặc bấm bong bóng chat nổi ở góc màn hình.
+1. Vào **Trợ lý AI** (`/assistant`) hoặc bấm bong bóng **trợ lý AI** nổi ở góc
+   phải dưới màn hình (nút dưới cùng; nút phía trên nó là tin nhắn với luật
+   sư).
 2. Mô tả vấn đề; có thể đính kèm tệp (PDF, Word...) hoặc ảnh (hợp đồng, quyết
    định, biên bản...) để AI đọc cùng câu hỏi.
 3. Câu trả lời kèm trích dẫn Điều, Khoản; bấm vào trích dẫn để xem văn bản gốc.
@@ -95,13 +97,20 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
 - Luật sư huỷ hoặc vắng mặt suốt buổi hẹn thì bạn cũng được hoàn 100%.
 
 ### Nhắn tin và gọi điện với luật sư
-1. Mở lịch hẹn trong **Lịch hẹn của tôi** hoặc vào **Tin nhắn** (`/messages`)
-   trong menu tài khoản.
+1. Mở lịch hẹn trong **Lịch hẹn của tôi**, vào **Tin nhắn** (`/messages`) trong
+   menu tài khoản, hoặc bấm **bong bóng tin nhắn** nổi ở góc phải dưới mọi
+   trang (nút phía trên nút trợ lý AI, có số tin chưa đọc). Bong bóng mở một ô
+   chat nhỏ: chọn người rồi nhắn ngay, không rời trang đang xem; ô này có nút
+   thu nhỏ, đóng, và mở sang trang **Tin nhắn** đầy đủ.
 2. Phòng tư vấn mở từ {join_early} trước giờ hẹn tới khi buổi tư vấn kết thúc;
    tư vấn ngay thì mở khi luật sư nhận.
 3. Gửi tin nhắn, gửi tệp PDF/JPG/PNG/WEBP tối đa 10MB (cả hai bên xem được).
-4. Buổi tư vấn đã đặt kèm gọi điện: bấm nút gọi trong phòng khi buổi tư vấn
-   đang diễn ra.
+4. Buổi tư vấn đã đặt kèm gọi điện: bấm nút **gọi thoại** hoặc **gọi video** ở
+   đầu phòng chat khi buổi tư vấn đang diễn ra. Cuộc gọi mở ra trong **một cửa
+   sổ riêng** để cuộc trò chuyện vẫn nằm phía sau; trong cửa sổ có nút tắt
+   micro, bật/tắt camera và cúp máy. **Đóng cửa sổ là cúp máy.**
+5. Khi có người gọi cho bạn, hộp thoại đổ chuông hiện ở **bất kỳ trang nào**
+   bạn đang mở: bấm **Trả lời** để mở cửa sổ cuộc gọi, hoặc **Từ chối**.
 - Chỉ bạn và luật sư xem được cuộc trò chuyện.
 
 ### Sau buổi tư vấn: kết quả, đánh giá, khiếu nại
@@ -181,8 +190,11 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
 2. Tư vấn ngay: bật công tắc **Sẵn sàng tư vấn ngay** ở đầu trang **Lịch hẹn**
    (cần có dịch vụ cho phép tư vấn ngay); khi có yêu cầu, hộp thoại đổ chuông
    hiện ở mọi trang của khu vực luật sư, có {instant_response} để nhận.
-3. Vào phòng tư vấn từ {join_early} trước giờ hẹn để nhắn tin/gọi. Không vào phòng
-   suốt buổi hẹn thì phiên bị huỷ và hoàn tiền cho khách.
+3. Vào phòng tư vấn (**Tin nhắn** trong menu trái, hoặc bong bóng tin nhắn nổi
+   ở góc phải dưới) từ {join_early} trước giờ hẹn để nhắn tin/gọi. Không vào
+   phòng suốt buổi hẹn thì phiên bị huỷ và hoàn tiền cho khách. Cuộc gọi mở
+   trong cửa sổ riêng, đóng cửa sổ là cúp máy; có người gọi tới thì hộp thoại
+   đổ chuông hiện ở mọi trang trong khu luật sư.
 4. Nộp **Kết quả tư vấn** (tóm tắt, căn cứ pháp lý, khuyến nghị) để hoàn thành
    phiên; được nộp sớm.
 - Luật sư huỷ lịch đã nhận được (chậm nhất {cancel_cutoff} trước giờ hẹn, bắt
