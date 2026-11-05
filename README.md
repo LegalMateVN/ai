@@ -47,7 +47,7 @@ the backend resends history (with attachments and citations) every turn.
 | Fixed reply when nothing relevant is found: *"Tôi không tìm thấy thông tin quy định về vấn đề này trong cơ sở dữ liệu. Bạn có thể tìm kiếm sự hỗ trợ trực tiếp từ các luật sư."* | ✅ `src/prompts/messages/fallback_answer.md` and rule #1 of `generation/system.md` (other languages are translated on the fly). The response `status` is `no_context`, plus `practice_area` — the slug the intent guard picked from `practice_areas` sent by `fe-be` — so the FE suggests lawyers in that area |
 | Users can review/continue/manage past AI conversations | ✅ handled in `fe-be` (history is resent to this service) |
 | Admin uploads/updates/deletes legal documents | ✅ `fe-be` uploads to MinIO, then calls the ingestion endpoints here |
-| Admin statistics of popular questions | 🚧 computed in `fe-be` from stored chat messages — no endpoint needed here unless clustering/labelling by LLM is wanted |
+| Admin statistics of popular questions | ✅ computed in `fe-be` (`question-stats` module, `/admin/questions`) from the stored chat messages — `status` and `practice_area` of each answer are what it groups by. No endpoint here: clustering or labelling by LLM was deliberately not used, so the figures are reproducible and cost no quota |
 | Vector DB: spec names Qdrant | ✅ **Decided: keep Elasticsearch**, Qdrant dropped — it already does vector (KNN) + BM25 hybrid search (see [Retrieval mechanics](#retrieval-mechanics) and `fe-be` README → Decisions) |
 
 ## Prerequisites
