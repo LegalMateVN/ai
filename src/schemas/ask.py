@@ -84,8 +84,28 @@ class ChatTurn(BaseModel):
     citations: list[Citation] = []
 
 
+class PracticeAreaOption(BaseModel):
+    # One of the backend's PracticeAreas rows (fe-be
+    # phase2-data-model.md §3.1). NestJS sends the whole list with every
+    # question so intent_guard can tag which area the question belongs to
+    # (see IntentClassification.practice_area) — the backend then suggests
+    # lawyers practicing in that area when the answer is no_context
+    # (step 9). Only the slug comes back; the AI service never stores this
+    # list.
+    slug: str
+    name: str
+
+
 class AskIntent(StrEnum):
     LEGAL = "LEGAL"
+    # A question about the platform's lawyers (who practises X, who is
+    # online, free times, prices...) — answered from live data by
+    # LawyerAssistantService instead of the legal corpus (step 9).
+    LAWYER = "LAWYER"
+    # How to use LegalMateVN itself (sign up, top up, book, cancel, withdraw,
+    # become a lawyer...) — answered by PlatformGuideService from the
+    # hand-written guide, not the legal corpus.
+    GUIDE = "GUIDE"
     UNSAFE = "UNSAFE"
     OUT_OF_SCOPE = "OUT_OF_SCOPE"
     PROMPT_INJECTION = "PROMPT_INJECTION"
@@ -99,6 +119,11 @@ class AskIntent(StrEnum):
 class AskStatus(StrEnum):
     ANSWERED = "answered"
     NO_CONTEXT = "no_context"
+    # Answered by LawyerAssistantService from live lawyer data (see
+    # AskIntent.LAWYER) — AskResponse.lawyers lists the lawyers it named.
+    LAWYER_INFO = "lawyer_info"
+    # Answered by PlatformGuideService (see AskIntent.GUIDE).
+    GUIDE = "guide"
     UNSAFE = "unsafe"
     OUT_OF_SCOPE = "out_of_scope"
     PROMPT_INJECTION = "prompt_injection"
@@ -154,6 +179,30 @@ class AskRequest(BaseModel):
     # None = use the static default_gemini_model (only happens with an
     # older caller that doesn't send this field).
     gemini_model: str | None = None
+    # The practice areas intent_guard may pick from (see
+    # PracticeAreaOption). Empty = no tagging, practice_area always comes
+    # back None (an older caller that doesn't send this field).
+    practice_areas: list[PracticeAreaOption] = []
+
+
+class BookingDraft(BaseModel):
+    # A booking the lawyer assistant filled in from the conversation and
+    # checked against the live data (LawyerDirectoryClient.prepare_booking)
+    # — the chat turns it into a pre-filled booking form (step 9c). Never
+    # a booking: the user still confirms it in fe-be's booking panel.
+    lawyer_slug: str
+    lawyer_name: str
+    service_id: int
+    service_name: str
+    # Whether the service may also be held as a call — the user picks
+    # messages only, or messages plus a call, in the booking panel.
+    allows_call: bool
+    duration_minutes: int
+    price: int
+    mode: str  # "scheduled" | "instant"
+    # UTC ISO start of a scheduled booking; None for an instant one.
+    start_at: str | None = None
+    problem_description: str
 
 
 class AskResponse(BaseModel):
@@ -166,3 +215,13 @@ class AskResponse(BaseModel):
     # conversation title is also in that language, without detecting it
     # again.
     language: str = "Vietnamese"
+    # Slug of the practice area (one of AskRequest.practice_areas) the
+    # question belongs to, or None when it isn't a legal question / matches
+    # none of them — see IntentClassification.practice_area.
+    practice_area: str | None = None
+    # Slugs of the lawyers a lawyer_info answer names, in order — the chat
+    # shows a card for each. Empty for every other status.
+    lawyers: list[str] = []
+    # The booking a lawyer_info answer pre-filled, if the user asked to book
+    # — see BookingDraft. None for every other answer.
+    booking: BookingDraft | None = None

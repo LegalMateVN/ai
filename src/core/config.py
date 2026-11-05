@@ -149,6 +149,17 @@ class Settings(BaseSettings):
     # behavior). Only takes effect when rerank_enabled=true.
     rerank_min_relevance_score: float = 0.0
 
+    # fe-be's NestJS backend — the lawyer assistant (step 9, see
+    # LawyerAssistantService) reads the PUBLIC lawyer endpoints from it
+    # (GET /lawyers, /lawyers/:slug, /lawyers/:slug/availability) as its
+    # tools, the same data a visitor sees. Never an authenticated call.
+    backend_api_url: str = "http://localhost:3000"
+    backend_api_timeout_seconds: float = 10.0
+    # Gemini calls allowed for one question, the last one without tools
+    # (it must answer) — a lookup needs 2-3, a booking 5-6 (search,
+    # profile, free times, prepare_booking, then the answer).
+    lawyer_assistant_max_tool_rounds: int = 7
+
     # Logs each LangGraph node's real running time to a local JSONL file
     # (contains NO question/answer content) to aggregate real operational
     # metrics for reporting — see scripts/print_node_metrics.py. Doesn't
@@ -174,6 +185,12 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
+        # The same .env also carries variables docker compose reads and the
+        # app never does (AI_SERVICE_HOST_PORT, ELASTICSEARCH_HOST_PORT —
+        # the host ports, shifted so this project runs beside another one).
+        # Rejecting them would mean nothing on the host could load the
+        # settings, pytest included.
+        extra="ignore",
     )
 
 
