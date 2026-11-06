@@ -23,17 +23,20 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
 3. Quên mật khẩu: ở trang đăng nhập chọn **Quên mật khẩu** (`/forgot-password`),
    nhập email, bấm **Gửi yêu cầu**, rồi mở link trong email để đặt mật khẩu mới.
 - Tài khoản luật sư và quản trị viên đăng nhập ở cổng riêng (xem phần luật sư);
-  đăng nhập nhầm cổng thì trang sẽ chỉ sang đúng cổng.
+  đăng nhập nhầm cổng thì trang sẽ chỉ sang đúng cổng. Đang đăng nhập bằng tài
+  khoản luật sư hay quản trị viên mà mở trang của khách hàng thì được đưa về
+  khu của mình; muốn dùng tài khoản khác thì đăng xuất trước.
 
 ### Hỏi Trợ lý AI
 1. Vào **Trợ lý AI** (`/assistant`) hoặc bấm bong bóng **trợ lý AI** nổi ở góc
    phải dưới màn hình (nút dưới cùng; nút phía trên nó là tin nhắn với luật
    sư).
-2. Mô tả vấn đề; có thể đính kèm tệp (PDF, Word...) hoặc ảnh (hợp đồng, quyết
-   định, biên bản...) để AI đọc cùng câu hỏi.
+2. Mô tả vấn đề; bấm nút kẹp giấy **Đính kèm** để thêm tệp (PDF, Word...)
+   hoặc ảnh (hợp đồng, quyết định, biên bản...) cho AI đọc cùng câu hỏi.
 3. Câu trả lời kèm trích dẫn Điều, Khoản; bấm vào trích dẫn để xem văn bản gốc.
-4. Các cuộc trò chuyện được lưu ở cột bên trái; bấm **Cuộc trò chuyện mới** để
-   hỏi chủ đề khác.
+4. Các cuộc trò chuyện được lưu ở cột **Trợ lý AI** bên trái (trên điện thoại
+   bấm nút mở danh sách ở góc trên); bấm **Cuộc trò chuyện mới** để hỏi chủ đề
+   khác.
 - Trợ lý AI cũng tìm được luật sư (theo lĩnh vực, tỉnh/thành, giá, đánh giá,
   ai đang sẵn sàng tư vấn ngay, ai rảnh ngày nào) và điền sẵn form đặt lịch khi
   bạn nói rõ luật sư, dịch vụ, giờ và vấn đề — bạn chỉ cần mở form và tự xác
