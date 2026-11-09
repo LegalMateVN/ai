@@ -17,10 +17,18 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
 
 ### Đăng ký, đăng nhập, quên mật khẩu
 1. Bấm **Đăng ký** ở góc trên (`/register`), nhập Họ và tên, email, số điện
-   thoại, mật khẩu, nhập lại mật khẩu rồi gửi. Đăng ký xong được chuyển sang
-   trang đăng nhập.
-2. Đăng nhập ở **Đăng nhập** (`/login`) bằng email và mật khẩu.
-3. Quên mật khẩu: ở trang đăng nhập chọn **Quên mật khẩu** (`/forgot-password`),
+   thoại, mật khẩu, nhập lại mật khẩu rồi gửi. Đăng ký xong trang hiện **"Kiểm
+   tra email của bạn"**: hệ thống gửi email "Xác nhận email đăng ký
+   LegalMateVN" tới địa chỉ vừa nhập.
+2. Mở email, bấm **Xác nhận email**, rồi bấm **Xác nhận email** một lần nữa ở
+   trang vừa mở. Xác nhận xong trang tự chuyển về trang đăng nhập. Link hết hạn
+   sau 1 ngày.
+   - Chưa xác nhận thì chưa đăng nhập được: trang đăng nhập báo email chưa được
+     xác nhận và có nút **Gửi lại email xác nhận** (mỗi phút gửi được một lần).
+   - Không thấy email thì xem mục Spam/Quảng cáo, hoặc bấm gửi lại.
+   - Email đã đăng ký thì không đổi được nữa.
+3. Đăng nhập ở **Đăng nhập** (`/login`) bằng email và mật khẩu.
+4. Quên mật khẩu: ở trang đăng nhập chọn **Quên mật khẩu** (`/forgot-password`),
    nhập email, bấm **Gửi yêu cầu**, rồi mở link trong email để đặt mật khẩu mới.
 - Tài khoản luật sư và quản trị viên đăng nhập ở cổng riêng (xem phần luật sư);
   đăng nhập nhầm cổng thì trang sẽ chỉ sang đúng cổng. Đang đăng nhập bằng tài
@@ -130,7 +138,15 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
 ### Rút tiền về ngân hàng
 1. Vào **Ví của tôi** → **Rút tiền** (`/wallet/withdraw`).
 2. Thêm tài khoản ngân hàng nhận tiền, nhập số tiền, bấm **Gửi yêu cầu rút tiền**.
-3. Tiền được chuyển về ngân hàng sau khi quản trị viên duyệt; tối thiểu
+3. Hệ thống gửi **mã xác nhận 6 chữ số** tới email của tài khoản (thư "Mã xác
+   nhận rút tiền LegalMateVN"). Nhập mã vào ô **Mã xác nhận** rồi bấm **Xác nhận
+   rút tiền**; lúc này tiền mới rời ví.
+   - Mã dùng được 10 phút, chỉ cho đúng số tiền và tài khoản vừa chọn (đổi số
+     tiền hay tài khoản thì phải lấy mã mới), nhập sai tối đa 5 lần.
+   - Không thấy thư thì xem mục Spam, hoặc bấm **Gửi lại mã** (sau 60 giây).
+   - Nhận được mã mà không hề yêu cầu rút tiền: đừng đưa mã cho ai và đổi mật
+     khẩu ngay.
+4. Tiền được chuyển về ngân hàng sau khi quản trị viên duyệt; tối thiểu
    {min_withdrawal} mỗi lệnh, tổng tối đa {daily_withdrawal_limit} mỗi ngày,
    không mất phí. Lệnh
    chưa duyệt có thể tự huỷ, tiền quay lại ví.
@@ -158,7 +174,8 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
 
 ### Đăng ký làm luật sư và gửi duyệt
 1. Trên thanh trên cùng bấm **Đăng ký hợp tác** (hoặc "Đăng ký làm luật sư" ở
-   chân trang) để vào `/lawyer/register`, tạo tài khoản luật sư.
+   chân trang) để vào `/lawyer/register`, tạo tài khoản luật sư, rồi mở email
+   xác nhận như tài khoản khách hàng (xác nhận xong trang tự về cổng luật sư).
 2. Đăng nhập ở cổng luật sư (`/lawyer/login`), mở **Hồ sơ hành nghề**
    (`/lawyer/profile`).
 3. Điền giới thiệu, số năm kinh nghiệm, số chứng chỉ hành nghề, đoàn luật sư,
@@ -209,4 +226,5 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
    thì chuyển sang **Số dư khả dụng**.
 2. Xem chi tiết ở **Thu nhập** (`/lawyer/earnings`).
 3. Rút tiền ở **Rút tiền** (`/lawyer/withdraw`): thêm tài khoản ngân hàng, nhập
-   số tiền, gửi yêu cầu; quản trị viên duyệt rồi chuyển khoản.
+   số tiền, gửi yêu cầu, nhập mã xác nhận gửi tới email (giống khách hàng);
+   quản trị viên duyệt rồi chuyển khoản.
