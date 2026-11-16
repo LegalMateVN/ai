@@ -82,6 +82,14 @@ class ChatTurn(BaseModel):
     # generation call with no new retrieval, so it has no citations of its
     # own unless we carry these forward. Empty for user turns.
     citations: list[Citation] = []
+    # AskStatus value THIS past assistant answer ended with ("answered",
+    # "unsafe", "out_of_scope"...), resent by NestJS from
+    # ChatMessage.status. Lets AskService count how many times in this
+    # session the user already got the same kind of refusal (see
+    # AskService._count_previous_status) so a repeated question gets a
+    # fuller, different reply. None for user turns and for answers saved
+    # before the backend stored a status.
+    status: str | None = None
 
 
 class PracticeAreaOption(BaseModel):
