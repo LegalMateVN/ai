@@ -1,6 +1,6 @@
 """Tests that GenerationService applies the correct static max_output_tokens
-cap (config.py) to each SECONDARY LLM node (rewrite, translate, title,
-reformat) — unlike the main generate_answer node, which gets
+cap (config.py) to each SECONDARY LLM node (rewrite, compose_response,
+title, reformat) — unlike the main generate_answer node, which gets
 max_output_tokens via a runtime parameter decided by ThinkingLevel (admin
 CRUD), not a static cap here.
 
@@ -83,22 +83,54 @@ def test_rewrite_query_uses_rewrite_max_output_tokens(dummy_settings_env):
     assert config.thinking_config.thinking_budget == 0
 
 
-def test_translate_fixed_answer_uses_translate_max_output_tokens(dummy_settings_env):
+def test_compose_response_uses_composer_model_and_cap(dummy_settings_env):
     service = GenerationService()
-    service.client = _FakeClient("translated text")
+    service.client = _FakeClient("Mình không thể giúp việc đó.")
 
-    # A non-Vietnamese language to force going through the Gemini-calling
-    # branch (the Vietnamese branch returns directly, without calling the
-    # client) — see translate_fixed_answer.
-    result = service.translate_fixed_answer("văn bản gốc", "English")
+    result = service.compose_response(
+        "unsafe", "tôi muốn trả thù", "", "Vietnamese", 1, "câu cố định"
+    )
 
-    assert result == "translated text"
-    config = service.client.models.last_kwargs["config"]
+    assert result == "Mình không thể giúp việc đó."
+    kwargs = service.client.models.last_kwargs
+    # Empty response_composer_model falls back to the guard's lite model.
+    assert kwargs["model"] == service.settings.intent_guard_model
+    config = kwargs["config"]
     assert (
         config.max_output_tokens
-        == service.settings.translate_fixed_answer_max_output_tokens
+        == service.settings.response_composer_max_output_tokens
     )
-    assert config.thinking_config.thinking_budget == 0
+    assert (
+        config.thinking_config.thinking_budget
+        == service.settings.response_composer_thinking_budget
+    )
+    assert (
+        config.thinking_config.thinking_budget
+        < service.settings.response_composer_max_output_tokens
+    )
+    assert config.temperature == service.settings.response_composer_temperature
+    # The repeat count reaches the prompt — that is what makes a repeated
+    # question get a fuller, different reply.
+    assert "trước đó trong phiên: 1" in kwargs["contents"]
+    assert "Vietnamese" in config.system_instruction
+
+
+def test_compose_response_falls_back_to_fixed_text_on_error(dummy_settings_env):
+    class _BrokenModels:
+        def generate_content_stream(self, **kwargs):
+            raise RuntimeError("429 RESOURCE_EXHAUSTED")
+
+    class _BrokenClient:
+        models = _BrokenModels()
+
+    service = GenerationService()
+    service.client = _BrokenClient()
+
+    result = service.compose_response(
+        "out_of_scope", "thời tiết hôm nay", "", "Vietnamese", 0, "câu cố định"
+    )
+
+    assert result == "câu cố định"
 
 
 def test_generate_title_uses_title_max_output_tokens(dummy_settings_env):
