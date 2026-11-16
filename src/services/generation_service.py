@@ -155,15 +155,16 @@ STYLE_PROMPT_FRAGMENTS: dict[str, str] = {
 
 GENERATION_SYSTEM_PROMPT = load_prompt("generation/system.md")
 
-# Quickly translates one fixed sentence (not something the model generates
-# itself during the main answer) into the detected language — used for
-# fallbacks that Python returns directly, without going through
-# GENERATION_SYSTEM_PROMPT (unsafe/out-of-scope/no citations at all).
-# There's no "marker" here since this isn't a sentence the model decided to
-# generate on its own, so the code doesn't need to recognize it again.
-TRANSLATE_FIXED_ANSWER_PROMPT_TEMPLATE = load_prompt(
-    "generation/translate_fixed_answer.md"
-)
+# Generated replies for the turns that used to get one fixed sentence
+# (unsafe / out of scope / greeting / prompt injection / no data) — see
+# compose_response_stream. One shared system prompt plus one task prompt
+# per kind; the old fixed sentence is still passed in as the fallback when
+# Gemini fails.
+RESPONSE_SYSTEM_PROMPT = load_prompt("responses/system.md")
+RESPONSE_PROMPT_TEMPLATES: dict[str, str] = {
+    kind: load_prompt(f"responses/{kind}.md")
+    for kind in ("unsafe", "out_of_scope", "greeting", "security", "no_context")
+}
 
 REWRITE_PROMPT_TEMPLATE = load_prompt("generation/rewrite_query.md")
 
@@ -355,47 +356,95 @@ class GenerationService:
             print(f"Lỗi generate answer: {exc}")
             return self._pick_generation_error_answer(question)
 
-    def translate_fixed_answer(self, text: str, language: str) -> str:
-        """Translates one fixed fallback sentence (unsafe/out-of-scope/no
-        data) into the language detected from the question. Skips
-        translation and returns as-is if the target language is already
-        Vietnamese — saves a Gemini call for most real-world traffic (most
-        questions are still in Vietnamese).
-        """
-        if language.strip().lower() in ("vietnamese", "tiếng việt", "vi"):
-            # Must reset last_usage even when Gemini isn't called — otherwise
-            # a caller reading last_usage right after this call would
-            # mistakenly pick up the usage from the PREVIOUS (unrelated)
-            # Gemini call on the same instance, double-counting it into the
-            # request's total token_usage.
-            self.last_usage = TokenUsage()
-            return text
+    def compose_response_stream(
+        self,
+        kind: str,
+        question: str,
+        history_text: str,
+        language: str,
+        repeat_count: int,
+        fallback_text: str,
+        practice_area_name: str | None = None,
+    ) -> Iterator[str]:
+        """Streams a freshly GENERATED reply for a turn that doesn't go
+        through retrieval — kind is one of RESPONSE_PROMPT_TEMPLATES
+        ("unsafe", "out_of_scope", "greeting", "security", "no_context").
+        Replaces the old "one fixed sentence, translated" fallbacks: the
+        reply follows what the user actually said, and repeat_count (how
+        many times this session already got this kind of reply, see
+        AskService._count_previous_status) lets the prompt answer a
+        repeated question more fully instead of repeating itself.
 
+        Uses a fast model (response_composer_model, default the guard's
+        lite model) — these replies are short and need no documents. If
+        Gemini fails before writing anything, yields fallback_text (the old
+        fixed sentence) so the user still gets an answer; if it fails
+        mid-way, keeps what was already streamed.
+        """
         self.last_usage = TokenUsage()
-        prompt = TRANSLATE_FIXED_ANSWER_PROMPT_TEMPLATE.format(
-            language=language, text=text
+        model = (
+            self.settings.response_composer_model
+            or self.settings.intent_guard_model
+        )
+        practice_area_line = (
+            "Lĩnh vực pháp lý liên quan (dùng khi gợi ý luật sư): "
+            f"{practice_area_name}"
+            if practice_area_name
+            else ""
+        )
+        prompt = RESPONSE_PROMPT_TEMPLATES[kind].format(
+            question=question,
+            history_text=history_text.strip() or "(không có)",
+            repeat_count=repeat_count,
+            practice_area_line=practice_area_line,
+        )
+        model_selection_config = (
+            types.ModelSelectionConfig(
+                feature_selection_preference=types.FeatureSelectionPreference.BALANCED
+            )
+            if model.startswith("model-optimizer")
+            else None
         )
 
+        wrote_anything = False
         try:
-            response = self.client.models.generate_content(
-                model=self.model,
+            stream = self.client.models.generate_content_stream(
+                model=model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
-                    model_selection_config=self._model_selection_config(),
-                    temperature=0,
-                    # Disable thinking — see the comment on rewrite_query,
-                    # translating a fixed sentence needs no reasoning;
-                    # leaving it at default would eat the whole cap.
-                    thinking_config=types.ThinkingConfig(thinking_budget=0),
-                    max_output_tokens=self.settings.translate_fixed_answer_max_output_tokens,
+                    model_selection_config=model_selection_config,
+                    system_instruction=RESPONSE_SYSTEM_PROMPT.format(
+                        language=language or "Vietnamese"
+                    ),
+                    temperature=self.settings.response_composer_temperature,
+                    # Small fixed budget, not 0: the lite model rejects 0
+                    # (see response_composer_thinking_budget).
+                    thinking_config=types.ThinkingConfig(
+                        thinking_budget=self.settings.response_composer_thinking_budget
+                    ),
+                    max_output_tokens=self.settings.response_composer_max_output_tokens,
                 ),
             )
-            self.last_usage = usage_from_response(response.usage_metadata)
-            translated = response.text.strip()
-            return translated or text
+            last_usage_metadata = None
+            last_candidates = None
+            for chunk in stream:
+                if chunk.usage_metadata is not None:
+                    last_usage_metadata = chunk.usage_metadata
+                if chunk.candidates:
+                    last_candidates = chunk.candidates
+                if chunk.text:
+                    wrote_anything = True
+                    yield chunk.text
+            self._log_finish_reason(f"compose_response[{kind}]", last_candidates)
+            self.last_usage = usage_from_response(last_usage_metadata)
         except Exception as exc:
-            print(f"Lỗi dịch câu fallback: {exc}")
-            return text
+            print(f"Lỗi compose_response[{kind}]: {exc}")
+        if not wrote_anything:
+            yield fallback_text
+
+    def compose_response(self, *args, **kwargs) -> str:
+        """Non-streaming compose_response_stream, for AskService.ask()."""
+        return "".join(self.compose_response_stream(*args, **kwargs)).strip()
 
     def generate_title(
         self, question: str, answer: str, language: str = "Vietnamese"
