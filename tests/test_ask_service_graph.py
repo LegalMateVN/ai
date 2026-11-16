@@ -15,6 +15,8 @@ EXPECTED_NODES = {
     "intent_guard",
     "retrieve",
     "generate",
+    "web_search",
+    "generate_web",
     "reformat",
     "fallback",
     "lawyer_lookup",
