@@ -115,7 +115,25 @@ class Settings(BaseSettings):
     # the same cap as generate_answer's default instead of the short limit
     # used by other nodes.
     reformat_max_output_tokens: int = 2048
-    translate_fixed_answer_max_output_tokens: int = 512
+    # Model + sampling for the GENERATED replies that replaced the old
+    # fixed fallback sentences (unsafe / out of scope / greeting / prompt
+    # injection / no data — see GenerationService.compose_response_stream).
+    # Empty model = reuse intent_guard_model (a fast "lite" model: these
+    # replies are short and need no retrieval). A higher temperature than
+    # the legal answers so a repeated question doesn't get a word-for-word
+    # repeat of the last reply.
+    response_composer_model: str = ""
+    response_composer_temperature: float = 0.8
+    response_composer_max_output_tokens: int = 1024
+    # The lite model rejects thinking_budget=0 (400 INVALID_ARGUMENT), so
+    # use the same small budget as intent_guard — well under the output
+    # cap above, so hidden thinking can't eat the visible reply.
+    response_composer_thinking_budget: int = 256
+    # How many recent history messages (and how many characters of each)
+    # the composer sees — enough to notice "I already said this" without
+    # paying for whole legal answers.
+    response_composer_history_messages: int = 4
+    response_composer_history_chars: int = 400
     # A "summarize this whole conversation" request needs to recap
     # potentially many different topics at once (unlike a normal reformat,
     # which just re-presents ONE existing answer), so it gets a bigger cap

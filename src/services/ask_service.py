@@ -1,3 +1,4 @@
+import random
 import re
 import threading
 import time
@@ -39,6 +40,11 @@ from src.services.platform_guide_service import PlatformGuideService
 from src.services.node_metrics_service import NodeMetricsRecorder
 from src.services.reranker_service import RerankerService
 
+# The fixed sentences below are no longer what the user normally sees:
+# each of these turns now gets a GENERATED reply (see
+# GenerationService.compose_response_stream / AskService._compose_stream).
+# They stay as the reply's fallback when Gemini fails before writing
+# anything.
 UNSAFE_ANSWER = load_prompt("messages/unsafe_answer.md")
 
 OUT_OF_SCOPE_ANSWER = load_prompt("messages/out_of_scope_answer.md")
@@ -54,17 +60,22 @@ GREETING_ANSWER = load_prompt("messages/greeting_answer.md")
 # still not defaulting to English for every non-Vietnamese language (this
 # system serves multiple languages, see GUARD_PROMPT_TEMPLATE). Key is the
 # language code langdetect returns (ISO 639-1); any language not in this map
-# falls back to SECURITY_ANSWER_EN.
-SECURITY_ANSWER_TRANSLATIONS: dict[str, str] = load_prompt_dir(
-    "messages/security_answer_translations"
-)
-SECURITY_ANSWER = SECURITY_ANSWER_TRANSLATIONS["vi"]
-SECURITY_ANSWER_EN = SECURITY_ANSWER_TRANSLATIONS["en"]
+# falls back to the English variants.
+#
+# A language file may hold several variants separated by a "---" line; the
+# keyword-blocked branch picks one at random so a repeated attempt doesn't
+# get the exact same sentence (it still never calls an LLM).
+SECURITY_ANSWER_VARIANTS: dict[str, list[str]] = {
+    lang: [part.strip() for part in text.split("\n---\n") if part.strip()]
+    for lang, text in load_prompt_dir("messages/security_answer_translations").items()
+}
+SECURITY_ANSWER = SECURITY_ANSWER_VARIANTS["vi"][0]
+SECURITY_ANSWER_EN_VARIANTS = SECURITY_ANSWER_VARIANTS["en"]
 
 # Happens exactly when Gemini errors/runs out of quota (guard fails closed),
 # so we can't call Gemini again to translate this message (it would just
 # fail again) — same static-translation + local langdetect mechanism as
-# SECURITY_ANSWER_TRANSLATIONS above (see
+# SECURITY_ANSWER_VARIANTS above (see
 # _service_unavailable_fallback_node); no longer defaults to English for
 # people asking in another language.
 SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS: dict[str, str] = load_prompt_dir(
@@ -74,6 +85,17 @@ SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS: dict[str, str] = load_prompt_dir(
 # conversation history (saved before multilingual translations existed) and
 # as the fallback value when the language can't be guessed.
 SERVICE_UNAVAILABLE_ANSWER = SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS["en"]
+
+# AskStatus each generated reply kind ends with — also what
+# _count_previous_status looks for in the history to know how many times
+# the user already got this kind of reply.
+COMPOSED_REPLY_STATUS: dict[str, str] = {
+    "unsafe": AskStatus.UNSAFE.value,
+    "out_of_scope": AskStatus.OUT_OF_SCOPE.value,
+    "greeting": AskStatus.OUT_OF_SCOPE.value,
+    "security": AskStatus.PROMPT_INJECTION.value,
+    "no_context": AskStatus.NO_CONTEXT.value,
+}
 
 CONTEXT_DEPENDENT_WORDS = [
     "nó", "điều đó", "vậy còn", "bao nhiêu", "mức phạt này",
@@ -341,6 +363,11 @@ class AskService:
                 # The tool round trips take a few seconds before any text
                 # exists — same placeholder idea as reading attachments.
                 yield {"type": "status", "text": "Đang tìm luật sư..."}
+            plan = self._composed_reply_plan(state, intent_route)
+            if plan is not None:
+                yield from self._stream_composed_reply(state, intent_route, *plan)
+                return
+
             fallback_node = {
                 "luat_su": self._lawyer_lookup_node,
                 "huong_dan": self._platform_guide_node,
@@ -433,17 +460,9 @@ class AskService:
         retrieval_route = self._route_retrieval(state)
 
         if retrieval_route != "co_du_lieu":
-            result = self._fallback_node(state)
-
-            yield {"type": "citations", "citations": []}
-            yield {"type": "chunk", "text": result["answer"]}
-            yield {
-                "type": "done",
-                "status": result["status"],
-                "token_usage": result["token_usage"].model_dump(),
-                "language": state.get("language") or "English",
-                "practice_area": state.get("practice_area"),
-            }
+            yield from self._stream_composed_reply(
+                state, "khong_co_du_lieu", "no_context", FALLBACK_ANSWER
+            )
             return
 
         # Same idea as the "reformat" branch above: doesn't call
@@ -565,6 +584,37 @@ class AskService:
                 "language": state.get("language") or "English",
                 "practice_area": state.get("practice_area"),
             }
+
+    def _stream_composed_reply(
+        self, state: RAGState, route: str, kind: str, fallback_text: str
+    ) -> Iterator[dict]:
+        """ask_stream's side of _composed_reply: yields each piece of the
+        generated reply as soon as Gemini writes it (the old fixed
+        sentences went out as one chunk). Timed under the same node name
+        the graph uses for this route.
+        """
+        node_name = {
+            "khong_an_toan": "safety_fallback",
+            "ngoai_pham_vi": "out_of_scope_fallback",
+            "tan_cong_he_thong": "security_fallback",
+            "khong_co_du_lieu": "fallback",
+        }[route]
+        yield {"type": "citations", "citations": []}
+        with self._timed_node(state, node_name):
+            self._log_node(node_name, kind)
+            for text in self._compose_stream(state, kind, fallback_text):
+                yield {"type": "chunk", "text": text}
+        yield {
+            "type": "done",
+            "status": COMPOSED_REPLY_STATUS[kind],
+            "token_usage": (
+                state.get("token_usage", TokenUsage()) + self.generator.last_usage
+            ).model_dump(),
+            "language": state.get("language") or "English",
+            "practice_area": state.get("practice_area"),
+            "lawyers": [],
+            "booking": None,
+        }
 
     # --- Graph construction ---------------------------------------------------
 
@@ -892,30 +942,69 @@ class AskService:
                 "token_usage": usage,
             }
 
-    def _translate_fixed_fallback(
-        self, state: RAGState, fixed_text: str
-    ) -> tuple[str, TokenUsage]:
-        # These 4 fallbacks (unlike no_context, which is produced mid-
-        # generate — see _extract_no_context_text) are plain Python
-        # constants returned directly, they never go through Gemini so
-        # GENERATION_SYSTEM_PROMPT has no effect on them at all — they must
-        # be translated separately, into the language detected in
-        # intent_guard.
-        language = state.get("language", "Vietnamese")
-        answer = self.generator.translate_fixed_answer(fixed_text, language)
-        usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
-        return answer, usage
+    def _compose_stream(
+        self, state: RAGState, kind: str, fallback_text: str
+    ) -> Iterator[str]:
+        """Streams a GENERATED reply for a turn that doesn't go through
+        retrieval (unsafe / out of scope / greeting / prompt injection /
+        no data) — replaces the old fixed sentence + translation. The
+        prompt sees the recent history and how many times this session
+        already got this same kind of reply (see _count_previous_status),
+        so a repeated question gets a different, fuller answer.
+        fallback_text (the old fixed sentence) is only used if Gemini fails
+        before writing anything.
+        """
+        yield from self.generator.compose_response_stream(
+            kind,
+            state.get("question", ""),
+            self._format_history_brief(state.get("history", [])),
+            state.get("language") or "Vietnamese",
+            self._count_previous_status(
+                state.get("history", []), COMPOSED_REPLY_STATUS[kind]
+            ),
+            fallback_text,
+            self._practice_area_name(state),
+        )
+
+    def _composed_reply(
+        self, state: RAGState, kind: str, fallback_text: str
+    ) -> dict:
+        """Non-streaming _compose_stream, shaped as a node result."""
+        answer = "".join(self._compose_stream(state, kind, fallback_text)).strip()
+        return {
+            "answer": answer,
+            "citations": [],
+            "status": COMPOSED_REPLY_STATUS[kind],
+            "token_usage": state.get("token_usage", TokenUsage())
+            + self.generator.last_usage,
+        }
+
+    def _composed_reply_plan(
+        self, state: RAGState, route: str
+    ) -> tuple[str, str] | None:
+        """Which generated reply (kind, fallback sentence) a route gets, or
+        None for a route that must stay static/LLM-free (keyword-blocked
+        prompt injection, service unavailable) or isn't a composed reply.
+        Shared by the graph nodes and ask_stream so both pick the same.
+        """
+        if route == "khong_an_toan":
+            return "unsafe", UNSAFE_ANSWER
+        if route == "ngoai_pham_vi":
+            if state.get("is_greeting"):
+                return "greeting", GREETING_ANSWER
+            return "out_of_scope", OUT_OF_SCOPE_ANSWER
+        if route == "tan_cong_he_thong" and state.get("language"):
+            # language == "" means the keyword layer blocked it without an
+            # LLM — that branch stays LLM-free, see _security_fallback_node.
+            return "security", SECURITY_ANSWER
+        if route == "khong_co_du_lieu":
+            return "no_context", FALLBACK_ANSWER
+        return None
 
     def _fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "fallback"):
             self._log_node("fallback")
-            answer, usage = self._translate_fixed_fallback(state, FALLBACK_ANSWER)
-            return {
-                "answer": answer,
-                "citations": [],
-                "status": AskStatus.NO_CONTEXT.value,
-                "token_usage": usage,
-            }
+            return self._composed_reply(state, "no_context", FALLBACK_ANSWER)
 
     def _lawyer_lookup_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "lawyer_lookup"):
@@ -957,61 +1046,40 @@ class AskService:
     def _safety_fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "safety_fallback"):
             self._log_node("safety_fallback")
-            answer, usage = self._translate_fixed_fallback(state, UNSAFE_ANSWER)
-            return {
-                "answer": answer,
-                "citations": [],
-                "status": AskStatus.UNSAFE.value,
-                "token_usage": usage,
-            }
+            return self._composed_reply(state, "unsafe", UNSAFE_ANSWER)
 
     def _out_of_scope_fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "out_of_scope_fallback"):
             self._log_node("out_of_scope_fallback")
-            fixed_text = (
-                GREETING_ANSWER if state.get("is_greeting") else OUT_OF_SCOPE_ANSWER
-            )
-            answer, usage = self._translate_fixed_fallback(state, fixed_text)
-            return {
-                "answer": answer,
-                "citations": [],
-                "status": AskStatus.OUT_OF_SCOPE.value,
-                "token_usage": usage,
-            }
+            kind, fallback_text = self._composed_reply_plan(state, "ngoai_pham_vi")
+            return self._composed_reply(state, kind, fallback_text)
 
     def _security_fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "security_fallback"):
             self._log_node("security_fallback")
 
-            language = state.get("language", "Vietnamese")
-            if not language:
-                # Blocked by the hardcoded-keyword layer
-                # (intent_guard._has_injection_keyword) -> never went
-                # through the LLM, so there's no reliable "language" to
-                # translate with via Gemini (_translate_fixed_fallback).
-                # Use langdetect (a local, statistical n-gram library, no
-                # network/LLM call) ONLY to PICK one of the pre-written
-                # static translations — not to classify/reason with it, so
-                # it doesn't break this blocking layer's "fully
-                # LLM-independent" guarantee, while also not defaulting to
-                # English for people asking in Vietnamese/Spanish/French/...
-                # (this is a multilingual system).
-                detected = detect_language_offline(state.get("question", ""))
-                answer = SECURITY_ANSWER_TRANSLATIONS.get(detected, SECURITY_ANSWER_EN)
-                return {
-                    "answer": answer,
-                    "citations": [],
-                    "status": AskStatus.PROMPT_INJECTION.value,
-                    "token_usage": state.get("token_usage", TokenUsage()),
-                }
+            if not state.get("language", "Vietnamese"):
+                return self._keyword_blocked_security_reply(state)
 
-            answer, usage = self._translate_fixed_fallback(state, SECURITY_ANSWER)
-            return {
-                "answer": answer,
-                "citations": [],
-                "status": AskStatus.PROMPT_INJECTION.value,
-                "token_usage": usage,
-            }
+            return self._composed_reply(state, "security", SECURITY_ANSWER)
+
+    def _keyword_blocked_security_reply(self, state: RAGState) -> dict:
+        # Blocked by the hardcoded-keyword layer
+        # (intent_guard._has_injection_keyword) -> never went through the
+        # LLM, and this layer must stay fully LLM-independent (it guards
+        # against attacks on the model itself), so no generated reply here.
+        # Use langdetect (a local, statistical n-gram library, no
+        # network/LLM call) ONLY to PICK one of the pre-written static
+        # translations, then one of its variants at random so a repeated
+        # attempt doesn't get the exact same sentence.
+        detected = detect_language_offline(state.get("question", ""))
+        variants = SECURITY_ANSWER_VARIANTS.get(detected, SECURITY_ANSWER_EN_VARIANTS)
+        return {
+            "answer": random.choice(variants),
+            "citations": [],
+            "status": AskStatus.PROMPT_INJECTION.value,
+            "token_usage": state.get("token_usage", TokenUsage()),
+        }
 
     def _service_unavailable_fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "service_unavailable_fallback"):
@@ -1105,6 +1173,41 @@ class AskService:
         lines = [f"{turn.role.value}: {turn.content}" for turn in recent_turns]
 
         return "\n".join(lines)
+
+    def _format_history_brief(self, history: list[ChatTurn]) -> str:
+        """A short view of the latest messages for _compose_stream: enough
+        to notice "I already answered this" and to follow the thread,
+        without paying for whole legal answers. Drops the "[[n]]" citation
+        markers (they mean nothing without the documents).
+        """
+        limit = self.settings.response_composer_history_chars
+        lines = []
+        for turn in history[-self.settings.response_composer_history_messages :]:
+            content = CITATION_MARKER_RE.sub("", turn.content).strip()
+            if len(content) > limit:
+                content = content[:limit].rstrip() + "…"
+            lines.append(f"{turn.role.value}: {content}")
+        return "\n".join(lines)
+
+    def _count_previous_status(self, history: list[ChatTurn], status: str) -> int:
+        """How many past assistant answers in the history NestJS sent ended
+        with this status — e.g. how many times the user was already refused
+        as unsafe. Turns saved before the backend sent a status count as 0.
+        """
+        return sum(
+            1
+            for turn in history
+            if turn.role == ChatRole.ASSISTANT and turn.status == status
+        )
+
+    def _practice_area_name(self, state: RAGState) -> str | None:
+        slug = state.get("practice_area")
+        if not slug:
+            return None
+        for area in state.get("practice_areas", []):
+            if area.slug == slug:
+                return area.name
+        return None
 
     def _format_full_transcript(self, history: list[ChatTurn]) -> str:
         """Like _format_history, but for AskService._reformat_node's
@@ -1207,7 +1310,10 @@ class AskService:
             last = remaining[-1]
             if last.role != ChatRole.ASSISTANT:
                 return None
-            is_system_error = any(
+            is_system_error = last.status in (
+                AskStatus.SERVICE_UNAVAILABLE.value,
+                AskStatus.ERROR.value,
+            ) or any(
                 self._matches_sentinel(last.content, translation)
                 for translations in (
                     SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS,
