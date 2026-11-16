@@ -39,6 +39,7 @@ from src.services.lawyer_assistant_service import LawyerAssistantService
 from src.services.platform_guide_service import PlatformGuideService
 from src.services.node_metrics_service import NodeMetricsRecorder
 from src.services.reranker_service import RerankerService
+from src.services.web_search_service import WebResult, WebSearchService
 
 # The fixed sentences below are no longer what the user normally sees:
 # each of these turns now gets a GENERATED reply (see
@@ -178,6 +179,10 @@ class RAGState(TypedDict, total=False):
     lawyers: list[str]
     booking: BookingDraft | None
     retrieval_query: str
+    # True once _web_search_node ran for this turn — the citations and
+    # reference_text then hold web results, and a NO_CONTEXT answer from
+    # generate_web ends the turn instead of searching again.
+    web_searched: bool
     reference_text: str
     citations: list[Citation]
     answer: str
@@ -221,6 +226,9 @@ class AskService:
         self.platform_guide = PlatformGuideService(provider, model)
         self.attachment_service = AttachmentService()
         self.es_store = ElasticsearchChunkStore()
+        # Fallback source when the document store has nothing that answers
+        # a LEGAL question — see _web_search_node.
+        self.web_search = WebSearchService()
         self.reranker = RerankerService()
         self.citation_formatter = CitationFormatter()
         self.metrics = NodeMetricsRecorder(
@@ -460,16 +468,25 @@ class AskService:
         retrieval_route = self._route_retrieval(state)
 
         if retrieval_route != "co_du_lieu":
-            yield from self._stream_composed_reply(
-                state, "khong_co_du_lieu", "no_context", FALLBACK_ANSWER
-            )
+            yield from self._stream_web_path(state)
             return
 
+        yield from self._stream_generate(state)
+
+    def _stream_generate(self, state: RAGState, web: bool = False) -> Iterator[dict]:
+        """Streams the main answer from state["reference_text"] — the
+        document store's chunks, or web results when web=True (see
+        _stream_web_path). Doesn't call _generate_node directly since it
+        needs to yield each chunk as it's produced, so it's logged
+        separately here (same idea as the "reformat" branch in ask_stream).
+        """
         # Same idea as the "reformat" branch above: doesn't call
         # _generate_node directly since it needs to yield each chunk as
         # it's produced, so it's logged separately here.
-        with self._timed_node(state, "generate"):
-            self._log_node("generate")
+        node_name = "generate_web" if web else "generate"
+        switch_to_web = False
+        with self._timed_node(state, node_name):
+            self._log_node(node_name)
             language = state.get("language", "Vietnamese")
 
             full_answer = ""  # the ORIGINAL text the model wrote, markers
@@ -495,7 +512,7 @@ class AskService:
             stray_marker_cut = False
             display_buffer = ""
 
-            for text_chunk in self.generator.generate_answer_stream(
+            answer_stream = self.generator.generate_answer_stream(
                 state["question"],
                 state["history_text"],
                 state["reference_text"],
@@ -504,7 +521,9 @@ class AskService:
                 state["max_output_tokens"],
                 state.get("style_key"),
                 state.get("attachments"),
-            ):
+                web=web,
+            )
+            for text_chunk in answer_stream:
                 full_answer += text_chunk
                 display_buffer += text_chunk
 
@@ -514,6 +533,15 @@ class AskService:
                     checked_marker = True
                     if display_buffer.startswith(NO_CONTEXT_MARKER):
                         is_no_context = True
+                        if not web and self.web_search.enabled:
+                            # The documents found don't answer the
+                            # question — nothing has been shown yet, so
+                            # stop here and answer from the web instead.
+                            switch_to_web = True
+                            close = getattr(answer_stream, "close", None)
+                            if close is not None:
+                                close()
+                            break
                         display_buffer = display_buffer[
                             len(NO_CONTEXT_MARKER) :
                         ].lstrip()
@@ -544,46 +572,79 @@ class AskService:
                     yield {"type": "chunk", "text": display_buffer}
                     display_buffer = ""
 
-            # Flush whatever's left in the buffer (case: an answer shorter
-            # than len(NO_CONTEXT_MARKER) that never went through the
-            # forwarding branch above, or a held-back tail that, in the
-            # end, wasn't actually a marker) — skipped if already cut due
-            # to a stray marker.
-            if display_buffer and not stray_marker_cut:
-                yield {"type": "chunk", "text": display_buffer}
-
-            # Only know exactly which citations were used once we have
-            # full_answer — send the "citations" event exactly once here
-            # (not sent early with the top-K before generating, since at
-            # that point we don't yet know which document(s) the model
-            # actually relied on via the "[[n]]" marker(s)).
-            if self._extract_no_context_text(full_answer) is not None:
-                status = AskStatus.NO_CONTEXT.value
-                used_citations: list[Citation] = []
-            elif self._is_generation_error(full_answer):
-                status = AskStatus.ERROR.value
-                used_citations = []
-            else:
-                status = AskStatus.ANSWERED.value
-                used_citations = self._filter_used_citations(
-                    full_answer,
-                    state.get("citations", []),
-                    bool(state.get("attachments")),
+            if switch_to_web:
+                state["token_usage"] = (
+                    state.get("token_usage", TokenUsage()) + self.generator.last_usage
                 )
-            total_usage = (
-                state.get("token_usage", TokenUsage()) + self.generator.last_usage
+            else:
+                yield from self._finish_streamed_answer(
+                    state, full_answer, display_buffer, stray_marker_cut
+                )
+        if switch_to_web:
+            yield from self._stream_web_path(state)
+
+    def _finish_streamed_answer(
+        self,
+        state: RAGState,
+        full_answer: str,
+        display_buffer: str,
+        stray_marker_cut: bool,
+    ) -> Iterator[dict]:
+        # Flush whatever's left in the buffer (case: an answer shorter
+        # than len(NO_CONTEXT_MARKER) that never went through the
+        # forwarding branch above, or a held-back tail that, in the
+        # end, wasn't actually a marker) — skipped if already cut due
+        # to a stray marker.
+        if display_buffer and not stray_marker_cut:
+            yield {"type": "chunk", "text": display_buffer}
+
+        # Only know exactly which citations were used once we have
+        # full_answer — send the "citations" event exactly once here
+        # (not sent early with the top-K before generating, since at
+        # that point we don't yet know which document(s) the model
+        # actually relied on via the "[[n]]" marker(s)).
+        if self._extract_no_context_text(full_answer) is not None:
+            status = AskStatus.NO_CONTEXT.value
+            used_citations: list[Citation] = []
+        elif self._is_generation_error(full_answer):
+            status = AskStatus.ERROR.value
+            used_citations = []
+        else:
+            status = AskStatus.ANSWERED.value
+            used_citations = self._filter_used_citations(
+                full_answer,
+                state.get("citations", []),
+                bool(state.get("attachments")),
             )
-            yield {
-                "type": "citations",
-                "citations": [c.model_dump() for c in used_citations],
-            }
-            yield {
-                "type": "done",
-                "status": status,
-                "token_usage": total_usage.model_dump(),
-                "language": state.get("language") or "English",
-                "practice_area": state.get("practice_area"),
-            }
+        total_usage = (
+            state.get("token_usage", TokenUsage()) + self.generator.last_usage
+        )
+        yield {
+            "type": "citations",
+            "citations": [c.model_dump() for c in used_citations],
+        }
+        yield {
+            "type": "done",
+            "status": status,
+            "token_usage": total_usage.model_dump(),
+            "language": state.get("language") or "English",
+            "practice_area": state.get("practice_area"),
+        }
+
+    def _stream_web_path(self, state: RAGState) -> Iterator[dict]:
+        """The stream's side of _web_search_node -> generate_web / fallback:
+        search the web, answer from the results, or give the generated
+        "no data" reply when the web has nothing either.
+        """
+        if self.web_search.enabled:
+            yield {"type": "status", "text": "Đang tìm kiếm trên web..."}
+        state.update(self._web_search_node(state))
+        if self._route_web_search(state) == "co_ket_qua":
+            yield from self._stream_generate(state, web=True)
+            return
+        yield from self._stream_composed_reply(
+            state, "khong_co_du_lieu", "no_context", FALLBACK_ANSWER
+        )
 
     def _stream_composed_reply(
         self, state: RAGState, route: str, kind: str, fallback_text: str
@@ -624,6 +685,8 @@ class AskService:
         workflow.add_node("intent_guard", self._intent_guard_node)
         workflow.add_node("retrieve", self._retrieve_node)
         workflow.add_node("generate", self._generate_node)
+        workflow.add_node("web_search", self._web_search_node)
+        workflow.add_node("generate_web", self._generate_web_node)
         workflow.add_node("reformat", self._reformat_node)
         workflow.add_node("fallback", self._fallback_node)
         workflow.add_node("lawyer_lookup", self._lawyer_lookup_node)
@@ -657,11 +720,23 @@ class AskService:
             self._route_retrieval,
             {
                 "co_du_lieu": "generate",
-                "khong_co_du_lieu": "fallback",
+                "khong_co_du_lieu": "web_search",
             },
         )
 
-        workflow.add_edge("generate", END)
+        # The documents were found but the model judged they don't answer
+        # the question (NO_CONTEXT) -> try the web before giving up.
+        workflow.add_conditional_edges(
+            "generate",
+            self._route_after_generate,
+            {"tim_tren_web": "web_search", "xong": END},
+        )
+        workflow.add_conditional_edges(
+            "web_search",
+            self._route_web_search,
+            {"co_ket_qua": "generate_web", "khong_co_ket_qua": "fallback"},
+        )
+        workflow.add_edge("generate_web", END)
         workflow.add_edge("reformat", END)
         workflow.add_edge("fallback", END)
         workflow.add_edge("lawyer_lookup", END)
@@ -774,9 +849,17 @@ class AskService:
             )
 
             search_started = time.perf_counter()
-            hits = self.es_store.hybrid_search(
-                query_vector, retrieval_query, pool_size=pool_size
-            )
+            try:
+                hits = self.es_store.hybrid_search(
+                    query_vector, retrieval_query, pool_size=pool_size
+                )
+            except Exception as exc:
+                # e.g. the index doesn't exist yet on a fresh machine, or
+                # Elasticsearch is down — treat as "no documents" so the
+                # question still gets answered from the web (see
+                # _web_search_node) instead of failing the whole request.
+                print(f"[retrieve] hybrid_search failed, treating as no hits: {exc}")
+                hits = []
             search_elapsed_ms = (time.perf_counter() - search_started) * 1000
             self.metrics.record(request_id, "retrieve.search", search_elapsed_ms)
 
@@ -827,8 +910,15 @@ class AskService:
             }
 
     def _generate_node(self, state: RAGState) -> dict:
-        with self._timed_node(state, "generate"):
-            self._log_node("generate")
+        return self._generate(state, web=False)
+
+    def _generate_web_node(self, state: RAGState) -> dict:
+        return self._generate(state, web=True)
+
+    def _generate(self, state: RAGState, web: bool) -> dict:
+        node_name = "generate_web" if web else "generate"
+        with self._timed_node(state, node_name):
+            self._log_node(node_name)
             answer = self.generator.generate_answer(
                 state["question"],
                 state["history_text"],
@@ -838,6 +928,7 @@ class AskService:
                 state["max_output_tokens"],
                 state.get("style_key"),
                 state.get("attachments"),
+                web=web,
             )
             usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
 
@@ -1001,6 +1092,54 @@ class AskService:
             return "no_context", FALLBACK_ANSWER
         return None
 
+    def _web_search_node(self, state: RAGState) -> dict:
+        with self._timed_node(state, "web_search"):
+            query = (
+                state.get("retrieval_query")
+                or state.get("retrieval_query_vi")
+                or state.get("question_vi")
+                or state.get("question", "")
+            )
+            self._log_node("web_search", query[:80])
+            results = self.web_search.search(query)
+            reference_text, citations = self._build_web_reference(results)
+            return {
+                "web_searched": True,
+                "reference_text": reference_text,
+                "citations": citations,
+            }
+
+    def _build_web_reference(
+        self, results: list[WebResult]
+    ) -> tuple[str, list[Citation]]:
+        """Same shape as _build_reference, for web results: numbered
+        "NGUỒN WEB n" blocks for the prompt (see system_web.md) and
+        matching citations carrying the url/site instead of a document_id.
+        """
+        blocks: list[str] = []
+        citations: list[Citation] = []
+        for index, result in enumerate(results, start=1):
+            kind = "chính thống" if result.official else "khác"
+            blocks.append(
+                f"--- NGUỒN WEB {index} ---\n"
+                f"Tiêu đề: {result.title}\n"
+                f"Trang: {result.site} (Loại: {kind})\n"
+                f"Nội dung: {result.content}\n"
+            )
+            citations.append(
+                Citation(
+                    index=index,
+                    text=f"{result.title} ({result.site})",
+                    content=result.content,
+                    document_title=result.title,
+                    score=result.score,
+                    source_type="web",
+                    url=result.url,
+                    site=result.site,
+                )
+            )
+        return "\n".join(blocks), citations
+
     def _fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "fallback"):
             self._log_node("fallback")
@@ -1132,6 +1271,18 @@ class AskService:
 
         return "hop_le"
 
+    def _route_after_generate(self, state: RAGState) -> str:
+        if (
+            state.get("status") == AskStatus.NO_CONTEXT.value
+            and not state.get("web_searched")
+            and self.web_search.enabled
+        ):
+            return "tim_tren_web"
+        return "xong"
+
+    def _route_web_search(self, state: RAGState) -> str:
+        return "co_ket_qua" if state.get("citations") else "khong_co_ket_qua"
+
     def _route_retrieval(self, state: RAGState) -> str:
         # A file/image attachment is also enough to go to generate even if
         # retrieval from the general legal corpus returned nothing — the
@@ -1248,6 +1399,9 @@ class AskService:
                     citation.article,
                     citation.clause,
                     citation.point,
+                    # Web citations have no document_id — tell them apart
+                    # by their page.
+                    citation.url,
                 )
                 if key not in seen:
                     seen.add(key)
