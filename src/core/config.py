@@ -146,6 +146,28 @@ class Settings(BaseSettings):
     summarize_conversation_max_output_tokens: int = 4096
     full_history_summary_max_turns: int = 40
 
+    # Web search (Tavily) when the legal document store has nothing that
+    # answers a LEGAL question — see WebSearchService. Empty key = off.
+    tavily_api_key: str = ""
+    web_search_enabled: bool = True
+    # Searched FIRST and alone; a general search only runs when these give
+    # fewer than web_search_min_results usable results.
+    web_search_official_domains: list[str] = [
+        "vbpl.vn",
+        "chinhphu.vn",
+        "moj.gov.vn",
+        "quochoi.vn",
+        "thuvienphapluat.vn",
+        "luatvietnam.vn",
+    ]
+    web_search_depth: str = "basic"
+    web_search_max_results: int = 5
+    web_search_min_results: int = 2
+    web_search_min_score: float = 0.5
+    web_search_content_chars: int = 1500
+    web_search_timeout_seconds: float = 6.0
+    web_search_cache_ttl_seconds: int = 6 * 3600
+
     retrieval_top_k: int = 5
     retrieval_knn_k: int = 10
     retrieval_num_candidates: int = 50
