@@ -62,6 +62,14 @@ class Citation(BaseModel):
     # (see pdf-citation-viewer.tsx); a normal PDF/DOCX/TXT still gets the
     # precise in-page highlight via text matching, this field is ignored.
     page: int | None = None
+    # "internal" for a chunk of the legal document store, "web" for a web
+    # search result (the store had nothing — see AskService._web_search_node).
+    # A web citation has no document_id; the FE opens `url` instead and
+    # labels it as a web source.
+    source_type: str = "internal"
+    url: str | None = None
+    # Host of `url` without "www." (e.g. "thuvienphapluat.vn").
+    site: str | None = None
 
 
 class ChatTurn(BaseModel):
