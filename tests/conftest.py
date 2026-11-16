@@ -11,6 +11,9 @@ _REQUIRED_DUMMY_ENV = {
     "POSTGRES_PASSWORD": "test_password",
     "MINIO_ACCESS_KEY": "test_access_key",
     "MINIO_SECRET_KEY": "test_secret_key",
+    # Web search off unless a test turns it on with a fake client — the
+    # dev machine's .env may hold a real Tavily key.
+    "TAVILY_API_KEY": "",
 }
 
 

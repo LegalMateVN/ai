@@ -170,6 +170,13 @@ REWRITE_PROMPT_TEMPLATE = load_prompt("generation/rewrite_query.md")
 
 ANSWER_PROMPT_TEMPLATE = load_prompt("generation/answer.md")
 
+# Used instead of GENERATION_SYSTEM_PROMPT / ANSWER_PROMPT_TEMPLATE when the
+# answer is grounded on WEB search results (the document store had nothing
+# — see AskService._web_search_node): the answer must open with a line
+# saying the information comes from the web, and cites "NGUỒN WEB n".
+GENERATION_WEB_SYSTEM_PROMPT = load_prompt("generation/system_web.md")
+ANSWER_WEB_PROMPT_TEMPLATE = load_prompt("generation/answer_web.md")
+
 TITLE_PROMPT_TEMPLATE = load_prompt("generation/title.md")
 
 # Used when the user just asks to re-present the IMMEDIATELY PRECEDING
@@ -303,8 +310,10 @@ class GenerationService:
         language: str,
         target_words: int,
         style_key: str | None,
+        web: bool = False,
     ) -> str:
-        return GENERATION_SYSTEM_PROMPT.format(
+        template = GENERATION_WEB_SYSTEM_PROMPT if web else GENERATION_SYSTEM_PROMPT
+        return template.format(
             language=language,
             no_context_marker=NO_CONTEXT_MARKER,
             length_guidance=_build_length_guidance(target_words, style_key),
@@ -320,9 +329,10 @@ class GenerationService:
         max_output_tokens: int = 2048,
         style_key: str | None = None,
         attachments: list[ResolvedAttachment] | None = None,
+        web: bool = False,
     ) -> str:
         self.last_usage = TokenUsage()
-        prompt = ANSWER_PROMPT_TEMPLATE.format(
+        prompt = (ANSWER_WEB_PROMPT_TEMPLATE if web else ANSWER_PROMPT_TEMPLATE).format(
             history_text=history_text,
             reference_text=reference_text,
             question=question,
@@ -336,7 +346,7 @@ class GenerationService:
                 config=types.GenerateContentConfig(
                     model_selection_config=self._model_selection_config(),
                     system_instruction=self._build_generation_system_prompt(
-                        language, target_words, style_key
+                        language, target_words, style_key, web
                     ),
                     temperature=self.settings.generation_temperature,
                     # AUTOMATIC — no separate thinking cap enforced
@@ -487,9 +497,10 @@ class GenerationService:
         max_output_tokens: int = 2048,
         style_key: str | None = None,
         attachments: list[ResolvedAttachment] | None = None,
+        web: bool = False,
     ) -> Iterator[str]:
         self.last_usage = TokenUsage()
-        prompt = ANSWER_PROMPT_TEMPLATE.format(
+        prompt = (ANSWER_WEB_PROMPT_TEMPLATE if web else ANSWER_PROMPT_TEMPLATE).format(
             history_text=history_text,
             reference_text=reference_text,
             question=question,
@@ -503,7 +514,7 @@ class GenerationService:
                 config=types.GenerateContentConfig(
                     model_selection_config=self._model_selection_config(),
                     system_instruction=self._build_generation_system_prompt(
-                        language, target_words, style_key
+                        language, target_words, style_key, web
                     ),
                     temperature=self.settings.generation_temperature,
                     # AUTOMATIC — see the comment on generate_answer.
