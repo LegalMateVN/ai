@@ -59,3 +59,27 @@ def test_non_answered_examples_have_no_article_or_summary():
 def test_covers_every_status_at_least_once():
     statuses = {example["outputs"]["expected_status"] for example in build_examples()}
     assert statuses == VALID_STATUSES
+
+
+def test_follow_up_query_cases_and_checker():
+    from evals.follow_up_queries import build_cases, check
+
+    cases = build_cases()
+    assert cases
+    for case in cases:
+        assert case["question"].strip()
+        assert case["turns"] or case["summary"]
+        assert case["must_include"] or case["verbatim"]
+
+    by_name = {case["name"]: case for case in cases}
+    fined = by_name["lược chủ đề: bị phạt"]
+    assert check(fined, "Công ty chậm trả lương có bị xử phạt không?") == []
+    assert check(fined, "Công ty có bị phạt không?")  # topic not filled in
+
+    switch = by_name["đổi chủ đề: không ghép ngữ cảnh cũ"]
+    assert check(switch, "Ly hôn cần giấy tờ gì?") == []
+    assert check(switch, "Ly hôn khi công ty nợ lương cần giấy tờ gì?")
+
+    verbatim = by_name["đã đủ nghĩa: giữ nguyên"]
+    assert check(verbatim, verbatim["question"]) == []
+    assert check(verbatim, verbatim["question"] + " theo luật mới")
