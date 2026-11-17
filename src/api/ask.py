@@ -18,6 +18,7 @@ def ask(payload: AskRequest) -> AskResponse:
         style_key=payload.style_key,
         attachments=payload.attachments,
         practice_areas=payload.practice_areas,
+        history_summary=payload.history_summary,
     )
 
 
@@ -34,6 +35,7 @@ def ask_stream(payload: AskRequest) -> StreamingResponse:
             payload.style_key,
             payload.attachments,
             payload.practice_areas,
+            payload.history_summary,
         ):
             yield format_sse_event(event)
 
