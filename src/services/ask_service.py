@@ -197,6 +197,9 @@ class RAGState(TypedDict, total=False):
     # pre-filled — see LawyerAnswer.lawyers / LawyerAnswer.booking.
     lawyers: list[str]
     booking: BookingDraft | None
+    # See IntentClassification.wants_web_search / web_query_vi.
+    wants_web_search: bool
+    web_query_vi: str
     retrieval_query: str
     # True once _web_search_node ran for this turn — the citations and
     # reference_text then hold web results, and a NO_CONTEXT answer from
@@ -395,6 +398,10 @@ class AskService:
         state.update(self._intent_guard_node(state))
         intent_route = self._route_intent(state)
 
+        if intent_route == "tim_tren_web":
+            yield from self._stream_web_path(state)
+            return
+
         if intent_route not in ("hop_le", "dinh_dang_lai"):
             if intent_route == "luat_su":
                 # The tool round trips take a few seconds before any text
@@ -544,7 +551,7 @@ class AskService:
             display_buffer = ""
 
             answer_stream = self.generator.generate_answer_stream(
-                state["question"],
+                self._question_for_answer(state, web),
                 state["history_text"],
                 state["reference_text"],
                 language,
@@ -737,6 +744,7 @@ class AskService:
             {
                 "hop_le": "retrieve",
                 "dinh_dang_lai": "reformat",
+                "tim_tren_web": "web_search",
                 "luat_su": "lawyer_lookup",
                 "huong_dan": "platform_guide",
                 "khong_an_toan": "safety_fallback",
@@ -795,6 +803,7 @@ class AskService:
                 f"is_reformat_only={classification.is_reformat_only} "
                 f"is_full_history_summary={classification.is_full_history_summary} "
                 f"is_greeting={classification.is_greeting} "
+                f"wants_web_search={classification.wants_web_search} "
                 f"language={classification.language} "
                 f"practice_area={classification.practice_area}",
             )
@@ -807,6 +816,8 @@ class AskService:
                 "language": classification.language,
                 "question_vi": classification.question_vi,
                 "retrieval_query_vi": classification.retrieval_query_vi,
+                "wants_web_search": classification.wants_web_search,
+                "web_query_vi": classification.web_query_vi,
                 "practice_area": classification.practice_area,
                 "token_usage": usage,
             }
@@ -948,7 +959,7 @@ class AskService:
         with self._timed_node(state, node_name):
             self._log_node(node_name)
             answer = self.generator.generate_answer(
-                state["question"],
+                self._question_for_answer(state, web),
                 state["history_text"],
                 state["reference_text"],
                 state.get("language", "Vietnamese"),
@@ -1124,20 +1135,48 @@ class AskService:
 
     def _web_search_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "web_search"):
-            query = (
+            # web_query_vi (legal terms, typos fixed) first; the query the
+            # document store used is the fallback when it is missing or
+            # finds nothing.
+            fallback_query = (
                 state.get("retrieval_query")
                 or state.get("retrieval_query_vi")
                 or state.get("question_vi")
                 or state.get("question", "")
             )
-            self._log_node("web_search", query[:80])
-            results = self.web_search.search(query)
+            queries = [
+                q
+                for q in dict.fromkeys(
+                    " ".join(str(q).split())
+                    for q in (state.get("web_query_vi"), fallback_query)
+                )
+                if q
+            ]
+            results = []
+            for query in queries:
+                self._log_node("web_search", query[:80])
+                results = self.web_search.search(query)
+                if results:
+                    break
             reference_text, citations = self._build_web_reference(results)
             return {
                 "web_searched": True,
                 "reference_text": reference_text,
                 "citations": citations,
             }
+
+    def _question_for_answer(self, state: RAGState, web: bool) -> str:
+        """The user's own question, except when it was only a request to
+        search the web ("tìm trên web giúp tôi"): the legal question it
+        points back to (retrieval_query_vi) is added so the answer covers
+        that question instead of the request itself."""
+        question = state["question"]
+        if not (web and state.get("wants_web_search")):
+            return question
+        target = (state.get("retrieval_query_vi") or "").strip()
+        if not target or target == (state.get("question_vi") or question).strip():
+            return question
+        return f"{question}\n(Câu hỏi pháp lý cần trả lời: {target})"
 
     def _build_web_reference(
         self, results: list[WebResult]
@@ -1298,6 +1337,9 @@ class AskService:
             state.get("history", [])
         ):
             return "dinh_dang_lai"
+
+        if state.get("wants_web_search") and self.web_search.enabled:
+            return "tim_tren_web"
 
         return "hop_le"
 

@@ -75,6 +75,17 @@ class IntentClassification(NamedTuple):
     # other branch. Used by the backend to suggest lawyers when the answer
     # is no_context.
     practice_area: str | None = None
+    # True when intent=LEGAL and the user explicitly asked to search the
+    # web ("tìm trên web giúp tôi") — AskService then skips the document
+    # store and goes straight to web search (see _route_intent).
+    wants_web_search: bool = False
+    # A Google-style query in standard legal terms for the web search:
+    # typos and missing diacritics fixed, slang mapped to legal terms
+    # ("thủ tiêu" -> "giết người"). The verbatim question scores below
+    # web_search_min_score on Tavily for colloquial wording, so every
+    # result was dropped. "" when the model left it out — the web search
+    # then uses retrieval_query as before.
+    web_query_vi: str = ""
 
 # This keyword group is kept as a hard LLM-independent blocking layer for a
 # reason: these are questions deliberately targeting the classifier itself
@@ -296,6 +307,15 @@ class IntentGuardService:
                     language=language,
                     question_vi=question_vi,
                     retrieval_query_vi=retrieval_query_vi,
+                    wants_web_search=(
+                        intent == AskIntent.LEGAL
+                        and bool(data.get("wants_web_search", False))
+                    ),
+                    web_query_vi=(
+                        str(data.get("web_query_vi") or "").strip()
+                        if intent == AskIntent.LEGAL
+                        else ""
+                    ),
                     practice_area=(
                         self._pick_practice_area(
                             data.get("practice_area"), practice_areas
