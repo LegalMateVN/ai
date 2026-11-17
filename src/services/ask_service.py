@@ -523,9 +523,10 @@ class AskService:
         # it's produced, so it's logged separately here.
         node_name = "generate_web" if web else "generate"
         switch_to_web = False
-        with self._timed_node(state, node_name):
+        with self._timed_node(state, node_name) as metrics:
             self._log_node(node_name)
             language = state.get("language", "Vietnamese")
+            stream_started = time.perf_counter()
 
             full_answer = ""  # the ORIGINAL text the model wrote, markers
             # "[[n]]" included as-is — used to filter citations at the end.
@@ -562,6 +563,12 @@ class AskService:
                 web=web,
             )
             for text_chunk in answer_stream:
+                if "first_chunk_ms" not in metrics:
+                    # Time from the call to the model's first text: almost
+                    # all of it is the model thinking.
+                    metrics["first_chunk_ms"] = (
+                        time.perf_counter() - stream_started
+                    ) * 1000
                 full_answer += text_chunk
                 display_buffer += text_chunk
 
@@ -610,6 +617,10 @@ class AskService:
                     yield {"type": "chunk", "text": display_buffer}
                     display_buffer = ""
 
+            if not switch_to_web:
+                # The stream was read to the end, so usage and
+                # finish_reason are final (a closed stream has neither).
+                metrics.update(self._generation_metrics())
             if switch_to_web:
                 state["token_usage"] = (
                     state.get("token_usage", TokenUsage()) + self.generator.last_usage
@@ -956,7 +967,7 @@ class AskService:
 
     def _generate(self, state: RAGState, web: bool) -> dict:
         node_name = "generate_web" if web else "generate"
-        with self._timed_node(state, node_name):
+        with self._timed_node(state, node_name) as metrics:
             self._log_node(node_name)
             answer = self.generator.generate_answer(
                 self._question_for_answer(state, web),
@@ -969,6 +980,7 @@ class AskService:
                 state.get("attachments"),
                 web=web,
             )
+            metrics.update(self._generation_metrics())
             usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
 
             # Even when retrieval found documents above the RRF threshold,
@@ -1384,11 +1396,30 @@ class AskService:
         correct.
         """
         start = time.perf_counter()
+        # Extra fields the node body may fill in (see
+        # _generation_metrics), written on the same metrics row.
+        extra: dict = {}
         try:
-            yield
+            yield extra
         finally:
             duration_ms = (time.perf_counter() - start) * 1000
-            self.metrics.record(state.get("request_id", ""), name, duration_ms)
+            self.metrics.record(state.get("request_id", ""), name, duration_ms, **extra)
+
+    def _generation_metrics(self) -> dict:
+        """Token counts and finish_reason of the answer call that just
+        finished, for the generate/generate_web metrics row. Thinking
+        tokens show how much of the wait is the model thinking, and
+        cached_tokens whether Gemini's implicit cache hits the system
+        prompt.
+        """
+        usage = self.generator.last_usage
+        return {
+            "prompt_tokens": usage.prompt_tokens,
+            "cached_tokens": getattr(self.generator, "last_cached_tokens", 0),
+            "thinking_tokens": usage.thinking_tokens,
+            "answer_tokens": usage.answer_tokens,
+            "finish_reason": getattr(self.generator, "last_finish_reason", None),
+        }
 
     def _format_history(
         self, history: list[ChatTurn], summary: str | None = None
