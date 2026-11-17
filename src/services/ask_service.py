@@ -104,6 +104,11 @@ COMPOSED_REPLY_STATUS: dict[str, str] = {
     "no_context": AskStatus.NO_CONTEXT.value,
 }
 
+# Words that usually mean a question leans on an earlier turn. Only a cheap
+# guess for _maybe_start_speculative_embed (skip embedding the raw question
+# early when it will probably be rewritten) — whether the search query
+# really needs the conversation's context is decided by intent_guard (see
+# _resolve_retrieval_query).
 CONTEXT_DEPENDENT_WORDS = [
     "nó", "điều đó", "vậy còn", "bao nhiêu", "mức phạt này",
     "trường hợp này", "khi đó", "thì sao", "như thế nào",
@@ -1570,34 +1575,37 @@ class AskService:
         retrieval_query_vi: str,
         has_image_attachment: bool = False,
     ) -> str:
-        """`question` here is ALWAYS question_vi (see the call site in
-        _retrieve_node). Same needs_rewrite condition as before (BEHAVIOR
-        of when a rewrite is needed hasn't changed), but this NO LONGER
-        calls generator.rewrite_query itself (a separate Gemini call) — it
-        uses retrieval_query_vi directly, which intent_guard already
-        computed WITHIN THE SAME classification call (see guard.md,
-        IntentGuardService), folding 2 sequential calls into 1. See
-        latency-optimization-notes.md item #10.
-        GenerationService.rewrite_query is still kept around (not deleted)
-        as a fallback path if evals later show this merge is less accurate.
+        """The query used for retrieval and web search. `question` here is
+        ALWAYS question_vi (see the call site in _retrieve_node).
 
-        has_image_attachment also forces retrieval_query_vi to be trusted
-        even without a context-dependent pronoun: guard.md now asks the
-        model to fold legal keywords describing what it SEES in an attached
-        image into retrieval_query_vi (retrieval itself never looks at the
-        image — see the "attachments" field's comment in RAGState), so a
-        vague first-turn question like "ảnh này vi phạm luật gì" still needs
-        that enrichment even though there's no history to rewrite from.
+        retrieval_query_vi is written by intent_guard IN THE SAME call as
+        the classification (see guard.md, IntentGuardService — no extra
+        Gemini call; latency-optimization-notes.md item #10): question_vi
+        made standalone. guard.md asks for it verbatim when the question
+        already stands on its own, and with the missing subject filled in
+        from the history/summary when it is a follow-up — whether it uses
+        a pronoun ("mức phạt này thì sao") or just leaves the topic out
+        ("công ty có bị phạt không?", "mất bao lâu?").
+
+        So it is trusted whenever there is a conversation to resolve
+        against. It used to be trusted only when the question contained
+        one of CONTEXT_DEPENDENT_WORDS, which missed elliptical follow-ups:
+        "Công ty có bị phạt không?" after a question about unpaid wages
+        was searched word for word and found nothing relevant.
+
+        has_image_attachment also forces it on a first turn: guard.md asks
+        the model to fold legal keywords describing what it SEES in an
+        attached image into retrieval_query_vi (retrieval itself never
+        looks at the image), so "ảnh này vi phạm luật gì" still gets that
+        enrichment with no history.
+
+        An empty retrieval_query_vi (field missing, parse error) falls
+        back to question_vi — never worse than searching the raw question.
         """
-        needs_rewrite = has_image_attachment or (
-            history_text.strip()
-            and any(word in question.lower() for word in CONTEXT_DEPENDENT_WORDS)
-        )
-
-        if not needs_rewrite:
+        if not (has_image_attachment or history_text.strip()):
             return question
 
-        return retrieval_query_vi or question
+        return retrieval_query_vi.strip() or question
 
     def _maybe_start_speculative_embed(
         self, question: str, history_text: str
@@ -1619,8 +1627,10 @@ class AskService:
            can trust question_vi == question without waiting for
            intent_guard to confirm it.
         2. The question contains no context-dependent keyword
-           (CONTEXT_DEPENDENT_WORDS) — meaning retrieval_query will also
-           == question (_resolve_retrieval_query won't need a rewrite).
+           (CONTEXT_DEPENDENT_WORDS) — a cheap guess that retrieval_query
+           will == question. With a conversation, intent_guard may still
+           fill a missing topic in (see _resolve_retrieval_query); the
+           guess is then just discarded.
 
         _consume_speculative_embed cross-checks the REAL retrieval_query
         (once intent_guard's result is available) against the `question`
