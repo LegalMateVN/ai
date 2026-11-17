@@ -15,7 +15,9 @@ def _service(monkeypatch, intent: AskIntent, *, is_greeting=False, language="Vie
     service = AskService()
     calls: list[dict] = []
 
-    def _fake_classify(question, history_text="", attachments=None, practice_areas=None):
+    def _fake_classify(
+        question, history_text="", attachments=None, practice_areas=None, persona=None
+    ):
         return IntentClassification(
             intent=intent,
             is_reformat_only=False,
