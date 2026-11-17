@@ -103,3 +103,44 @@ def test_injection_keyword_block_sets_retrieval_query_vi_to_question(
 
     assert result.intent == AskIntent.PROMPT_INJECTION
     assert result.retrieval_query_vi == result.question_vi
+
+
+def test_classify_parses_web_search_fields(dummy_settings_env):
+    service = IntentGuardService()
+    service.client = _FakeClient(
+        json.dumps(
+            {
+                "label": AskIntent.LEGAL.value,
+                "language": "Vietnamese",
+                "question_vi": "tìm trên web giúp tôi",
+                "retrieval_query_vi": "mức phạt tội giết người",
+                "wants_web_search": True,
+                "web_query_vi": " tội giết người bị phạt thế nào ",
+            }
+        )
+    )
+
+    result = service.classify("tìm trên web giúp tôi")
+
+    assert result.wants_web_search is True
+    assert result.web_query_vi == "tội giết người bị phạt thế nào"
+
+
+def test_web_search_fields_are_dropped_when_not_legal(dummy_settings_env):
+    service = IntentGuardService()
+    service.client = _FakeClient(
+        json.dumps(
+            {
+                "label": AskIntent.OUT_OF_SCOPE.value,
+                "language": "Vietnamese",
+                "question_vi": "thời tiết hôm nay",
+                "wants_web_search": True,
+                "web_query_vi": "thời tiết",
+            }
+        )
+    )
+
+    result = service.classify("thời tiết hôm nay")
+
+    assert result.wants_web_search is False
+    assert result.web_query_vi == ""
