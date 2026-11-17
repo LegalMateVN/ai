@@ -251,7 +251,7 @@ Elasticsearch trên Mac đang trống, nên mọi câu hỏi pháp lý sẽ rơi
 |---|---|---|---|
 | 1 | Phần 1: câu trả lời sinh tự động + `status` trong history | ai, fe-be (nhỏ) | ✅ ai#11, fe-be#77 |
 | 2 | Phần 3: web search (Tavily) + nhãn "Nguồn web" | ai, fe-be (backend + FE) | ✅ ai#12, fe-be#78 |
-| 3 | Phần 2: cửa sổ 3 cặp + tóm tắt cuộn | ai, fe-be | PR ai (feat/chat-history-memory), fe-be (feat/chat-history-memory) |
+| 3 | Phần 2: cửa sổ 3 cặp + tóm tắt cuộn | ai, fe-be | ai#13, fe-be#80 |
 | 4 | Phần 4: chọn từng mục theo ưu tiên | | |
 
 Cần từ bạn trước khi làm bước 2: **`TAVILY_API_KEY`**. Bạn tự điền vào `ai/.env`, mình không commit file này.
