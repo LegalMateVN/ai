@@ -179,6 +179,12 @@ ANSWER_WEB_PROMPT_TEMPLATE = load_prompt("generation/answer_web.md")
 
 TITLE_PROMPT_TEMPLATE = load_prompt("generation/title.md")
 
+# Rolling summary of a session's older turns — internal memory the backend
+# stores per chat session and sends back as AskRequest.history_summary
+# (see summarize_history). Not the user-facing recap
+# (summarize_conversation.md).
+SUMMARIZE_HISTORY_PROMPT_TEMPLATE = load_prompt("generation/summarize_history.md")
+
 # Used when the user just asks to re-present the IMMEDIATELY PRECEDING
 # legal answer (change length/language/style/whether sources are cited) —
 # no new document lookup, just transforming the content already in
@@ -702,3 +708,48 @@ class GenerationService:
         except Exception as exc:
             print(f"Lỗi summarize conversation stream: {exc}")
             yield self._pick_generation_error_answer(question)
+
+    def summarize_history(
+        self,
+        old_summary: str | None,
+        turns_text: str,
+        language: str | None = None,
+    ) -> str:
+        """Folds turns that left the recent window into the session's
+        rolling summary (see /summarize-history). Uses the lite model: it
+        only condenses text already in the conversation. Raises on any
+        Gemini failure or an empty reply, so the caller keeps the old
+        summary instead of saving a broken one.
+        """
+        self.last_usage = TokenUsage()
+        language_line = (
+            f"Người dùng đang trao đổi bằng {language}: vẫn viết tóm tắt bằng "
+            "tiếng Việt, giữ nguyên tên riêng và trích dẫn nguyên văn."
+            if language and language.lower() not in ("vietnamese", "vi")
+            else "Giữ nguyên tên riêng và cách người dùng gọi các bên."
+        )
+        prompt = SUMMARIZE_HISTORY_PROMPT_TEMPLATE.format(
+            old_summary=(old_summary or "").strip() or "(chưa có)",
+            turns_text=turns_text.strip() or "(không có)",
+            max_words=self.settings.history_summary_max_words,
+            language_line=language_line,
+        )
+        response = self.client.models.generate_content(
+            model=self.settings.intent_guard_model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                temperature=0.2,
+                # The lite model rejects thinking_budget=0 — same small
+                # budget as intent_guard.
+                thinking_config=types.ThinkingConfig(
+                    thinking_budget=self.settings.intent_guard_thinking_budget
+                ),
+                max_output_tokens=self.settings.history_summary_max_output_tokens,
+            ),
+        )
+        self._log_finish_reason("summarize_history", response.candidates)
+        self.last_usage = usage_from_response(response.usage_metadata)
+        summary = (response.text or "").strip()
+        if not summary:
+            raise ValueError("summarize_history: empty reply")
+        return summary
