@@ -45,6 +45,7 @@ from src.services.lawyer_assistant_service import LawyerAssistantService
 from src.services.platform_guide_service import PlatformGuideService
 from src.services.node_metrics_service import NodeMetricsRecorder
 from src.services.reranker_service import RerankerService
+from src.services.search_query import pick_search_query
 from src.services.web_search_service import WebResult, WebSearchService
 
 # The fixed sentences below are no longer what the user normally sees:
@@ -820,8 +821,6 @@ class AskService:
             # the search query is in a different language than the
             # documents.
             question = state.get("question_vi") or state["question"]
-            history_text = state["history_text"]
-
             # Record each "retrieve" sub-step (rewrite/embed/search/rerank)
             # separately in node_metrics instead of just one lump total —
             # previously this only printed to stdout (the "[latency]
@@ -830,16 +829,15 @@ class AskService:
             # was taking most of the time. See latency-optimization-notes.md.
             request_id = state.get("request_id", "")
 
+            rewrite_started = time.perf_counter()
             has_image_attachment = any(
                 attachment.mime_type.startswith("image/")
                 for attachment in state.get("attachments") or []
             )
-
-            rewrite_started = time.perf_counter()
             retrieval_query = self._resolve_retrieval_query(
                 question,
-                history_text,
                 state.get("retrieval_query_vi", ""),
+                bool(state.get("history_text", "").strip()),
                 has_image_attachment,
             )
             self.metrics.record(
@@ -1571,41 +1569,22 @@ class AskService:
     def _resolve_retrieval_query(
         self,
         question: str,
-        history_text: str,
         retrieval_query_vi: str,
+        has_conversation: bool,
         has_image_attachment: bool = False,
     ) -> str:
-        """The query used for retrieval and web search. `question` here is
-        ALWAYS question_vi (see the call site in _retrieve_node).
+        """The query used for retrieval and web search — see
+        search_query.pick_search_query. `question` here is ALWAYS
+        question_vi (see the call site in _retrieve_node).
 
-        retrieval_query_vi is written by intent_guard IN THE SAME call as
-        the classification (see guard.md, IntentGuardService — no extra
-        Gemini call; latency-optimization-notes.md item #10): question_vi
-        made standalone. guard.md asks for it verbatim when the question
-        already stands on its own, and with the missing subject filled in
-        from the history/summary when it is a follow-up — whether it uses
-        a pronoun ("mức phạt này thì sao") or just leaves the topic out
-        ("công ty có bị phạt không?", "mất bao lâu?").
-
-        So it is trusted whenever there is a conversation to resolve
-        against. It used to be trusted only when the question contained
-        one of CONTEXT_DEPENDENT_WORDS, which missed elliptical follow-ups:
-        "Công ty có bị phạt không?" after a question about unpaid wages
-        was searched word for word and found nothing relevant.
-
-        has_image_attachment also forces it on a first turn: guard.md asks
-        the model to fold legal keywords describing what it SEES in an
-        attached image into retrieval_query_vi (retrieval itself never
-        looks at the image), so "ảnh này vi phạm luật gì" still gets that
-        enrichment with no history.
-
-        An empty retrieval_query_vi (field missing, parse error) falls
-        back to question_vi — never worse than searching the raw question.
+        retrieval_query_vi used to be trusted only when the question held
+        one of CONTEXT_DEPENDENT_WORDS, which missed follow-ups that just
+        leave the topic out ("Công ty có bị phạt không?") and long first
+        questions — both were searched word for word and found nothing.
         """
-        if not (has_image_attachment or history_text.strip()):
-            return question
-
-        return retrieval_query_vi.strip() or question
+        return pick_search_query(
+            question, retrieval_query_vi, has_conversation, has_image_attachment
+        )
 
     def _maybe_start_speculative_embed(
         self, question: str, history_text: str
