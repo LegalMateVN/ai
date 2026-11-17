@@ -98,3 +98,120 @@ def test_empty_guard_query_falls_back_to_question():
     assert pick_search_query(LONG_WAGE_QUESTION, "   ", has_conversation=False) == (
         LONG_WAGE_QUESTION
     )
+
+
+# --- Restored from before the condensing change (same behavior, new API) ----
+
+
+def test_follow_up_with_a_context_word_uses_the_guards_query():
+    assert (
+        pick_search_query(
+            "vậy còn Điều 2 thì sao",
+            "Điều 2 Bộ luật Hình sự quy định gì",
+            has_conversation=True,
+        )
+        == "Điều 2 Bộ luật Hình sự quy định gì"
+    )
+
+
+def test_short_first_question_with_a_context_word_is_not_rewritten():
+    """No conversation to resolve against (the very first question) ->
+    the short question is searched as written, even with a word like
+    "vậy còn" and whatever the guard returned."""
+    assert (
+        pick_search_query(
+            "vậy còn mức phạt này",
+            "không nên dùng tới giá trị này",
+            has_conversation=False,
+        )
+        == "vậy còn mức phạt này"
+    )
+
+
+def test_standalone_question_in_a_conversation_keeps_the_guards_verbatim_copy():
+    """A new topic mid-conversation: guard.md returns question_vi verbatim
+    (no old context dragged in), and that is what is searched."""
+    assert (
+        pick_search_query(
+            "Ly hôn cần giấy tờ gì?",
+            "Ly hôn cần giấy tờ gì?",
+            has_conversation=True,
+        )
+        == "Ly hôn cần giấy tờ gì?"
+    )
+
+
+# --- What _retrieve_node passes in -------------------------------------------
+
+
+class _StopAfterResolve(Exception):
+    pass
+
+
+def _captured_resolve_args(service, monkeypatch, state):
+    captured: dict = {}
+
+    def _fake_resolve(question, retrieval_query_vi, has_conversation, has_image_attachment=False):
+        captured.update(
+            question=question,
+            retrieval_query_vi=retrieval_query_vi,
+            has_conversation=has_conversation,
+            has_image_attachment=has_image_attachment,
+        )
+        raise _StopAfterResolve
+
+    monkeypatch.setattr(service, "_resolve_retrieval_query", _fake_resolve)
+    try:
+        service._retrieve_node(state)
+    except _StopAfterResolve:
+        pass
+    return captured
+
+
+def test_retrieve_node_counts_a_summary_alone_as_a_conversation(
+    dummy_settings_env, monkeypatch
+):
+    """A session whose older turns live only in the rolling summary still
+    has a conversation, so a follow-up there gets its topic filled in."""
+    service = AskService()
+
+    captured = _captured_resolve_args(
+        service,
+        monkeypatch,
+        {
+            "question": "Mất bao lâu?",
+            "question_vi": "Mất bao lâu?",
+            "retrieval_query_vi": "Khởi kiện đòi lương ra Tòa án mất bao lâu",
+            "history_text": "[TÓM TẮT CÁC LƯỢT TRƯỚC]\n- Người dùng muốn khởi kiện đòi lương",
+        },
+    )
+
+    assert captured["question"] == "Mất bao lâu?"
+    assert captured["retrieval_query_vi"] == "Khởi kiện đòi lương ra Tòa án mất bao lâu"
+    assert captured["has_conversation"] is True
+    assert captured["has_image_attachment"] is False
+
+
+def test_retrieve_node_first_turn_with_an_image(dummy_settings_env, monkeypatch):
+    from src.services.attachment_service import ResolvedAttachment
+
+    service = AskService()
+    image = ResolvedAttachment._make(
+        ["anh.jpg", "image/jpeg", b"x", None]
+        + [None] * (len(ResolvedAttachment._fields) - 4)
+    )
+
+    captured = _captured_resolve_args(
+        service,
+        monkeypatch,
+        {
+            "question": "ảnh này vi phạm luật gì",
+            "question_vi": "ảnh này vi phạm luật gì",
+            "retrieval_query_vi": "ảnh này vi phạm luật gì; cướp tài sản",
+            "history_text": "",
+            "attachments": [image],
+        },
+    )
+
+    assert captured["has_conversation"] is False
+    assert captured["has_image_attachment"] is True
