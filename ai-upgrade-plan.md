@@ -272,10 +272,19 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 
 - Bạn đã thử giới hạn thinking trước đây và không hiệu quả. Cách đang dùng vẫn giữ: thinking tự động, cộng với số từ mục tiêu và yêu cầu độ sâu suy nghĩ theo từng mức (`_build_length_guidance`, `_depth_guidance_for_words` trong `generation_service.py`), áp dụng cho cả nhánh nội bộ lẫn nhánh web.
 
+**A. Đã làm (4.1, 17/11/2026)**
+
+- Bộ eval LangSmith (`evals/`): thêm 3 câu web, 1 câu không có ở đâu (`no_context`), chào hỏi và từ chối hỏi lặp 3 lần, thêm 1 câu UNSAFE. 2 câu trước đây kỳ vọng `no_context` nay kỳ vọng trả lời từ web. Thêm 3 tiêu chí: `web_answer_is_labeled` (dòng in nghiêng ghi chú nguồn web + `[[n]]` khớp citation), `repeated_replies_differ`, `refusal_reveals_no_harm` (LLM chấm).
+- Eval gọi `ask()` với 300 từ / `max_output_tokens` 8192 như mức "medium" của backend. Mặc định 2048 của `ask()` làm câu trả lời bị cắt còn vài trăm ký tự, chấm sai.
+- Câu hỏi mơ hồ chưa thêm: sẽ thêm cùng F, vì chưa có hành vi nào để chấm.
+- `node_metrics.jsonl`: dòng `generate`/`generate_web` có thêm `first_chunk_ms`, `prompt_tokens`, `cached_tokens`, `thinking_tokens`, `answer_tokens`, `finish_reason`. `scripts/print_node_metrics.py` in thêm dòng `generate.first_chunk`.
+- Số đo thật đầu tiên (Mac, câu hỏi rơi sang web): ra chữ đầu tiên sau 27,7 giây, thinking 3.643 token, prompt 2.966 token, `cached_tokens` = 0.
+
 **C. Context caching**
 
 - Gemini (Vertex) tự cache ngầm phần đầu prompt giống nhau giữa các lần gọi. Bước A sẽ cho biết `cached_content_token_count` có > 0 hay không.
-- Nếu = 0: sắp lại prompt để phần cố định (system prompt) đứng đầu, phần thay đổi (tài liệu, history, câu hỏi) đứng sau.
+- Lần đo đầu (4.1) cho thấy = 0. Cần đo thêm trên nhiều lượt liên tiếp trước khi kết luận.
+- Nếu vẫn = 0: sắp lại prompt để phần cố định (system prompt) đứng đầu, phần thay đổi (tài liệu, history, câu hỏi) đứng sau.
 - Cache tường minh (`caches.create`) có phí lưu trữ và ngưỡng token tối thiểu, mà prompt chỉ ~2k token, nên **không làm lúc này**.
 
 **D. Nạp thêm luật**

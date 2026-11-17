@@ -222,8 +222,13 @@ class GenerationService:
         # caller reads it right after calling the matching method
         # (single-threaded, no race).
         self.last_usage = TokenUsage()
+        # finish_reason and implicitly cached prompt tokens of the most
+        # recent generate_answer[_stream] call, read by AskService for
+        # node_metrics (see _record_generation_metrics there).
+        self.last_finish_reason: str | None = None
+        self.last_cached_tokens = 0
 
-    def _log_finish_reason(self, node: str, candidates) -> None:
+    def _log_finish_reason(self, node: str, candidates) -> str | None:
         """Logs why Gemini stopped generating text (finish_reason) for a
         node — OBSERVATION ONLY (print), doesn't change behavior/persist to
         DB. Used to tell apart an answer truncated by running out of
@@ -238,6 +243,20 @@ class GenerationService:
         except (IndexError, TypeError, AttributeError):
             finish_reason = None
         print(f"[{node}] finish_reason={finish_reason}")
+        if finish_reason is None:
+            return None
+        return getattr(finish_reason, "name", None) or str(finish_reason)
+
+    def _remember_answer_metrics(self, candidates, usage_metadata) -> None:
+        """Keeps finish_reason and the implicitly cached prompt tokens of
+        an answer call, for node_metrics. cached_content_token_count tells
+        whether Gemini's implicit prefix cache already hits the system
+        prompt (see ai-upgrade-plan.md, Phần 4 C).
+        """
+        self.last_finish_reason = self._log_finish_reason("generate_answer", candidates)
+        self.last_cached_tokens = (
+            getattr(usage_metadata, "cached_content_token_count", None) or 0
+        )
 
     def _log_model_version(self, node: str, model_version: str | None) -> None:
         """Logs the model that ACTUALLY answered (response.model_version)
@@ -338,6 +357,8 @@ class GenerationService:
         web: bool = False,
     ) -> str:
         self.last_usage = TokenUsage()
+        self.last_finish_reason = None
+        self.last_cached_tokens = 0
         prompt = (ANSWER_WEB_PROMPT_TEMPLATE if web else ANSWER_PROMPT_TEMPLATE).format(
             history_text=history_text,
             reference_text=reference_text,
@@ -364,7 +385,7 @@ class GenerationService:
                     max_output_tokens=max_output_tokens,
                 ),
             )
-            self._log_finish_reason("generate_answer", response.candidates)
+            self._remember_answer_metrics(response.candidates, response.usage_metadata)
             self._log_model_version("generate_answer", response.model_version)
             self.last_usage = usage_from_response(response.usage_metadata)
             return response.text
@@ -506,6 +527,8 @@ class GenerationService:
         web: bool = False,
     ) -> Iterator[str]:
         self.last_usage = TokenUsage()
+        self.last_finish_reason = None
+        self.last_cached_tokens = 0
         prompt = (ANSWER_WEB_PROMPT_TEMPLATE if web else ANSWER_PROMPT_TEMPLATE).format(
             history_text=history_text,
             reference_text=reference_text,
@@ -546,7 +569,7 @@ class GenerationService:
                     last_model_version = chunk.model_version
                 if chunk.text:
                     yield chunk.text
-            self._log_finish_reason("generate_answer_stream", last_candidates)
+            self._remember_answer_metrics(last_candidates, last_usage_metadata)
             self._log_model_version("generate_answer_stream", last_model_version)
             self.last_usage = usage_from_response(last_usage_metadata)
         except Exception as exc:
