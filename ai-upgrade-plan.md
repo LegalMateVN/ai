@@ -145,6 +145,13 @@ Như vậy guard có ngữ cảnh tốt hơn hiện tại mà prompt vẫn nhỏ
 
 Nếu chưa có tóm tắt (phiên cũ, hoặc tác vụ nền lỗi) thì dùng cửa sổ 3 cặp như bình thường, và lần sau tóm tắt bù.
 
+### Đã làm (bước 3)
+
+- Tóm tắt chạy theo lô 2 cặp, nên có lúc 1 cặp đã ra khỏi cửa sổ mà chưa vào tóm tắt. Backend gửi mọi cặp chưa được tóm tắt (tối đa 4 cặp), và khi có tóm tắt thì AI giữ thêm 1 cặp đó (`chat_history_pending_pairs = 1`), để không cặp nào bị rơi giữa tóm tắt và cửa sổ.
+- Mỗi lần tóm tắt gộp tối đa 10 cặp. Phiên cũ (trước tính năng này) được tóm tắt bù dần sau mỗi câu trả lời.
+- Lưu tóm tắt có kiểm tra `summarizedUpToMessageId` vẫn như lúc đọc, nên hai lần chạy cùng lúc không ghi đè tóm tắt mới bằng tóm tắt cũ.
+- Tính năng "tóm tắt cả cuộc trò chuyện": nếu phiên đã có tóm tắt thì đọc tóm tắt + các lượt gần nhất. Nếu chưa có thì vẫn đọc 40 tin như trước.
+
 ---
 
 ## Phần 3. Không tìm thấy tài liệu → tìm trên web
@@ -226,7 +233,7 @@ Elasticsearch trên Mac đang trống, nên mọi câu hỏi pháp lý sẽ rơi
 
 ## Phần 4. Góp ý nâng cấp thêm
 
-1. **Bỏ marker `[[n]]` khỏi history** trước khi đưa vào prompt (đỡ nhiễu, đỡ token).
+1. ✅ (bước 3) **Bỏ marker `[[n]]` khỏi history** trước khi đưa vào prompt (đỡ nhiễu, đỡ token).
 2. **Eval cho nhánh từ chối và web** (đã có `evals/`):
    - không lộ cách gây hại,
    - câu trả lời lặp lại phải khác nhau,
@@ -243,8 +250,8 @@ Elasticsearch trên Mac đang trống, nên mọi câu hỏi pháp lý sẽ rơi
 | Bước | Nội dung | Repo | PR |
 |---|---|---|---|
 | 1 | Phần 1: câu trả lời sinh tự động + `status` trong history | ai, fe-be (nhỏ) | ✅ ai#11, fe-be#77 |
-| 2 | Phần 3: web search (Tavily) + nhãn "Nguồn web" | ai, fe-be (backend + FE) | 2 PR |
-| 3 | Phần 2: cửa sổ 3 cặp + tóm tắt cuộn | ai, fe-be | 2 PR |
+| 2 | Phần 3: web search (Tavily) + nhãn "Nguồn web" | ai, fe-be (backend + FE) | ✅ ai#12, fe-be#78 |
+| 3 | Phần 2: cửa sổ 3 cặp + tóm tắt cuộn | ai, fe-be | PR ai (feat/chat-history-memory), fe-be (feat/chat-history-memory) |
 | 4 | Phần 4: chọn từng mục theo ưu tiên | | |
 
 Cần từ bạn trước khi làm bước 2: **`TAVILY_API_KEY`**. Bạn tự điền vào `ai/.env`, mình không commit file này.
