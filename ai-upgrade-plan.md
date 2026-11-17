@@ -106,10 +106,10 @@ Có thể làm thêm (tuỳ chọn, cộng khoảng 1s): chạy `retrieve` với
 ### Đề xuất
 
 - Giữ **nguyên văn 3 cặp hỏi–đáp gần nhất (6 tin)**.
-- Phần cũ hơn được gói thành **một bản tóm tắt cuộn** khoảng 250 từ, lưu theo phiên chat.
+- Phần cũ hơn được gói thành **một bản tóm tắt cuộn** khoảng 500 từ (lúc đầu là 250, nâng lên 500 ngày 17/11/2026 để phiên dài nhiều chủ đề không bị nén quá mức), lưu theo phiên chat.
 
 ```
-[TÓM TẮT CÁC LƯỢT TRƯỚC]  ← historySummary (≤ ~250 từ)
+[TÓM TẮT CÁC LƯỢT TRƯỚC]  ← historySummary (≤ ~500 từ)
 [3 CẶP HỎI–ĐÁP GẦN NHẤT]  ← nguyên văn
 [CÂU HỎI HIỆN TẠI]
 ```

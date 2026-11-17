@@ -93,9 +93,14 @@ class Settings(BaseSettings):
     intent_guard_history_pairs: int = 2
     intent_guard_history_answer_chars: int = 600
     # /summarize-history: the rolling summary's target length (the prompt
-    # asks for at most this many words) and its token cap.
-    history_summary_max_words: int = 250
-    history_summary_max_output_tokens: int = 1024
+    # asks for at most this many words) and its token cap. Vietnamese runs
+    # about 1.6 tokens a word on Gemini (measured: 274 words = 442 tokens)
+    # and the model overshoots the word target by 10-20%, so 500 words is
+    # ~1k tokens, plus up to 256 of thinking (intent_guard_thinking_budget)
+    # — 2048 leaves room so a long summary is never cut mid-sentence. At
+    # 500 words the summary adds ~1k tokens to each answer prompt (7-9k).
+    history_summary_max_words: int = 500
+    history_summary_max_output_tokens: int = 2048
 
     # max_output_tokens cap for the SECONDARY LLM nodes (not the main
     # answer-generation node — that one uses ThinkingLevel.maxOutputTokens,

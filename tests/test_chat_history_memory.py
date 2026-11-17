@@ -325,3 +325,22 @@ def test_summarize_history_endpoint_without_turns_keeps_the_old_summary(
 
     assert response.json()["summary"] == "- cũ"
     assert models.calls == []
+
+
+def test_a_full_length_summary_reaches_the_answer_prompt_uncut(dummy_settings_env, monkeypatch):
+    from src.core.config import get_settings
+
+    settings = get_settings()
+    assert settings.history_summary_max_words == 500
+    # ~1.6 tokens per Vietnamese word, +20% overshoot, + thinking budget.
+    assert settings.history_summary_max_output_tokens >= int(
+        settings.history_summary_max_words * 1.6 * 1.2
+    ) + settings.intent_guard_thinking_budget
+
+    service, seen = _service(monkeypatch)
+    summary = " ".join(f"dữ-kiện-{n}" for n in range(600))
+    service.ask("hỏi tiếp", _pairs(4), history_summary=summary)
+
+    assert summary in seen["generate_history"]
+    assert summary in seen["guard_history"]
+
