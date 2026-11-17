@@ -1,5 +1,4 @@
 import random
-import re
 import threading
 import time
 import uuid
@@ -24,6 +23,13 @@ from src.schemas.ask import (
 )
 from src.schemas.token_usage import TokenUsage
 from src.services.attachment_service import AttachmentService, ResolvedAttachment
+from src.services.chat_history import (
+    CITATION_MARKER_RE,
+    SUMMARY_HEADER,
+    build_history_text,
+    format_turns,
+    recent_pairs,
+)
 from src.services.citation_formatter import CitationFormatter
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
 from src.services.embedding_service import EmbeddingService
@@ -103,14 +109,14 @@ CONTEXT_DEPENDENT_WORDS = [
     "trường hợp này", "khi đó", "thì sao", "như thế nào",
 ]
 
-# Matches the "[[n]]" marker the model inlines right after a
-# sentence/clause that uses DOCUMENT n (see rule #3 in
-# GENERATION_SYSTEM_PROMPT). This marker IS shown to the user verbatim
-# (unlike the old "Source:" text, it is not stripped from the answer) — the
-# FE replaces it with a small clickable number that opens the matching
-# document (see Citation.index in schemas/ask.py for how n maps to the
-# right citation).
-CITATION_MARKER_RE = re.compile(r"\[\[(\d+)\]\]")
+# CITATION_MARKER_RE (imported from chat_history) matches the "[[n]]"
+# marker the model inlines right after a sentence/clause that uses
+# DOCUMENT n (see rule #3 in GENERATION_SYSTEM_PROMPT). This marker IS
+# shown to the user verbatim (unlike the old "Source:" text, it is not
+# stripped from the answer) — the FE replaces it with a small clickable
+# number that opens the matching document (see Citation.index in
+# schemas/ask.py for how n maps to the right citation). It is only removed
+# from PAST turns before they go back into a prompt.
 
 
 class RAGState(TypedDict, total=False):
@@ -120,7 +126,14 @@ class RAGState(TypedDict, total=False):
     request_id: str
     question: str
     history: list[ChatTurn]
+    # Rolling summary of the older turns sent by the backend (see
+    # AskRequest.history_summary) — None when there is none yet.
+    history_summary: str | None
+    # Summary + recent pairs, as most prompts see the conversation (see
+    # AskService._format_history).
     history_text: str
+    # The smaller view intent_guard gets (see _format_guard_history).
+    guard_history_text: str
     # Target word count for the answer (set from the admin-chosen length
     # preset — see ThinkingLevel.targetWords on the backend) plus the SAFE
     # TOTAL token ceiling for one Gemini turn in _generate_node
@@ -254,8 +267,9 @@ class AskService:
         style_key: str | None = None,
         attachments: list[AttachmentInput] | None = None,
         practice_areas: list[PracticeAreaOption] | None = None,
+        history_summary: str | None = None,
     ) -> AskResponse:
-        history_text = self._format_history(history)
+        history_text = self._format_history(history, history_summary)
         # Start embedding early, BEFORE resolving attachments — runs in the
         # background in parallel with intent_guard_node (which runs right
         # after, inside self.app.invoke) and with reading/OCR-ing
@@ -266,7 +280,11 @@ class AskService:
             "request_id": uuid.uuid4().hex,
             "question": question,
             "history": history,
+            "history_summary": history_summary,
             "history_text": history_text,
+            "guard_history_text": self._format_guard_history(
+                history, history_summary
+            ),
             "target_words": target_words,
             "max_output_tokens": max_output_tokens,
             "style_key": style_key,
@@ -303,6 +321,7 @@ class AskService:
         style_key: str | None = None,
         attachments: list[AttachmentInput] | None = None,
         practice_areas: list[PracticeAreaOption] | None = None,
+        history_summary: str | None = None,
     ) -> Iterator[dict]:
         """Streaming variant of ask(): reuses the exact same graph node
         methods (instead of going through StateGraph.invoke, which blocks
@@ -327,7 +346,7 @@ class AskService:
           the named lawyers' slugs in "lawyers" and the pre-filled booking,
           if any, in "booking").
         """
-        history_text = self._format_history(history)
+        history_text = self._format_history(history, history_summary)
         # See the matching comment in ask() — same reason, start embedding
         # early before the attachment read/resolve step below.
         self._maybe_start_speculative_embed(question, history_text)
@@ -336,7 +355,11 @@ class AskService:
             "request_id": uuid.uuid4().hex,
             "question": question,
             "history": history,
+            "history_summary": history_summary,
             "history_text": history_text,
+            "guard_history_text": self._format_guard_history(
+                history, history_summary
+            ),
             "target_words": target_words,
             "max_output_tokens": max_output_tokens,
             "style_key": style_key,
@@ -416,7 +439,9 @@ class AskService:
                     # non-streaming path) for why this needs its own
                     # transcript/reference building instead of just
                     # reformatting the single last answer.
-                    transcript = self._format_full_transcript(history)
+                    transcript = self._format_full_transcript(
+                        history, state.get("history_summary")
+                    )
                     reference_text, reference_citations = (
                         self._build_full_history_reference(history)
                     )
@@ -754,7 +779,7 @@ class AskService:
         with self._timed_node(state, "intent_guard"):
             classification = self.guard.classify(
                 state["question"],
-                state.get("history_text", ""),
+                state.get("guard_history_text", ""),
                 state.get("attachments"),
                 state.get("practice_areas"),
             )
@@ -990,7 +1015,9 @@ class AskService:
                 # transcript/reference-building (see
                 # _format_full_transcript/_build_full_history_reference)
                 # instead of the single-answer path below.
-                transcript = self._format_full_transcript(history)
+                transcript = self._format_full_transcript(
+                    history, state.get("history_summary")
+                )
                 reference_text, reference_citations = (
                     self._build_full_history_reference(history)
                 )
@@ -1318,12 +1345,39 @@ class AskService:
             duration_ms = (time.perf_counter() - start) * 1000
             self.metrics.record(state.get("request_id", ""), name, duration_ms)
 
-    def _format_history(self, history: list[ChatTurn]) -> str:
-        recent_turns = history[-self.settings.chat_history_max_turns :]
+    def _format_history(
+        self, history: list[ChatTurn], summary: str | None = None
+    ) -> str:
+        """The conversation as generate, rewrite, the lawyer assistant and
+        the platform guide see it: the rolling summary of older turns (if
+        the backend sent one), then the recent question/answer pairs
+        verbatim, citation markers removed — see chat_history.py.
 
-        lines = [f"{turn.role.value}: {turn.content}" for turn in recent_turns]
+        Keeps chat_history_window_pairs pairs, plus chat_history_pending_pairs
+        more when a summary is given: the backend then sends only the
+        turns the summary doesn't cover yet, and the summary is updated in
+        batches, so one older pair can still be waiting for it.
+        """
+        pairs = self.settings.chat_history_window_pairs
+        if summary and summary.strip():
+            pairs += self.settings.chat_history_pending_pairs
+        return build_history_text(summary, format_turns(recent_pairs(history, pairs)))
 
-        return "\n".join(lines)
+    def _format_guard_history(
+        self, history: list[ChatTurn], summary: str | None = None
+    ) -> str:
+        """intent_guard's smaller view (it runs on every question): the
+        summary plus the last intent_guard_history_pairs pairs, each answer
+        cut to intent_guard_history_answer_chars.
+        """
+        turns = recent_pairs(history, self.settings.intent_guard_history_pairs)
+        return build_history_text(
+            summary,
+            format_turns(
+                turns,
+                answer_char_limit=self.settings.intent_guard_history_answer_chars,
+            ),
+        )
 
     def _format_history_brief(self, history: list[ChatTurn]) -> str:
         """A short view of the latest messages for _compose_stream: enough
@@ -1360,18 +1414,28 @@ class AskService:
                 return area.name
         return None
 
-    def _format_full_transcript(self, history: list[ChatTurn]) -> str:
+    def _format_full_transcript(
+        self, history: list[ChatTurn], summary: str | None = None
+    ) -> str:
         """Like _format_history, but for AskService._reformat_node's
         "summarize the whole conversation" branch — deliberately NOT capped
-        to chat_history_max_turns (that cap exists to keep the cost of
+        to chat_history_window_pairs (that cap exists to keep the cost of
         EVERY ordinary question small, but a full-conversation summary
         needs to actually see the whole thing). Still capped to
         full_history_summary_max_turns as a hard ceiling so a
         pathologically long session can't blow up the prompt.
+
+        When the backend sent a rolling summary, it only sends the recent
+        turns, so the summary goes first and stands for everything older.
+        The turns keep their "[[n]]" markers here: the recap re-cites them
+        through _build_full_history_reference.
         """
         recent_turns = history[-self.settings.full_history_summary_max_turns :]
         lines = [f"{turn.role.value}: {turn.content}" for turn in recent_turns]
-        return "\n".join(lines)
+        transcript = "\n".join(lines)
+        if summary and summary.strip():
+            return f"{SUMMARY_HEADER}\n{summary.strip()}\n\n{transcript}".rstrip()
+        return transcript
 
     def _build_full_history_reference(
         self, history: list[ChatTurn]

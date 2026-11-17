@@ -78,7 +78,24 @@ class Settings(BaseSettings):
     # via IntentGuardService's model parameter if ever needed later.
     intent_guard_model: str = "gemini-3.5-flash-lite"
     generation_temperature: float = 0.3
-    chat_history_max_turns: int = 5
+    # Conversation memory (see src/services/chat_history.py): the backend
+    # sends a rolling summary of the older turns (AskRequest.history_summary)
+    # plus the recent turns verbatim. The prompt keeps the last
+    # chat_history_window_pairs question/answer pairs word for word. The
+    # summary is updated in batches of 2 pairs, so the backend may also
+    # send up to chat_history_pending_pairs more pairs that left the window
+    # but are not in the summary yet — those are kept too, so no turn falls
+    # between the summary and the window.
+    chat_history_window_pairs: int = 3
+    chat_history_pending_pairs: int = 1
+    # intent_guard runs on every question, so it only gets the summary and
+    # the last few pairs, each answer cut short.
+    intent_guard_history_pairs: int = 2
+    intent_guard_history_answer_chars: int = 600
+    # /summarize-history: the rolling summary's target length (the prompt
+    # asks for at most this many words) and its token cap.
+    history_summary_max_words: int = 250
+    history_summary_max_output_tokens: int = 1024
 
     # max_output_tokens cap for the SECONDARY LLM nodes (not the main
     # answer-generation node — that one uses ThinkingLevel.maxOutputTokens,
@@ -141,8 +158,9 @@ class Settings(BaseSettings):
     # AskService._build_full_history_reference) — full_history_summary_max_turns
     # is a hard ceiling on how many turns get fed in even when NestJS sends
     # more, protecting prompt size/cost for a pathologically long session
-    # (chat_history_max_turns above is unrelated — that one still governs
-    # ordinary per-question context, not this feature).
+    # (chat_history_window_pairs above is unrelated — that one still governs
+    # ordinary per-question context, not this feature). When the backend
+    # sends a rolling summary, the recap reads it first, then these turns.
     summarize_conversation_max_output_tokens: int = 4096
     full_history_summary_max_turns: int = 40
 
