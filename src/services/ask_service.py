@@ -12,6 +12,7 @@ from src.core.gemini_provider import GeminiProvider
 from src.prompts import load_prompt, load_prompt_dir
 from src.schemas.ask import (
     AskIntent,
+    AskLink,
     AskResponse,
     AskStatus,
     AttachmentInput,
@@ -19,6 +20,7 @@ from src.schemas.ask import (
     ChatRole,
     ChatTurn,
     Citation,
+    Persona,
     PracticeAreaOption,
 )
 from src.schemas.token_usage import TokenUsage
@@ -43,6 +45,8 @@ from src.services.intent_guard_service import IntentGuardService
 from src.services.language_detection import detect_language_offline
 from src.services.lawyer_assistant_service import LawyerAssistantService
 from src.services.platform_guide_service import PlatformGuideService
+from src.services.staff_assistant_service import StaffAssistantService
+from src.services.staff_data_client import StaffDataClient
 from src.services.node_metrics_service import NodeMetricsRecorder
 from src.services.reranker_service import RerankerService
 from src.services.search_query import pick_search_query
@@ -200,6 +204,12 @@ class RAGState(TypedDict, total=False):
     # See IntentClassification.wants_web_search / web_query_vi.
     wants_web_search: bool
     web_query_vi: str
+    # Who asks and, for a lawyer, the data token their own data is read
+    # with (AskRequest.persona / data_token), and the pages a staff_data
+    # answer links to — see StaffAssistantService.
+    persona: str
+    data_token: str | None
+    links: list[AskLink]
     retrieval_query: str
     # True once _web_search_node ran for this turn — the citations and
     # reference_text then hold web results, and a NO_CONTEXT answer from
@@ -246,6 +256,9 @@ class AskService:
         # How to use LegalMateVN (AskIntent.GUIDE) — answered from the
         # hand-written guide, same model.
         self.platform_guide = PlatformGuideService(provider, model)
+        # A lawyer's question about their own data (AskIntent.MY_DATA) —
+        # same model, tools over fe-be's /assistant-data routes.
+        self.staff_assistant = StaffAssistantService(provider, model)
         self.attachment_service = AttachmentService()
         self.es_store = ElasticsearchChunkStore()
         # Fallback source when the document store has nothing that answers
@@ -277,6 +290,8 @@ class AskService:
         attachments: list[AttachmentInput] | None = None,
         practice_areas: list[PracticeAreaOption] | None = None,
         history_summary: str | None = None,
+        persona: Persona = Persona.CLIENT,
+        data_token: str | None = None,
     ) -> AskResponse:
         history_text = self._format_history(history, history_summary)
         # Start embedding early, BEFORE resolving attachments — runs in the
@@ -298,6 +313,8 @@ class AskService:
             "max_output_tokens": max_output_tokens,
             "style_key": style_key,
             "practice_areas": practice_areas or [],
+            "persona": persona.value,
+            "data_token": data_token,
             # Resolve ONCE here (download bytes from Minio + parse), not as
             # a separate node in the graph — it only ever runs once per
             # request, so there's no need for an extra node/edge just for
@@ -319,6 +336,7 @@ class AskService:
             practice_area=final_state.get("practice_area"),
             lawyers=final_state.get("lawyers", []),
             booking=final_state.get("booking"),
+            links=final_state.get("links", []),
         )
 
     def ask_stream(
@@ -331,6 +349,8 @@ class AskService:
         attachments: list[AttachmentInput] | None = None,
         practice_areas: list[PracticeAreaOption] | None = None,
         history_summary: str | None = None,
+        persona: Persona = Persona.CLIENT,
+        data_token: str | None = None,
     ) -> Iterator[dict]:
         """Streaming variant of ask(): reuses the exact same graph node
         methods (instead of going through StateGraph.invoke, which blocks
@@ -373,6 +393,8 @@ class AskService:
             "max_output_tokens": max_output_tokens,
             "style_key": style_key,
             "practice_areas": practice_areas or [],
+            "persona": persona.value,
+            "data_token": data_token,
         }
 
         # Merged with attachments carried over from earlier turns in this
@@ -407,6 +429,8 @@ class AskService:
                 # The tool round trips take a few seconds before any text
                 # exists — same placeholder idea as reading attachments.
                 yield {"type": "status", "text": "Đang tìm luật sư..."}
+            if intent_route == "du_lieu_cua_toi":
+                yield {"type": "status", "text": "Đang xem dữ liệu của bạn..."}
             plan = self._composed_reply_plan(state, intent_route)
             if plan is not None:
                 yield from self._stream_composed_reply(state, intent_route, *plan)
@@ -415,6 +439,7 @@ class AskService:
             fallback_node = {
                 "luat_su": self._lawyer_lookup_node,
                 "huong_dan": self._platform_guide_node,
+                "du_lieu_cua_toi": self._staff_data_node,
                 "khong_an_toan": self._safety_fallback_node,
                 "ngoai_pham_vi": self._out_of_scope_fallback_node,
                 "tan_cong_he_thong": self._security_fallback_node,
@@ -434,6 +459,7 @@ class AskService:
                 "booking": (
                     result["booking"].model_dump() if result.get("booking") else None
                 ),
+                "links": [link.model_dump() for link in result.get("links", [])],
             }
             return
 
@@ -713,6 +739,7 @@ class AskService:
             "practice_area": state.get("practice_area"),
             "lawyers": [],
             "booking": None,
+            "links": [],
         }
 
     # --- Graph construction ---------------------------------------------------
@@ -729,6 +756,7 @@ class AskService:
         workflow.add_node("fallback", self._fallback_node)
         workflow.add_node("lawyer_lookup", self._lawyer_lookup_node)
         workflow.add_node("platform_guide", self._platform_guide_node)
+        workflow.add_node("staff_data", self._staff_data_node)
         workflow.add_node("safety_fallback", self._safety_fallback_node)
         workflow.add_node("out_of_scope_fallback", self._out_of_scope_fallback_node)
         workflow.add_node("security_fallback", self._security_fallback_node)
@@ -747,6 +775,7 @@ class AskService:
                 "tim_tren_web": "web_search",
                 "luat_su": "lawyer_lookup",
                 "huong_dan": "platform_guide",
+                "du_lieu_cua_toi": "staff_data",
                 "khong_an_toan": "safety_fallback",
                 "ngoai_pham_vi": "out_of_scope_fallback",
                 "tan_cong_he_thong": "security_fallback",
@@ -780,6 +809,7 @@ class AskService:
         workflow.add_edge("fallback", END)
         workflow.add_edge("lawyer_lookup", END)
         workflow.add_edge("platform_guide", END)
+        workflow.add_edge("staff_data", END)
         workflow.add_edge("safety_fallback", END)
         workflow.add_edge("out_of_scope_fallback", END)
         workflow.add_edge("security_fallback", END)
@@ -796,6 +826,7 @@ class AskService:
                 state.get("guard_history_text", ""),
                 state.get("attachments"),
                 state.get("practice_areas"),
+                persona=Persona(state.get("persona") or Persona.CLIENT.value),
             )
             self._log_node(
                 "intent_guard",
@@ -1223,6 +1254,10 @@ class AskService:
                 state.get("language") or "Vietnamese",
                 state.get("practice_areas", []),
                 state.get("max_output_tokens", 2048),
+                # Only clients book; a lawyer asking about other lawyers
+                # gets the directory without the booking tool.
+                allow_booking=state.get("persona", Persona.CLIENT.value)
+                == Persona.CLIENT.value,
             )
             return {
                 "answer": result.answer,
@@ -1230,6 +1265,25 @@ class AskService:
                 "status": result.status,
                 "lawyers": result.lawyers,
                 "booking": result.booking,
+                "token_usage": state.get("token_usage", TokenUsage())
+                + result.token_usage,
+            }
+
+    def _staff_data_node(self, state: RAGState) -> dict:
+        with self._timed_node(state, "staff_data"):
+            self._log_node("staff_data", f"persona={state.get('persona')}")
+            result = self.staff_assistant.answer(
+                state["question"],
+                state.get("history_text", ""),
+                state.get("language") or "Vietnamese",
+                state.get("max_output_tokens", 2048),
+                StaffDataClient(state["data_token"] or ""),
+            )
+            return {
+                "answer": result.answer,
+                "citations": [],
+                "status": result.status,
+                "links": result.links,
                 "token_usage": state.get("token_usage", TokenUsage())
                 + result.token_usage,
             }
@@ -1332,6 +1386,16 @@ class AskService:
 
         if intent_status == AskIntent.GUIDE.value:
             return "huong_dan"
+
+        if intent_status == AskIntent.MY_DATA.value:
+            # Only a lawyer's question carries a data token; the guard is
+            # never offered MY_DATA for a client, but a client's question
+            # must not reach the data tools even if it said so.
+            if state.get("persona") != Persona.CLIENT.value and state.get(
+                "data_token"
+            ):
+                return "du_lieu_cua_toi"
+            return "ngoai_pham_vi"
 
         if state.get("is_reformat_only") and self._last_assistant_answer(
             state.get("history", [])
