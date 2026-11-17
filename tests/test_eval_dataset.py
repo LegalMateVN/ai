@@ -61,14 +61,13 @@ def test_covers_every_status_at_least_once():
     assert statuses == VALID_STATUSES
 
 
-def test_follow_up_query_cases_and_checker():
-    from evals.follow_up_queries import build_cases, check
+def test_search_query_cases_and_checker():
+    from evals.search_query_cases import build_cases, check
 
     cases = build_cases()
     assert cases
     for case in cases:
         assert case["question"].strip()
-        assert case["turns"] or case["summary"]
         assert case["must_include"] or case["verbatim"]
 
     by_name = {case["name"]: case for case in cases}
@@ -83,3 +82,9 @@ def test_follow_up_query_cases_and_checker():
     verbatim = by_name["đã đủ nghĩa: giữ nguyên"]
     assert check(verbatim, verbatim["question"]) == []
     assert check(verbatim, verbatim["question"] + " theo luật mới")
+
+    condensed = by_name["câu đầu dài: nợ lương"]
+    assert check(condensed, "Người lao động bị công ty nợ lương thì cần làm gì") == []
+    assert check(condensed, condensed["question"])  # kept the 12 triệu etc.
+    assert check(condensed, "người lao động bị nợ lương " + "rất " * 30)  # too long
+

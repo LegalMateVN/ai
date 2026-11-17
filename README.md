@@ -264,10 +264,12 @@ retrieve -> fallback -> END   (no chunks found)
    the detected language, and a Vietnamese translation of the question
    (the corpus is Vietnamese-only, so retrieval always searches in
    Vietnamese regardless of the question's language).
-2. **`retrieve`** — in a conversation, searches with the standalone query
-   the intent guard wrote (`retrieval_query_vi`: a follow-up like "vậy
-   còn..." or "Công ty có bị phạt không?" gets the earlier topic filled in;
-   a question that stands alone stays verbatim), embeds it, runs hybrid search (see
+2. **`retrieve`** — searches with the standalone query the intent guard
+   wrote (`retrieval_query_vi`: a follow-up like "vậy còn..." or "Công ty có
+   bị phạt không?" gets the earlier topic filled in; a long story is
+   condensed to one legal search query, keeping details that decide the law
+   such as age or property value; a short question stays verbatim — the
+   answer itself still reads the user's own question), embeds it, runs hybrid search (see
    below), optionally reranks with Cohere, builds the numbered reference
    block + `Citation` list for the prompt.
 3. **`generate`** — calls Gemini with a system prompt combining a fixed
@@ -382,14 +384,16 @@ on it.** Evaluators: `status_matches_expected` (routing correctness),
 poetry run python evals/run_eval.py   # requires LANGSMITH_API_KEY in .env
 ```
 
-`evals/run_follow_up_query_eval.py` checks the search query the intent
-guard writes for follow-up questions (`evals/follow_up_queries.py`: topic
-left out, pronouns, summary only, a topic switch that must not drag the old
-topic along, a standalone question that must stay verbatim) against the real
-model — no LangSmith needed:
+`evals/run_search_query_eval.py` checks the search query the intent guard
+writes (`evals/search_query_cases.py`: follow-ups whose topic must be filled
+in, a topic switch that must not drag the old topic along, long first
+questions that must be condensed while keeping the details that decide the
+law — age, property value, alcohol level, injury rate, child's age — short
+questions that must stay verbatim, English questions that must come out in
+Vietnamese) against the real model — no LangSmith needed:
 
 ```bash
-poetry run python evals/run_follow_up_query_eval.py vertex_ai   # or ai_studio
+poetry run python evals/run_search_query_eval.py vertex_ai 3   # provider, rounds
 ```
 
 ## Shared infrastructure with fe-be
