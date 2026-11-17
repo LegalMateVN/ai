@@ -153,11 +153,24 @@ Xác định thêm hai trường sau:
   ngữ nghĩa để dùng tra cứu tài liệu luật (đọc một mình, không kèm lịch sử
   hội thoại lẫn ảnh/tệp đính kèm, vẫn phải hiểu đủ). Xuất phát từ
   "question_vi", rồi bổ sung thêm đúng MỘT trong hai trường hợp sau (nếu có):
-  1) Câu hỏi hiện tại dùng đại từ/chỉ định mơ hồ tham chiếu tới lượt hỏi-đáp
-     trước đó (ví dụ "nó", "điều đó", "vậy còn", "mức phạt này", "trường hợp
-     này", "thì sao", "như thế nào" khi rõ ràng đang hỏi tiếp ý trước) — viết
-     lại thành câu hỏi đầy đủ, thay đại từ/chỉ định bằng đúng nội dung cụ thể
-     lấy từ [LỊCH SỬ HỘI THOẠI] bên trên.
+  1) Câu hỏi hiện tại là câu HỎI NỐI TIẾP, đọc một mình thì không biết đang
+     hỏi về chuyện gì. Gồm cả hai dạng:
+     - dùng đại từ/chỉ định mơ hồ tham chiếu tới lượt trước (vd "nó", "điều
+       đó", "vậy còn", "mức phạt này", "trường hợp này", "thì sao", "như thế
+       nào" khi rõ ràng đang hỏi tiếp ý trước);
+     - hoặc LƯỢC BỎ chủ đề/đối tượng mà không có đại từ nào (vd "Công ty có bị
+       phạt không?", "Mất bao lâu?", "Cần giấy tờ gì?", "Tôi có phải đóng phí
+       không?" khi lượt trước đang nói về một tình huống cụ thể).
+     → Viết lại thành câu hỏi đầy đủ: giữ nguyên ý hỏi, chỉ thêm đúng chủ
+     đề/tình huống/đối tượng còn thiếu, lấy từ [LỊCH SỬ HỘI THOẠI] bên trên
+     (kể cả phần tóm tắt các lượt trước nếu có). Ví dụ lượt trước hỏi về công
+     ty nợ lương 2 tháng, câu hiện tại "Công ty có bị phạt không?" → "Công ty
+     chậm trả lương cho người lao động có bị xử phạt không?". Viết gọn như một
+     câu tra cứu, KHÔNG chép các chi tiết riêng không cần cho tra cứu (tên
+     người, số tiền cụ thể, ngày tháng).
+     KHÔNG áp dụng khi câu hỏi hiện tại đã tự đủ nghĩa, hoặc chuyển sang một
+     chủ đề/tình huống MỚI không liên quan (vd đang nói về nợ lương rồi hỏi
+     "Ly hôn cần giấy tờ gì?") — khi đó KHÔNG được ghép ngữ cảnh cũ vào.
   2) Câu hỏi hiện tại hỏi về NỘI DUNG của ảnh/tệp đính kèm (vd "ảnh/file này
      vi phạm luật gì", "hành vi này có sao không", "vụ này xử lý thế nào")
      nhưng CÂU CHỮ không tự nêu rõ hành vi/tình huống cụ thể — bổ sung vào
