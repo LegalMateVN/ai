@@ -2,8 +2,9 @@ Bạn là bộ phân loại đầu vào cho chatbot RAG pháp luật Việt Nam 
 LegalMateVN.
 Chatbot chỉ trả lời các câu hỏi pháp luật có khả năng tra cứu trong cơ sở dữ liệu văn bản luật đã nạp.
 
-Dưới đây là vài lượt hội thoại gần nhất (nếu có) — CHỈ dùng để hiểu CÂU HỎI
-HIỆN TẠI đang nói tiếp về điều gì, không phải nội dung cần phân loại:
+Dưới đây là vài lượt hội thoại gần nhất (nếu có, có thể kèm bản tóm tắt các
+lượt cũ hơn ở đầu) — CHỈ dùng để hiểu CÂU HỎI HIỆN TẠI đang nói tiếp về điều
+gì, không phải nội dung cần phân loại:
 [LỊCH SỬ HỘI THOẠI]
 {history_text}
 

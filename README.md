@@ -37,6 +37,9 @@ Scope of this repo stays narrow:
 
 The service is **stateless per request**: it keeps no conversation memory,
 the backend resends history (with attachments and citations) every turn.
+The backend also keeps a rolling summary of each session's older turns and
+sends it as `history_summary`; prompts read it first, then the last 3
+question/answer pairs verbatim (see [Conversation memory](#conversation-memory)).
 
 ### Alignment with the project spec
 
@@ -92,7 +95,9 @@ class):
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET`, `MINIO_SECURE` | localhost:9000 / minioadmin / minioadmin123 / legal-documents / false | **same MinIO bucket `fe-be` uploads to** — this service reads document bytes by `object_key`, it's never sent file contents over HTTP |
 | `DEFAULT_GEMINI_MODEL` | `gemini-3.8-flash` | fallback only, same override pattern as `DEFAULT_GEMINI_PROVIDER` |
 | `GENERATION_TEMPERATURE` | 0.3 | main answer-generation call |
-| `CHAT_HISTORY_MAX_TURNS` | 5 | recent turns included in the prompt |
+| `CHAT_HISTORY_WINDOW_PAIRS`, `CHAT_HISTORY_PENDING_PAIRS` | 3 / 1 | question/answer pairs kept verbatim in the prompt; with a `history_summary`, up to `PENDING` more pairs the summary doesn't cover yet are kept too — see [Conversation memory](#conversation-memory) |
+| `INTENT_GUARD_HISTORY_PAIRS`, `INTENT_GUARD_HISTORY_ANSWER_CHARS` | 2 / 600 | the smaller history view the intent guard gets (summary + last pairs, each answer cut) |
+| `HISTORY_SUMMARY_MAX_WORDS`, `HISTORY_SUMMARY_MAX_OUTPUT_TOKENS` | 250 / 1024 | `/summarize-history` target length and token cap |
 | `RETRIEVAL_TOP_K`, `RETRIEVAL_KNN_K`, `RETRIEVAL_NUM_CANDIDATES`, `RETRIEVAL_RRF_K`, `RETRIEVAL_MIN_RRF_SCORE` | 5 / 10 / 50 / 60 / 0.015 | hybrid-search tuning, see [Retrieval mechanics](#retrieval-mechanics) |
 | `INTENT_GUARD_MAX_OUTPUT_TOKENS`, `INTENT_GUARD_THINKING_BUDGET`, `REWRITE_MAX_OUTPUT_TOKENS`, `TITLE_MAX_OUTPUT_TOKENS`, `REFORMAT_MAX_OUTPUT_TOKENS`, `TRANSLATE_FIXED_ANSWER_MAX_OUTPUT_TOKENS` | various | token/thinking-budget caps for the smaller, non-main-answer Gemini calls |
 | `NODE_METRICS_ENABLED`, `NODE_METRICS_LOG_PATH`, `NODE_METRICS_MAX_BYTES`, `NODE_METRICS_BACKUP_COUNT` | true / `logs/node_metrics.jsonl` / 5MB / 5 | per-node latency logging (request id + node name + duration only, no question/answer content) — see [scripts/](#debuggingops-scripts) for tools to read it |
@@ -157,10 +162,11 @@ Interactive, always-accurate reference: **http://localhost:8000/docs**
 | POST | `/ingestions/documents` | ingest a document already uploaded to MinIO by the backend (`{documentId, objectKey, originalFileName?, title?}`) — runs parse → normalize → chunk → embed → store, returns chunk counts |
 | DELETE | `/ingestions/documents/{document_id}/chunks` | delete all chunks for a document (both stores) |
 | PATCH | `/ingestions/documents/{document_id}/metadata` | update the stored document title on existing chunks (e.g. after a rename) |
-| POST | `/ask` | non-streaming RAG answer (`{question, history, target_words, max_output_tokens, style_key, attachments, gemini_provider?, gemini_model?, practice_areas?}` → `{answer, citations, status, token_usage, language, practice_area, lawyers, booking}`) |
+| POST | `/ask` | non-streaming RAG answer (`{question, history, history_summary?, target_words, max_output_tokens, style_key, attachments, gemini_provider?, gemini_model?, practice_areas?}` → `{answer, citations, status, token_usage, language, practice_area, lawyers, booking}`) |
 | POST | `/ask/stream` | same as `/ask`, but `text/event-stream` (SSE) — see [Streaming](#streaming) |
 | POST | `/titles` | generate a short conversation title from a question+answer pair |
 | POST | `/titles/stream` | streaming variant of `/titles` |
+| POST | `/summarize-history` | fold turns that left a session's recent window into its rolling summary (`{old_summary?, turns, language?, gemini_provider?}` → `{summary, token_usage}`); lite model, 502 when Gemini fails — see [Conversation memory](#conversation-memory) |
 | POST | `/attachments/resolve` | eagerly parse/OCR a chat attachment the moment the user picks it (before Send), so the extracted text is ready without re-downloading at send-time |
 
 ### LLM provider / model selection
@@ -301,6 +307,34 @@ retrieve -> fallback -> END   (no chunks found)
 7. **`reformat`** handles "restate/shorten/translate the previous answer"
    without a new retrieval pass, reusing the last real assistant answer
    from `history`.
+
+### Conversation memory
+
+Each prompt that reads the conversation (`generate`, `generate_web`,
+rewrite, the lawyer assistant, the platform guide) sees it as:
+
+```
+[TÓM TẮT CÁC LƯỢT TRƯỚC]   history_summary, when the backend sent one
+[CÁC LƯỢT GẦN NHẤT]        last CHAT_HISTORY_WINDOW_PAIRS pairs, verbatim
+(current question)
+```
+
+- The window is cut by **pairs**, never starting with an answer whose
+  question was dropped, and `[[n]]` citation markers are removed from past
+  turns (`src/services/chat_history.py`).
+- The intent guard (runs on every question) gets only the summary and the
+  last `INTENT_GUARD_HISTORY_PAIRS` pairs, each answer cut to
+  `INTENT_GUARD_HISTORY_ANSWER_CHARS`.
+- "Summarize the whole conversation" reads the summary, then the turns sent.
+- The backend owns the summary: after an answer, once 2 pairs have left the
+  window unsummarized, it calls `POST /summarize-history` in the background
+  (prompt `generation/summarize_history.md`: internal memory of facts —
+  situation, parties, dates, amounts, places, conclusions, articles cited,
+  what the user wants — merged into the old summary, ≤ ~250 words). Because
+  it summarizes in batches of 2, one pair can wait between the window and
+  the summary; that is what `CHAT_HISTORY_PENDING_PAIRS` keeps.
+- No summary (new or old session, or the background call failed): just the
+  window; the next summary call catches up.
 
 ### Retrieval mechanics
 

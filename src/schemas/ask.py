@@ -150,6 +150,13 @@ class AskStatus(StrEnum):
 class AskRequest(BaseModel):
     question: str
     history: list[ChatTurn] = []
+    # Rolling summary of the turns of this session that are no longer in
+    # `history` — kept by the backend per chat session and updated in the
+    # background through /summarize-history. Put before the recent turns
+    # in every prompt that reads the conversation (see
+    # src/services/chat_history.py). None for a new session or an older
+    # caller: the recent turns are then the only memory.
+    history_summary: str | None = None
     # Target word count for the answer — set from the admin-chosen length
     # preset (ThinkingLevel.targetWords on the backend), used to build the
     # length-guidance sentence (see
