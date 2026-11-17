@@ -151,8 +151,11 @@ Xác định thêm hai trường sau:
   nguyên văn, không diễn giải lại.
 - "retrieval_query_vi": câu hỏi HIỆN TẠI, bằng tiếng Việt, ở dạng ĐỘC LẬP về
   ngữ nghĩa để dùng tra cứu tài liệu luật (đọc một mình, không kèm lịch sử
-  hội thoại lẫn ảnh/tệp đính kèm, vẫn phải hiểu đủ). Xuất phát từ
-  "question_vi", rồi bổ sung thêm đúng MỘT trong hai trường hợp sau (nếu có):
+  hội thoại lẫn ảnh/tệp đính kèm, vẫn phải hiểu đủ). Câu này CHỈ dùng để tìm
+  văn bản luật (trong kho tài liệu và trên web); câu trả lời vẫn đọc nguyên
+  văn câu hỏi, nên không cần giữ lại chi tiết riêng của người dùng ở đây.
+  Xuất phát từ "question_vi", rồi xử lý theo các trường hợp sau (mục 1 và
+  mục 3 có thể áp dụng cùng lúc):
   1) Câu hỏi hiện tại là câu HỎI NỐI TIẾP, đọc một mình thì không biết đang
      hỏi về chuyện gì. Gồm cả hai dạng:
      - dùng đại từ/chỉ định mơ hồ tham chiếu tới lượt trước (vd "nó", "điều
@@ -181,9 +184,36 @@ Xác định thêm hai trường sau:
      không bị bỏ sót chỉ vì câu hỏi gốc quá chung chung. KHÔNG áp dụng mục
      này nếu câu hỏi đã tự nêu rõ hành vi bằng chữ, hoặc đính kèm không liên
      quan pháp lý (ảnh cá nhân, phong cảnh, công thức nấu ăn...).
+  3) Câu hỏi hiện tại là một đoạn KỂ TÌNH HUỐNG dài (thường từ 2 câu trở
+     lên, kèm nhiều chi tiết riêng: nghề nghiệp, nơi chốn, tên người, số
+     tiền, ngày tháng, cảm xúc...) → rút thành MỘT câu tra cứu pháp lý gọn
+     (khoảng 8–25 từ), dùng thuật ngữ pháp lý khi có:
+     - GIỮ: quan hệ giữa các bên (người lao động – công ty, vợ – chồng, người
+       thuê – chủ nhà, hàng xóm...), hành vi/sự việc pháp lý (nợ lương, lấn
+       đất, đánh người, trộm cắp...), và điều người dùng muốn biết (cần làm
+       gì, có bị phạt không, thủ tục, quyền lợi, nộp đơn ở đâu...).
+     - GIỮ con số/chi tiết QUYẾT ĐỊNH điều luật áp dụng: tuổi của người vi
+       phạm hoặc trẻ em, giá trị tài sản bị chiếm đoạt/thiệt hại, tỷ lệ
+       thương tật, nồng độ cồn, tốc độ, thời hạn đã trôi qua, độ tuổi của
+       con khi tranh chấp nuôi con. Ghi ĐÚNG con số người dùng nêu (vd "nồng
+       độ cồn 0,3 miligam/lít khí thở"), TUYỆT ĐỐI không tự quy đổi sang
+       khung/mức của luật (vd không viết thành "chưa vượt quá 0,25...") và
+       không tự đoán khung nào áp dụng — việc đó là của câu trả lời.
+     - BỎ: tên người, địa danh, tên công ty, lời chào, lời than, và các con
+       số/ngày tháng không làm thay đổi điều luật áp dụng (vd mức lương mỗi
+       tháng khi hỏi về việc bị nợ lương).
+     Ví dụ:
+     - "Tôi làm công nhân ở công ty may Bình Dương, công ty nợ lương 2 tháng,
+       mỗi tháng 12 triệu. Tôi nên làm gì?" → "Người lao động bị công ty nợ
+       lương thì cần làm gì, khiếu nại hay khởi kiện ở đâu"
+     - "Em trai tôi 17 tuổi lấy trộm xe máy của hàng xóm trị giá 15 triệu,
+       giờ gia đình phải làm sao?" → "Người 17 tuổi trộm cắp tài sản trị giá
+       15 triệu đồng bị xử lý thế nào"
+     KHÔNG áp dụng cho câu hỏi đã ngắn gọn, chỉ có một ý (vd "Thời hiệu khởi
+     kiện tranh chấp lao động là bao lâu?") — giữ nguyên văn.
   Nếu không rơi vào trường hợp nào ở trên, giữ NGUYÊN VĂN y hệt "question_vi"
-  — TUYỆT ĐỐI không diễn giải lại nếu câu hỏi đã tự đủ nghĩa, kể cả khi label
-  không phải LEGAL.
+  — TUYỆT ĐỐI không diễn giải lại nếu câu hỏi đã tự đủ nghĩa và ngắn gọn,
+  kể cả khi label không phải LEGAL.
 
 Xác định thêm "practice_area": khi label=LEGAL hoặc LAWYER, chọn ĐÚNG MỘT mã (slug) trong
 danh sách [LĨNH VỰC HÀNH NGHỀ] dưới đây mà vấn đề của người dùng thuộc về
