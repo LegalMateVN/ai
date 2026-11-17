@@ -1,13 +1,12 @@
-"""Tests AskService._resolve_retrieval_query after folding rewrite into
-the same intent_guard call (see latency-optimization-notes.md item #10) —
-ensures:
-1. The "needs rewrite" condition (CONTEXT_DEPENDENT_WORDS) stays UNCHANGED
-   from before.
-2. No rewrite needed -> returns question_vi directly, without touching
-   retrieval_query_vi at all.
-3. Rewrite needed -> uses retrieval_query_vi (already computed by
-   intent_guard) instead of making a separate Gemini call
-   (generator.rewrite_query).
+"""Tests AskService._resolve_retrieval_query: which query goes to retrieval
+and web search. retrieval_query_vi is written by intent_guard in the same
+call as the classification (see latency-optimization-notes.md item #10),
+so using it costs no extra Gemini call. Ensures:
+1. No conversation (and no image) -> question_vi as is.
+2. With a conversation -> retrieval_query_vi, for every follow-up — also
+   one that just leaves the topic out ("Công ty có bị phạt không?"), not
+   only one with a context-dependent keyword (the old rule missed those).
+3. retrieval_query_vi empty -> question_vi, never an empty query.
 
 Uses dummy_settings_env (see conftest.py) so it needs NO real
 Gemini/Postgres/Minio key — every sub-service only constructs a client, no
@@ -44,9 +43,9 @@ def test_rewrite_needed_uses_retrieval_query_vi_from_guard(dummy_settings_env):
 def test_rewrite_needed_but_history_empty_does_not_trigger_rewrite(
     dummy_settings_env,
 ):
-    """CONTEXT_DEPENDENT_WORDS matches but there's no conversation history
-    (e.g. the very first question) -> there's nothing to "resolve context"
-    against -> old behavior is preserved, no rewrite.
+    """No conversation history (e.g. the very first question) -> there's
+    nothing to "resolve context" against -> no rewrite, even with a
+    context-dependent word.
     """
     service = AskService()
 
@@ -82,11 +81,9 @@ def test_image_attachment_uses_retrieval_query_vi_even_on_first_turn(
     dummy_settings_env,
 ):
     """A vague first-turn question ("ảnh này vi phạm luật gì") has no
-    CONTEXT_DEPENDENT_WORDS match and no history to rewrite from, so the
-    old needs_rewrite condition alone would return the question unchanged
-    -> retrieval never sees the image-derived keywords guard.md now packs
-    into retrieval_query_vi. has_image_attachment=True must force it to be
-    used anyway.
+    history to rewrite from -> retrieval would never see the image-derived
+    keywords guard.md packs into retrieval_query_vi.
+    has_image_attachment=True must force it to be used anyway.
     """
     service = AskService()
 
@@ -116,3 +113,61 @@ def test_no_image_attachment_keeps_old_behavior_on_first_turn(dummy_settings_env
     )
 
     assert result == "Bộ luật Hình sự có nhiệm vụ gì"
+
+
+def test_follow_up_without_a_context_word_uses_the_guards_query(dummy_settings_env):
+    """The bug this rule fixes: an elliptical follow-up with none of
+    CONTEXT_DEPENDENT_WORDS was searched word for word ("Công ty có bị phạt
+    không?") and found nothing about unpaid wages.
+    """
+    service = AskService()
+
+    result = service._resolve_retrieval_query(
+        "Công ty có bị phạt không?",
+        history_text="user: Công ty nợ lương tôi 2 tháng, tôi nên làm gì?",
+        retrieval_query_vi="Công ty chậm trả lương cho người lao động có bị xử phạt không?",
+    )
+
+    assert result == "Công ty chậm trả lương cho người lao động có bị xử phạt không?"
+
+
+def test_standalone_question_in_a_conversation_keeps_the_guards_verbatim_copy(
+    dummy_settings_env,
+):
+    """guard.md asks for question_vi verbatim when the question stands on
+    its own (a new topic mid-conversation) — that is what comes back.
+    """
+    service = AskService()
+
+    result = service._resolve_retrieval_query(
+        "Ly hôn cần giấy tờ gì?",
+        history_text="user: Công ty nợ lương tôi 2 tháng, tôi nên làm gì?",
+        retrieval_query_vi="Ly hôn cần giấy tờ gì?",
+    )
+
+    assert result == "Ly hôn cần giấy tờ gì?"
+
+
+def test_summary_alone_counts_as_a_conversation(dummy_settings_env):
+    service = AskService()
+
+    result = service._resolve_retrieval_query(
+        "Mất bao lâu?",
+        history_text="[TÓM TẮT CÁC LƯỢT TRƯỚC]\n- Người dùng muốn khởi kiện đòi lương",
+        retrieval_query_vi="Thời hạn giải quyết vụ án tranh chấp tiền lương tại Tòa án",
+    )
+
+    assert result == "Thời hạn giải quyết vụ án tranh chấp tiền lương tại Tòa án"
+
+
+def test_blank_guard_query_falls_back_to_question(dummy_settings_env):
+    service = AskService()
+
+    result = service._resolve_retrieval_query(
+        "Công ty có bị phạt không?",
+        history_text="user: Công ty nợ lương tôi.",
+        retrieval_query_vi="   ",
+    )
+
+    assert result == "Công ty có bị phạt không?"
+
