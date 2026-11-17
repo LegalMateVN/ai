@@ -97,7 +97,7 @@ class):
 | `GENERATION_TEMPERATURE` | 0.3 | main answer-generation call |
 | `CHAT_HISTORY_WINDOW_PAIRS`, `CHAT_HISTORY_PENDING_PAIRS` | 3 / 1 | question/answer pairs kept verbatim in the prompt; with a `history_summary`, up to `PENDING` more pairs the summary doesn't cover yet are kept too — see [Conversation memory](#conversation-memory) |
 | `INTENT_GUARD_HISTORY_PAIRS`, `INTENT_GUARD_HISTORY_ANSWER_CHARS` | 2 / 600 | the smaller history view the intent guard gets (summary + last pairs, each answer cut) |
-| `HISTORY_SUMMARY_MAX_WORDS`, `HISTORY_SUMMARY_MAX_OUTPUT_TOKENS` | 250 / 1024 | `/summarize-history` target length and token cap |
+| `HISTORY_SUMMARY_MAX_WORDS`, `HISTORY_SUMMARY_MAX_OUTPUT_TOKENS` | 500 / 2048 | `/summarize-history` target length and token cap (~1.6 tokens per Vietnamese word, plus the 256 thinking budget) |
 | `RETRIEVAL_TOP_K`, `RETRIEVAL_KNN_K`, `RETRIEVAL_NUM_CANDIDATES`, `RETRIEVAL_RRF_K`, `RETRIEVAL_MIN_RRF_SCORE` | 5 / 10 / 50 / 60 / 0.015 | hybrid-search tuning, see [Retrieval mechanics](#retrieval-mechanics) |
 | `INTENT_GUARD_MAX_OUTPUT_TOKENS`, `INTENT_GUARD_THINKING_BUDGET`, `REWRITE_MAX_OUTPUT_TOKENS`, `TITLE_MAX_OUTPUT_TOKENS`, `REFORMAT_MAX_OUTPUT_TOKENS`, `TRANSLATE_FIXED_ANSWER_MAX_OUTPUT_TOKENS` | various | token/thinking-budget caps for the smaller, non-main-answer Gemini calls |
 | `NODE_METRICS_ENABLED`, `NODE_METRICS_LOG_PATH`, `NODE_METRICS_MAX_BYTES`, `NODE_METRICS_BACKUP_COUNT` | true / `logs/node_metrics.jsonl` / 5MB / 5 | per-node latency logging (request id + node name + duration only, no question/answer content) — see [scripts/](#debuggingops-scripts) for tools to read it |
@@ -330,7 +330,7 @@ rewrite, the lawyer assistant, the platform guide) sees it as:
   window unsummarized, it calls `POST /summarize-history` in the background
   (prompt `generation/summarize_history.md`: internal memory of facts —
   situation, parties, dates, amounts, places, conclusions, articles cited,
-  what the user wants — merged into the old summary, ≤ ~250 words). Because
+  what the user wants — merged into the old summary, ≤ ~500 words). Because
   it summarizes in batches of 2, one pair can wait between the window and
   the summary; that is what `CHAT_HISTORY_PENDING_PAIRS` keeps.
 - No summary (new or old session, or the background call failed): just the
