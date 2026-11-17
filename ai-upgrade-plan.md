@@ -231,17 +231,102 @@ Elasticsearch trên Mac đang trống, nên mọi câu hỏi pháp lý sẽ rơi
 
 ---
 
-## Phần 4. Góp ý nâng cấp thêm
+## Phần 4. Góp ý nâng cấp thêm (bước 4, lập kế hoạch 17/11/2026)
 
-1. ✅ (bước 3) **Bỏ marker `[[n]]` khỏi history** trước khi đưa vào prompt (đỡ nhiễu, đỡ token).
-2. **Eval cho nhánh từ chối và web** (đã có `evals/`):
-   - không lộ cách gây hại,
-   - câu trả lời lặp lại phải khác nhau,
-   - câu trả lời từ web luôn có dòng ghi chú nguồn web và có `[[n]]`.
-3. **Context caching của Gemini** cho system prompt dài (`generation/system.md` khoảng 1.100 từ): giảm chi phí và thời gian ra chữ đầu tiên.
-4. **Kiểm tra hiệu lực văn bản:** khi trích dẫn, ưu tiên văn bản còn hiệu lực. Thêm trường hiệu lực / ngày ban hành khi ingest để model nói "văn bản này đã hết hiệu lực từ…".
-5. **Phản hồi 👍/👎** trên từng câu trả lời, lưu kèm request_id để lọc ca tệ đưa vào eval.
-6. **Câu hỏi làm rõ:** khi câu hỏi quá mơ hồ (thiếu loại hợp đồng, thời điểm…), cho phép model hỏi lại 1 câu thay vì đoán.
+Đã làm: ✅ (bước 3) bỏ marker `[[n]]` khỏi history.
+
+### Hiện trạng liên quan (đã đọc code trên develop)
+
+- Câu trả lời mất 16–21 giây tới chữ đầu tiên. Gần như toàn bộ là thời gian model `gemini-3.8-flash` tự suy nghĩ (`thinking_budget=-1`, tự động) trong `generation_service.py`. Tavily chỉ khoảng 1 giây. Mức tự động này được chọn có chủ ý sau một ca câu trả lời 1.200 từ bị cụt (thinking ăn 96% `max_output_tokens`), xem `latency-optimization-notes.md`.
+- `node_metrics.jsonl` chỉ ghi thời gian từng node. Chưa ghi số token thinking, thời gian ra chữ đầu tiên, hay số token được cache (`cached_content_token_count`).
+- `evals/` có bộ eval LangSmith cho nhánh LEGAL (routing, trích dẫn, nội dung), câu hỏi viết tay quanh Bộ luật Hình sự. Chưa có eval cho nhánh từ chối, nhánh web, độ trễ.
+- `system.md` khoảng 1.135 từ (cỡ 1.500–2.000 token), `system_web.md` khoảng 500 từ.
+- Kho luật chỉ có Bộ luật Hình sự, nên đa số câu hỏi dân sự, lao động, đất đai, hôn nhân đều rơi sang web.
+- Văn bản ingest chỉ có `title`, chưa có số hiệu, ngày ban hành, ngày hiệu lực, tình trạng.
+- Chưa có 👍/👎 ở fe-be (backend, web, mobile). `request_id` đã có sẵn ở AI.
+
+### Đánh giá từng mục
+
+Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L ≈ nhiều ngày hoặc cần dữ liệu từ bạn.
+
+| # | Mục | Tác động cho người dùng | Công sức | Rủi ro | Ghi chú |
+|---|---|---|---|---|---|
+| A | Eval nhánh từ chối, web + đo độ trễ | Gián tiếp (là lưới an toàn cho B, F) | S–M | Thấp | Chỉ thêm đo đạc, không đổi hành vi |
+| B | Giới hạn thinking theo độ dài câu trả lời | **Cao**: câu trả lời ngắn có thể nhanh hơn rõ rệt | S | **Trung bình**: câu trả lời cụt hoặc kém hơn | Phải chạy eval A trước và sau |
+| C | Context caching system prompt | Thấp: prompt chỉ ~2k token, thinking mới là chỗ chậm | S (chỉ đo) / M (cache tường minh) | Thấp | Gemini đã tự cache ngầm phần đầu prompt giống nhau. Chỉ cần đo, chưa làm cache tường minh |
+| D | Nạp thêm luật | **Rất cao**: trả lời có căn cứ trong kho thay vì web | M–L (phần lớn là dữ liệu) | Thấp–TB: chunker mới thử với BLHS | Cần bạn chọn danh sách luật và file nguồn |
+| E | Hiệu lực văn bản | Cao khi có nhiều luật (tránh trích luật đã hết hiệu lực) | M | Thấp: migration chỉ thêm cột | Nên làm **trước** D để không phải ingest lại |
+| F | Câu hỏi làm rõ | Trung bình | S–M | Trung bình: hỏi lại quá nhiều sẽ phiền | Cần eval A để đo tỉ lệ hỏi lại |
+| G | 👍/👎 | Trung bình, dài hạn (nguồn ca tệ cho eval) | M (chủ yếu fe-be: bảng, API, web, mobile) | Thấp | AI gần như không đổi |
+| H | Kiểm tra trước khi lên prod: tóm tắt chạy song song 2 backend, backfill phiên dài cũ | Tránh lỗi khi deploy | S | Thấp | Chỉ test, không đổi code nếu không lỗi |
+
+### Chi tiết từng mục
+
+**A. Eval nhánh từ chối, web và đo độ trễ**
+
+- Thêm vào `evals/dataset.py` các ca: UNSAFE (không lộ cách gây hại), OUT_OF_SCOPE/chào hỏi (hỏi 3 lần, câu trả lời phải khác nhau), nhánh web (có dòng ghi chú nguồn web và có `[[n]]` trỏ đúng kết quả web), câu mơ hồ (dùng cho F).
+- Ghi thêm vào `node_metrics.jsonl` cho node `generate`/`generate_web`: thời gian ra chữ đầu tiên, `thinking_tokens`, `answer_tokens`, `cached_content_token_count`, `finish_reason`.
+- Script nhỏ chạy bộ eval và in p50/p90 thời gian ra chữ đầu tiên theo từng mức độ dài (`target_words`).
+- Kết quả: số liệu gốc để so B, C, F.
+
+**B. Giới hạn thinking**
+
+- Chỉ áp dụng cho mức độ dài ngắn (`target_words` ≤ 300). Mức dài vẫn để tự động, đúng như ghi chú trong `latency-optimization-notes.md`.
+- Cách làm: đặt mức thinking thấp (`thinking_level` thấp nếu model hỗ trợ, nếu không thì `thinking_budget` cố định, ví dụ 1.024) và cấu hình được qua `.env` để tắt nhanh.
+- Nhánh web cũng áp dụng, vì câu trả lời từ web chủ yếu là tóm tắt nguồn, ít cần suy luận dài.
+- Điều kiện merge: chạy eval A trước và sau. Không có ca nào `finish_reason=MAX_TOKENS`, điểm nội dung không giảm, thời gian ra chữ đầu tiên giảm rõ.
+
+**C. Context caching**
+
+- Gemini (Vertex) tự cache ngầm phần đầu prompt giống nhau giữa các lần gọi. Bước A sẽ cho biết `cached_content_token_count` có > 0 hay không.
+- Nếu = 0: sắp lại prompt để phần cố định (system prompt) đứng đầu, phần thay đổi (tài liệu, history, câu hỏi) đứng sau.
+- Cache tường minh (`caches.create`) có phí lưu trữ và ngưỡng token tối thiểu, mà prompt chỉ ~2k token, nên **không làm lúc này**.
+
+**D. Nạp thêm luật**
+
+- Đề xuất đợt đầu (những lĩnh vực người dùng hay hỏi nhất): Bộ luật Dân sự 2015, Bộ luật Lao động 2019, Luật Đất đai 2024, Luật Hôn nhân và gia đình 2014, Luật Nhà ở 2023, Luật Doanh nghiệp 2020, Bộ luật Tố tụng dân sự 2015, Luật Xử lý vi phạm hành chính.
+- Dùng luồng upload sẵn có của admin. Trước khi nạp hàng loạt, thử 1 luật để kiểm tra `legal_chunker.py` nhận đúng Chương/Mục/Điều/Khoản ở văn bản không phải BLHS, và thêm test cho chunker với văn bản đó.
+- Thêm ca eval cho mỗi luật mới (2–3 câu hỏi) để thấy nhánh nội bộ được chọn thay vì web.
+- Cần từ bạn: đồng ý danh sách trên (hoặc sửa), và nguồn file (bạn có sẵn file .docx/.pdf, hay mình lấy từ vbpl.vn / Cổng thông tin văn bản pháp luật).
+
+**E. Hiệu lực văn bản**
+
+- fe-be: thêm cột cho văn bản (`documentNumber`, `issuedDate`, `effectiveDate`, `expiredDate`, `status` còn hiệu lực / hết hiệu lực / hết hiệu lực một phần, `replacedBy`). Migration chỉ thêm cột, có giá trị mặc định. Admin nhập ở màn hình tài liệu.
+- ai: lưu các trường này vào metadata chunk (Postgres + Elasticsearch), có API cập nhật metadata giống `UpdateDocumentMetadataRequest` để sửa mà không phải ingest lại.
+- Retrieve: ưu tiên văn bản còn hiệu lực (giảm điểm văn bản hết hiệu lực, không loại hẳn vì người dùng có thể hỏi luật cũ).
+- Prompt: nếu trích văn bản hết hiệu lực thì phải nói rõ "đã hết hiệu lực từ…, được thay bằng…".
+
+**F. Câu hỏi làm rõ**
+
+- Cho model trả một marker (như `<<CLARIFY>>`) kèm đúng 1 câu hỏi ngắn khi thiếu thông tin làm thay đổi kết luận (loại hợp đồng, thời điểm, có/không có giấy tờ…).
+- Giới hạn: không hỏi lại 2 lượt liên tiếp. Lượt sau phải trả lời, nêu rõ giả định.
+- Lưu `status = clarify` trong history để lượt tiếp theo biết người dùng đang trả lời câu hỏi làm rõ.
+- Đo trên eval A: tỉ lệ hỏi lại ở câu rõ ràng phải gần 0.
+
+**G. 👍/👎**
+
+- fe-be: bảng `ChatMessageFeedback` (messageId, userId, rating, lý do tuỳ chọn, requestId), API `POST /chats/messages/:id/feedback`, nút trên web và mobile, trang admin lọc 👎.
+- ai: không đổi, chỉ cần `request_id` đã có để tra `node_metrics` và log.
+- Ca 👎 được chép tay (hoặc script) sang `evals/dataset.py`.
+
+**H. Kiểm tra trước khi lên prod**
+
+- Chạy 2 instance backend cùng gửi tin vào 1 phiên, kiểm tra tóm tắt không bị ghi đè (đã có kiểm tra `summarizedUpToMessageId`).
+- Tạo phiên cũ dài (> 30 tin) chưa có tóm tắt, kiểm tra backfill chạy dần và không làm chậm câu trả lời.
+
+### Thứ tự đề xuất cho bước 4
+
+| Thứ tự | Mục | Repo | Vì sao ở vị trí này |
+|---|---|---|---|
+| 4.1 | A + đo C (chỉ log cache) | ai | Nhỏ, không đổi hành vi, cần cho mọi bước sau |
+| 4.2 | B | ai | Cải thiện độ trễ rõ nhất người dùng thấy, có eval làm lưới an toàn |
+| 4.3 | H | ai, fe-be (chỉ test) | Nhỏ, nên xong trước khi deploy bước 3 lên prod |
+| 4.4 | E | ai, fe-be | Phải có trước khi nạp nhiều luật để không ingest lại |
+| 4.5 | D | dữ liệu + ai (test chunker) | Tác động lớn nhất về chất lượng, nhưng cần bạn chọn luật và nguồn |
+| 4.6 | G | fe-be (chủ yếu) | Dài hạn, không gấp |
+| 4.7 | F | ai | Rủi ro làm phiền, làm khi đã có eval và 👍/👎 để đo |
+
+**Đề xuất làm trước:** 4.1 rồi 4.2 (2 PR nhỏ ở repo `ai`). Song song, bạn chốt danh sách luật cho 4.5 để mình chuẩn bị E.
 
 ---
 
@@ -252,6 +337,6 @@ Elasticsearch trên Mac đang trống, nên mọi câu hỏi pháp lý sẽ rơi
 | 1 | Phần 1: câu trả lời sinh tự động + `status` trong history | ai, fe-be (nhỏ) | ✅ ai#11, fe-be#77 |
 | 2 | Phần 3: web search (Tavily) + nhãn "Nguồn web" | ai, fe-be (backend + FE) | ✅ ai#12, fe-be#78 |
 | 3 | Phần 2: cửa sổ 3 cặp + tóm tắt cuộn | ai, fe-be | ai#13, fe-be#80 |
-| 4 | Phần 4: chọn từng mục theo ưu tiên | | |
+| 4 | Phần 4: theo thứ tự 4.1–4.7 ở trên | ai, fe-be | chờ bạn đồng ý |
 
 Cần từ bạn trước khi làm bước 2: **`TAVILY_API_KEY`**. Bạn tự điền vào `ai/.env`, mình không commit file này.
