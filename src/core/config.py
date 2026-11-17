@@ -222,6 +222,11 @@ class Settings(BaseSettings):
     # (it must answer) — a lookup needs 2-3, a booking 5-6 (search,
     # profile, free times, prepare_booking, then the answer).
     lawyer_assistant_max_tool_rounds: int = 7
+    # Gemini calls allowed for one question of a lawyer about their own data
+    # (StaffAssistantService, fe-be staff-ai-assistant.md), the last one
+    # without tools — most answers need 1-2 reads ("this month against last
+    # month" is one earnings call), a comparison across tools 3-4.
+    staff_assistant_max_tool_rounds: int = 5
 
     # Logs each LangGraph node's real running time to a local JSONL file
     # (contains NO question/answer content) to aggregate real operational

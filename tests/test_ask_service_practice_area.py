@@ -18,7 +18,9 @@ def _service_with_no_retrieval_hits(monkeypatch, intent: AskIntent) -> AskServic
     service = AskService()
     seen = {}
 
-    def _fake_classify(question, history_text="", attachments=None, practice_areas=None):
+    def _fake_classify(
+        question, history_text="", attachments=None, practice_areas=None, persona=None
+    ):
         seen["practice_areas"] = practice_areas
         return IntentClassification(
             intent=intent,

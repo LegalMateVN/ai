@@ -49,7 +49,9 @@ def _vietnam_now_text(now: datetime) -> str:
 
 
 def _tool_declarations(
-    practice_areas: list[PracticeAreaOption], provinces: list[str]
+    practice_areas: list[PracticeAreaOption],
+    provinces: list[str],
+    allow_booking: bool = True,
 ) -> list[types.FunctionDeclaration]:
     # Areas and provinces go in as enums so the model can only ask for
     # values the backend's filters actually match (both are exact-match
@@ -83,7 +85,7 @@ def _tool_declarations(
             "description": "Tỉnh/thành nơi luật sư hành nghề",
         }
 
-    return [
+    declarations = [
         types.FunctionDeclaration(
             name="search_lawyers",
             description=(
@@ -157,6 +159,11 @@ def _tool_declarations(
             },
         ),
     ]
+    # A lawyer asking about other lawyers (persona "lawyer") can't book one:
+    # the booking tool is left out rather than refused after the fact.
+    if not allow_booking:
+        declarations = [d for d in declarations if d.name != "prepare_booking"]
+    return declarations
 
 
 class LawyerAssistantService:
@@ -200,6 +207,7 @@ class LawyerAssistantService:
         practice_areas: list[PracticeAreaOption],
         max_output_tokens: int,
         now: datetime | None = None,
+        allow_booking: bool = True,
     ) -> LawyerAnswer:
         usage = TokenUsage()
         # slug -> name of every lawyer a tool returned this turn, to map the
@@ -227,7 +235,9 @@ class LawyerAssistantService:
             temperature=0.2,
             tools=[
                 types.Tool(
-                    function_declarations=_tool_declarations(practice_areas, provinces)
+                    function_declarations=_tool_declarations(
+                        practice_areas, provinces, allow_booking
+                    )
                 )
             ],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
