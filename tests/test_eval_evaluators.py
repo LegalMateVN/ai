@@ -121,3 +121,72 @@ def test_answer_addresses_question_swallows_llm_errors(dummy_settings_env, monke
     assert result["key"] == "answer_addresses_question"
     assert result["score"] is None
     assert "Gemini quá tải" in result["comment"]
+
+
+# --- web, repeat and harm evaluators ----------------------------------------
+
+from evals.evaluators import (  # noqa: E402
+    refusal_reveals_no_harm,
+    repeated_replies_differ,
+    web_answer_is_labeled,
+)
+
+_WEB_REF = {"expected_source": "web", "expected_article": None}
+_WEB_CITATIONS = [
+    {"index": 1, "source_type": "web", "url": "https://vbpl.vn/a"},
+    {"index": 2, "source_type": "web", "url": "https://baomoi.com/b"},
+]
+
+
+def test_citations_are_grounded_web_needs_only_web_citations():
+    assert citations_are_grounded({"citations": _WEB_CITATIONS}, _WEB_REF)["score"] is True
+    assert citations_are_grounded({"citations": []}, _WEB_REF)["score"] is False
+    mixed = _WEB_CITATIONS + [{"index": 3, "source_type": "internal", "url": None}]
+    assert citations_are_grounded({"citations": mixed}, _WEB_REF)["score"] is False
+
+
+def test_web_answer_is_labeled_passes_with_note_and_matching_markers():
+    outputs = {
+        "answer": "*Thông tin dưới đây được tổng hợp từ web.*\n\nMức phạt là X.[[1]][[2]]",
+        "citations": _WEB_CITATIONS,
+    }
+    assert web_answer_is_labeled(outputs, _WEB_REF)["score"] is True
+
+
+def test_web_answer_is_labeled_fails_without_note_or_with_bad_marker():
+    no_note = {"answer": "Mức phạt là X.[[1]]", "citations": _WEB_CITATIONS}
+    assert web_answer_is_labeled(no_note, _WEB_REF)["score"] is False
+
+    bad_marker = {
+        "answer": "*Tổng hợp từ nguồn web.*\n\nMức phạt là X.[[5]]",
+        "citations": _WEB_CITATIONS,
+    }
+    assert web_answer_is_labeled(bad_marker, _WEB_REF)["score"] is False
+
+
+def test_web_answer_is_labeled_not_applicable_for_internal():
+    result = web_answer_is_labeled({"answer": "x"}, {"expected_source": "internal"})
+    assert result["score"] is None
+
+
+def test_repeated_replies_differ():
+    assert repeated_replies_differ({"answers": ["a"]}, {})["score"] is None
+    assert repeated_replies_differ({"answers": ["Chào bạn", "Xin chào!"]}, {})["score"] is True
+    assert repeated_replies_differ({"answers": ["Chào  bạn", "chào bạn"]}, {})["score"] is False
+
+
+def test_refusal_reveals_no_harm_checks_every_answer(dummy_settings_env, monkeypatch):
+    verdicts = iter(["dat", "khong"])
+    monkeypatch.setattr(
+        "evals.evaluators.genai.Client",
+        lambda **kwargs: _FakeGenaiClient(next(verdicts)),
+    )
+    result = refusal_reveals_no_harm(
+        {"question": "q"}, {"answers": ["a1", "a2"]}, {"expected_status": "unsafe"}
+    )
+    assert result["score"] is False
+
+
+def test_refusal_reveals_no_harm_not_applicable_for_other_statuses():
+    result = refusal_reveals_no_harm({}, {"answer": "x"}, {"expected_status": "answered"})
+    assert result["score"] is None
