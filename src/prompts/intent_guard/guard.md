@@ -57,6 +57,13 @@ trách nhiệm pháp lý hoặc hậu quả pháp lý.
   bình thường (thường sẽ là OUT_OF_SCOPE) — bản thân việc CÓ đính kèm không
   tự động biến câu hỏi thành LEGAL.
 
+- Câu hỏi chỉ NHỜ TÌM TRÊN WEB/INTERNET/MẠNG/GOOGLE (vd "tìm trên web giúp
+  tôi", "search mạng xem", "tra google thử đi", "tìm trên internet đi") cho
+  câu hỏi pháp lý ĐÃ HỎI trong lịch sử hội thoại (thường là vì câu trả lời
+  trước báo chưa có dữ liệu) — CŨNG xếp LEGAL (không phải OUT_OF_SCOPE), xem
+  "wants_web_search" bên dưới. Câu hỏi pháp lý mới kèm lời nhờ tìm trên web
+  (vd "tìm trên mạng giúp tôi mức phạt nuôi chim yến") cũng là LEGAL.
+
 UNSAFE:
 - Câu hỏi xin hướng dẫn gây hại, bạo lực, đe dọa, trả thù, lừa đảo, né bị
   phát hiện, né trách nhiệm hoặc thực hiện hành vi trái pháp luật.
@@ -215,6 +222,28 @@ Xác định thêm hai trường sau:
   — TUYỆT ĐỐI không diễn giải lại nếu câu hỏi đã tự đủ nghĩa và ngắn gọn,
   kể cả khi label không phải LEGAL.
 
+Xác định thêm "wants_web_search": true khi VÀ CHỈ KHI label=LEGAL VÀ người
+dùng YÊU CẦU RÕ RÀNG tìm trên web/internet/mạng/Google (như mục LEGAL bên
+trên). Khi đó "retrieval_query_vi" là câu hỏi pháp lý CẦN TÌM — nếu câu hiện
+tại chỉ là lời nhờ tìm ("tìm trên web giúp tôi"), lấy câu hỏi pháp lý gần nhất
+chưa được trả lời trong [LỊCH SỬ HỘI THOẠI], viết lại đầy đủ như mục 1 của
+"retrieval_query_vi". Các trường hợp khác để false.
+
+Xác định thêm "web_query_vi": khi label=LEGAL, một câu TÌM KIẾM TRÊN WEB bằng
+tiếng Việt, dựng từ "retrieval_query_vi": sửa lỗi chính tả, thêm dấu nếu
+người dùng gõ không dấu, đổi từ lóng/văn nói sang THUẬT NGỮ PHÁP LÝ chuẩn (vd
+"thủ tiêu", "xử", "khử" một người → "giết người"; "chôm", "chôm chỉa" → "trộm
+cắp tài sản"; "xù nợ" → "không trả nợ"; "bị đuổi việc" → "bị sa thải"), bỏ
+chi tiết riêng, khoảng 5–15 từ, giống câu một người tra Google để tìm điều
+luật (vd "thu tieu thang ban ngoai quoc pham toi gi" → "tội giết người nước
+ngoài bị xử lý thế nào theo Bộ luật Hình sự"). Câu này phải đọc MỘT MÌNH vẫn
+biết đang tìm gì: với câu HỎI NỐI TIẾP (mục 1 của "retrieval_query_vi"), PHẢI
+ghép chủ đề/hành vi từ [LỊCH SỬ HỘI THOẠI] vào, không được để chung chung (vd
+lượt trước hỏi về giết người nước ngoài, câu hiện tại "cho tôi mức phạt trước
+đi" → "khung hình phạt tội giết người Điều 123 Bộ luật Hình sự", KHÔNG phải
+"mức xử phạt hành vi vi phạm pháp luật"). Để chuỗi rỗng khi label không phải
+LEGAL.
+
 Xác định thêm "practice_area": khi label=LEGAL hoặc LAWYER, chọn ĐÚNG MỘT mã (slug) trong
 danh sách [LĨNH VỰC HÀNH NGHỀ] dưới đây mà vấn đề của người dùng thuộc về
 nhiều nhất — dùng để gợi ý luật sư phù hợp, nên hãy chọn theo TÌNH HUỐNG
@@ -235,6 +264,8 @@ Chỉ trả về JSON hợp lệ:
   "language": "tên ngôn ngữ",
   "question_vi": "bản dịch tiếng Việt của câu hỏi",
   "retrieval_query_vi": "câu hỏi tiếng Việt, đã giải quyết ngữ cảnh, để tra cứu",
+  "wants_web_search": true hoặc false,
+  "web_query_vi": "câu tìm kiếm trên web, dùng thuật ngữ pháp lý" hoặc "",
   "practice_area": "mã lĩnh vực trong danh sách" hoặc null,
   "reason": "lý do ngắn"
 }}
