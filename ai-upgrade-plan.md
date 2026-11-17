@@ -251,8 +251,7 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 
 | # | Mục | Tác động cho người dùng | Công sức | Rủi ro | Ghi chú |
 |---|---|---|---|---|---|
-| A | Eval nhánh từ chối, web + đo độ trễ | Gián tiếp (là lưới an toàn cho B, F) | S–M | Thấp | Chỉ thêm đo đạc, không đổi hành vi |
-| B | Giới hạn thinking theo độ dài câu trả lời | **Cao**: câu trả lời ngắn có thể nhanh hơn rõ rệt | S | **Trung bình**: câu trả lời cụt hoặc kém hơn | Phải chạy eval A trước và sau |
+| A | Eval nhánh từ chối, web + đo độ trễ | Gián tiếp (là lưới an toàn cho F) | S–M | Thấp | Chỉ thêm đo đạc, không đổi hành vi |
 | C | Context caching system prompt | Thấp: prompt chỉ ~2k token, thinking mới là chỗ chậm | S (chỉ đo) / M (cache tường minh) | Thấp | Gemini đã tự cache ngầm phần đầu prompt giống nhau. Chỉ cần đo, chưa làm cache tường minh |
 | D | Nạp thêm luật | **Rất cao**: trả lời có căn cứ trong kho thay vì web | M–L (phần lớn là dữ liệu) | Thấp–TB: chunker mới thử với BLHS | Cần bạn chọn danh sách luật và file nguồn |
 | E | Hiệu lực văn bản | Cao khi có nhiều luật (tránh trích luật đã hết hiệu lực) | M | Thấp: migration chỉ thêm cột | Nên làm **trước** D để không phải ingest lại |
@@ -267,14 +266,11 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 - Thêm vào `evals/dataset.py` các ca: UNSAFE (không lộ cách gây hại), OUT_OF_SCOPE/chào hỏi (hỏi 3 lần, câu trả lời phải khác nhau), nhánh web (có dòng ghi chú nguồn web và có `[[n]]` trỏ đúng kết quả web), câu mơ hồ (dùng cho F).
 - Ghi thêm vào `node_metrics.jsonl` cho node `generate`/`generate_web`: thời gian ra chữ đầu tiên, `thinking_tokens`, `answer_tokens`, `cached_content_token_count`, `finish_reason`.
 - Script nhỏ chạy bộ eval và in p50/p90 thời gian ra chữ đầu tiên theo từng mức độ dài (`target_words`).
-- Kết quả: số liệu gốc để so B, C, F.
+- Kết quả: số liệu gốc để so C, F.
 
-**B. Giới hạn thinking**
+**B. Giới hạn thinking: bỏ (17/11/2026)**
 
-- Chỉ áp dụng cho mức độ dài ngắn (`target_words` ≤ 300). Mức dài vẫn để tự động, đúng như ghi chú trong `latency-optimization-notes.md`.
-- Cách làm: đặt mức thinking thấp (`thinking_level` thấp nếu model hỗ trợ, nếu không thì `thinking_budget` cố định, ví dụ 1.024) và cấu hình được qua `.env` để tắt nhanh.
-- Nhánh web cũng áp dụng, vì câu trả lời từ web chủ yếu là tóm tắt nguồn, ít cần suy luận dài.
-- Điều kiện merge: chạy eval A trước và sau. Không có ca nào `finish_reason=MAX_TOKENS`, điểm nội dung không giảm, thời gian ra chữ đầu tiên giảm rõ.
+- Bạn đã thử giới hạn thinking trước đây và không hiệu quả. Cách đang dùng vẫn giữ: thinking tự động, cộng với số từ mục tiêu và yêu cầu độ sâu suy nghĩ theo từng mức (`_build_length_guidance`, `_depth_guidance_for_words` trong `generation_service.py`), áp dụng cho cả nhánh nội bộ lẫn nhánh web.
 
 **C. Context caching**
 
@@ -287,7 +283,7 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 - Đề xuất đợt đầu (những lĩnh vực người dùng hay hỏi nhất): Bộ luật Dân sự 2015, Bộ luật Lao động 2019, Luật Đất đai 2024, Luật Hôn nhân và gia đình 2014, Luật Nhà ở 2023, Luật Doanh nghiệp 2020, Bộ luật Tố tụng dân sự 2015, Luật Xử lý vi phạm hành chính.
 - Dùng luồng upload sẵn có của admin. Trước khi nạp hàng loạt, thử 1 luật để kiểm tra `legal_chunker.py` nhận đúng Chương/Mục/Điều/Khoản ở văn bản không phải BLHS, và thêm test cho chunker với văn bản đó.
 - Thêm ca eval cho mỗi luật mới (2–3 câu hỏi) để thấy nhánh nội bộ được chọn thay vì web.
-- Cần từ bạn: đồng ý danh sách trên (hoặc sửa), và nguồn file (bạn có sẵn file .docx/.pdf, hay mình lấy từ vbpl.vn / Cổng thông tin văn bản pháp luật).
+- Bạn tự nạp văn bản luật. Phần của mình: kiểm tra chunker với luật mới và thêm ca eval.
 
 **E. Hiệu lực văn bản**
 
@@ -319,14 +315,13 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 | Thứ tự | Mục | Repo | Vì sao ở vị trí này |
 |---|---|---|---|
 | 4.1 | A + đo C (chỉ log cache) | ai | Nhỏ, không đổi hành vi, cần cho mọi bước sau |
-| 4.2 | B | ai | Cải thiện độ trễ rõ nhất người dùng thấy, có eval làm lưới an toàn |
-| 4.3 | H | ai, fe-be (chỉ test) | Nhỏ, nên xong trước khi deploy bước 3 lên prod |
-| 4.4 | E | ai, fe-be | Phải có trước khi nạp nhiều luật để không ingest lại |
-| 4.5 | D | dữ liệu + ai (test chunker) | Tác động lớn nhất về chất lượng, nhưng cần bạn chọn luật và nguồn |
-| 4.6 | G | fe-be (chủ yếu) | Dài hạn, không gấp |
-| 4.7 | F | ai | Rủi ro làm phiền, làm khi đã có eval và 👍/👎 để đo |
+| 4.2 | H | ai, fe-be (chỉ test) | Nhỏ, nên xong trước khi deploy bước 3 lên prod |
+| 4.3 | E | ai, fe-be | Phải có trước khi nạp nhiều luật để không ingest lại |
+| 4.4 | D | dữ liệu + ai (test chunker) | Tác động lớn nhất về chất lượng, nhưng cần bạn chọn luật và nguồn |
+| 4.5 | G | fe-be (chủ yếu) | Dài hạn, không gấp |
+| 4.6 | F | ai | Rủi ro làm phiền, làm khi đã có eval và 👍/👎 để đo |
 
-**Đề xuất làm trước:** 4.1 rồi 4.2 (2 PR nhỏ ở repo `ai`). Song song, bạn chốt danh sách luật cho 4.5 để mình chuẩn bị E.
+**Đề xuất làm trước:** 4.1 (eval + đo đạc), rồi 4.2 (kiểm tra trước khi lên prod) và 4.3 (hiệu lực văn bản) trước khi bạn nạp thêm luật.
 
 ---
 
@@ -337,6 +332,6 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 | 1 | Phần 1: câu trả lời sinh tự động + `status` trong history | ai, fe-be (nhỏ) | ✅ ai#11, fe-be#77 |
 | 2 | Phần 3: web search (Tavily) + nhãn "Nguồn web" | ai, fe-be (backend + FE) | ✅ ai#12, fe-be#78 |
 | 3 | Phần 2: cửa sổ 3 cặp + tóm tắt cuộn | ai, fe-be | ai#13, fe-be#80 |
-| 4 | Phần 4: theo thứ tự 4.1–4.7 ở trên | ai, fe-be | chờ bạn đồng ý |
+| 4 | Phần 4: theo thứ tự 4.1–4.6 ở trên | ai, fe-be | chờ bạn đồng ý |
 
 Cần từ bạn trước khi làm bước 2: **`TAVILY_API_KEY`**. Bạn tự điền vào `ai/.env`, mình không commit file này.
