@@ -62,6 +62,16 @@ class Citation(BaseModel):
     # (see pdf-citation-viewer.tsx); a normal PDF/DOCX/TXT still gets the
     # precise in-page highlight via text matching, this field is ignored.
     page: int | None = None
+    # Validity of the cited document (see services/document_validity.py),
+    # copied from chunk metadata. None for documents ingested before these
+    # fields existed. validity_status is the status as of the answer
+    # (an expiry date already passed counts as "expired").
+    document_number: str | None = None
+    issued_date: str | None = None
+    effective_date: str | None = None
+    expired_date: str | None = None
+    validity_status: str | None = None
+    replaced_by: str | None = None
     # "internal" for a chunk of the legal document store, "web" for a web
     # search result (the store had nothing — see AskService._web_search_node).
     # A web citation has no document_id; the FE opens `url` instead and

@@ -19,6 +19,11 @@ def ingest_document(payload: IngestDocumentRequest) -> IngestDocumentResponse:
         object_key=payload.object_key,
         source_file=payload.original_file_name,
         title=payload.title,
+        validity={
+            key: value
+            for key, value in payload.validity_metadata().items()
+            if value is not None
+        },
     )
 
     return IngestDocumentResponse(**result)
@@ -42,9 +47,16 @@ def update_document_metadata(
     document_id: int,
     payload: UpdateDocumentMetadataRequest,
 ) -> UpdateDocumentMetadataResponse:
-    result = IngestionService().update_document_title_metadata(
+    """Changes the document's title and/or validity (số hiệu, ngày ban
+    hành, ngày hiệu lực, ngày hết hiệu lực, tình trạng, văn bản thay thế)
+    on all its chunks, without re-ingesting. Only fields present in the
+    body change; send a field as null to clear it."""
+    fields = payload.validity_metadata(only_set=True)
+    if payload.title:
+        fields["document_title"] = payload.title
+    result = IngestionService().update_document_metadata(
         document_id=document_id,
-        title=payload.title,
+        fields=fields,
     )
 
     return UpdateDocumentMetadataResponse(**result)
