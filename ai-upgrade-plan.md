@@ -312,6 +312,15 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 - Chunk cũ chưa có các trường này: coi là còn hiệu lực, khối tài liệu giữ nguyên như trước.
 - Thử thật trên Mac: đặt tạm BLHS là hết hiệu lực từ 01/07/2025, câu trả lời mở đầu bằng "…đã hết hiệu lực từ ngày 01/07/2025, được thay bằng…". Sau đó đã trả lại trạng thái còn hiệu lực.
 
+**E. Đã làm thêm: liên kết văn bản cũ (18/11/2026)**
+
+- fe-be: migration 056 thêm bảng `document_relations` (`fromDocumentId` là văn bản mới, `toDocumentId` là văn bản cũ, `type` = `replaces` / `amends`, xoá vĩnh viễn một bên thì liên kết mất theo) và cột `documents.linkedValidity` (jsonb). Form tải lên và form sửa có phần "Liên kết văn bản cũ": chọn "Thay thế" hoặc "Sửa đổi, bổ sung" rồi tìm văn bản trong kho, liên kết được nhiều văn bản. Bảng tài liệu hiện "Thay thế: …", "Sửa đổi, bổ sung: …", "Bị thay thế bởi: …", "Bị sửa đổi, bổ sung bởi: …" dưới tên.
+- Văn bản cũ tự đổi: "Thay thế" → hết hiệu lực, ngày hết hiệu lực = ngày có hiệu lực của văn bản mới (nếu văn bản cũ chưa có), `replacedBy` = tên (số hiệu) văn bản mới. "Sửa đổi, bổ sung" → hết hiệu lực một phần (đang hết hiệu lực thì giữ), `replacedBy` liệt kê các văn bản sửa đổi. Nhiều liên kết thì "Thay thế" thắng.
+- Bỏ liên kết: `linkedValidity` nhớ giá trị trước và giá trị liên kết đã ghi cho từng trường; chỉ trả lại trường còn giữ đúng giá trị liên kết đã ghi. Trường admin đã gõ tay thì giữ nguyên và liên kết không ghi đè nữa (cho tới khi bỏ hết liên kết). Văn bản không có liên kết thì `replacedBy` chữ tự do vẫn như cũ (cho văn bản không có trong kho). Xoá mềm văn bản mới không đụng tới liên kết; xoá vĩnh viễn thì văn bản cũ được trả lại như trên.
+- Mỗi lần đổi, backend gửi metadata của cả hai văn bản sang ai. Văn bản đang ingest khi được liên kết thì được gửi lại sau khi ingest xong.
+- ai: metadata chunk thêm `replaces`, `amends`, `amended_by` (danh sách "tên (số hiệu)"). Khối "TÀI LIỆU n" thêm dòng "Văn bản này thay thế: …", "Văn bản này sửa đổi, bổ sung: …", "Đã bị sửa đổi, bổ sung bởi: …". `system.md` quy tắc 3b: hai văn bản còn hiệu lực mâu thuẫn thì áp dụng văn bản sửa đổi/thay thế, không rõ quan hệ thì văn bản có hiệu lực muộn hơn, và nói rõ quy định lấy từ văn bản nào. `system_web.md` thêm ý tương tự cho nguồn web.
+- Thử thật trên Mac với 2 văn bản thử (luật gốc: phí 100.000 đồng; luật sửa đổi: 150.000 đồng): văn bản gốc tự thành "hết hiệu lực một phần", câu trả lời nêu 150.000 đồng theo văn bản sửa đổi và nói văn bản gốc từng quy định 100.000 đồng. Đổi sang "Thay thế", bỏ liên kết, sửa tay rồi bỏ liên kết đều đúng như trên. Đã xoá 2 văn bản thử và 2 phiên chat thử.
+
 **F. Câu hỏi làm rõ**
 
 - Cho model trả một marker (như `<<CLARIFY>>`) kèm đúng 1 câu hỏi ngắn khi thiếu thông tin làm thay đổi kết luận (loại hợp đồng, thời điểm, có/không có giấy tờ…).
