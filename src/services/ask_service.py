@@ -45,6 +45,13 @@ from src.services.lawyer_assistant_service import LawyerAssistantService
 from src.services.platform_guide_service import PlatformGuideService
 from src.services.node_metrics_service import NodeMetricsRecorder
 from src.services.reranker_service import RerankerService
+from src.services.document_validity import (
+    VALIDITY_METADATA_KEYS,
+    apply_validity_weights,
+    effective_status,
+    today_in_vietnam,
+    validity_lines,
+)
 from src.services.search_query import pick_search_query
 from src.services.web_search_service import WebResult, WebSearchService
 
@@ -891,11 +898,19 @@ class AskService:
             # exactly retrieval_top_k before it goes into the prompt — the
             # prompt's context size stays the same whether rerank is on or
             # off.
+            # Either way a few more than retrieval_top_k are fetched, so the
+            # validity down-weighting below (expired documents rank lower)
+            # can let an in-force document ranked just below take an
+            # expired one's place; the list is cut back to exactly
+            # retrieval_top_k after it.
             rerank_enabled = self.settings.rerank_enabled
             pool_size = (
                 self.settings.rerank_candidate_pool_size
                 if rerank_enabled
-                else self.settings.retrieval_top_k
+                else max(
+                    self.settings.retrieval_candidate_pool_size,
+                    self.settings.retrieval_top_k,
+                )
             )
 
             search_started = time.perf_counter()
@@ -916,7 +931,7 @@ class AskService:
             rerank_elapsed_ms = 0.0
             if rerank_enabled:
                 rerank_started = time.perf_counter()
-                hits = self.reranker.rerank(retrieval_query, hits)
+                hits = self.reranker.rerank(retrieval_query, hits, top_n=len(hits))
                 rerank_elapsed_ms = (time.perf_counter() - rerank_started) * 1000
                 self.metrics.record(request_id, "retrieve.rerank", rerank_elapsed_ms)
 
@@ -930,6 +945,13 @@ class AskService:
                     hits = [
                         (doc, score) for doc, score in hits if score >= min_score
                     ]
+
+            # After the relevance threshold (which uses the raw score), so
+            # the down-weighting only reorders and never filters an
+            # expired document out.
+            hits = apply_validity_weights(
+                hits, self.settings.retrieval_expired_score_factor
+            )[: self.settings.retrieval_top_k]
 
             print(
                 f"[latency] hybrid_search={search_elapsed_ms:.0f}ms "
@@ -1975,15 +1997,22 @@ class AskService:
     ) -> tuple[str, list[Citation]]:
         reference_blocks: list[str] = []
         citations: list[Citation] = []
+        today = today_in_vietnam()
 
         for index, (source, score) in enumerate(hits, start=1):
             content = source["content"]
             metadata = source["metadata"]
             label = self.citation_formatter.format_label(metadata)
+            # Số hiệu / ngày hiệu lực / tình trạng hiệu lực, when the admin
+            # entered them — see document_validity.py and system.md rule 3a.
+            validity = "".join(
+                f"{line}\n" for line in validity_lines(metadata, today)
+            )
 
             reference_blocks.append(
                 f"--- TÀI LIỆU {index} (điểm: {score:.4f}) ---\n"
                 f"Nguồn: {label}\n"
+                f"{validity}"
                 f"Nội dung: {content}\n"
             )
 
@@ -2000,6 +2029,16 @@ class AskService:
                     document_id=metadata.get("document_id"),
                     score=score,
                     page=metadata.get("page"),
+                    document_number=metadata.get("document_number"),
+                    issued_date=metadata.get("issued_date"),
+                    effective_date=metadata.get("effective_date"),
+                    expired_date=metadata.get("expired_date"),
+                    validity_status=(
+                        effective_status(metadata, today)
+                        if any(metadata.get(key) for key in VALIDITY_METADATA_KEYS)
+                        else None
+                    ),
+                    replaced_by=metadata.get("replaced_by"),
                 )
             )
 
