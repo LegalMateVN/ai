@@ -34,9 +34,11 @@ from src.services.citation_formatter import CitationFormatter
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
 from src.services.embedding_service import EmbeddingService
 from src.services.generation_service import (
+    CLARIFY_MARKER,
     FALLBACK_ANSWER,
     GENERATION_ERROR_ANSWER_TRANSLATIONS,
     NO_CONTEXT_MARKER,
+    ClarifyMode,
     GenerationService,
 )
 from src.services.intent_guard_service import IntentGuardService
@@ -603,7 +605,11 @@ class AskService:
                 state.get("style_key"),
                 state.get("attachments"),
                 web=web,
+                clarify_mode=self._clarify_mode(state),
             )
+            # True when the answer opened with CLARIFY_MARKER: the rest is
+            # one clarifying question, streamed without the marker.
+            is_clarify = False
             for text_chunk in answer_stream:
                 if "first_chunk_ms" not in metrics:
                     # Time from the call to the model's first text: almost
@@ -618,6 +624,11 @@ class AskService:
                     if len(display_buffer) < len(NO_CONTEXT_MARKER):
                         continue
                     checked_marker = True
+                    if display_buffer.lstrip().startswith(CLARIFY_MARKER):
+                        is_clarify = True
+                        display_buffer = display_buffer.lstrip()[
+                            len(CLARIFY_MARKER) :
+                        ].lstrip()
                     if display_buffer.startswith(NO_CONTEXT_MARKER):
                         is_no_context = True
                         if not web and self.web_search.enabled:
@@ -637,6 +648,8 @@ class AskService:
                     if stray_marker_cut:
                         display_buffer = ""
                         continue
+                    # A clarify marker anywhere else never reaches the user.
+                    display_buffer = display_buffer.replace(CLARIFY_MARKER, "")
                     marker_idx = display_buffer.find(NO_CONTEXT_MARKER)
                     if marker_idx != -1:
                         safe_part = display_buffer[:marker_idx].rstrip()
@@ -669,7 +682,11 @@ class AskService:
                 )
             else:
                 yield from self._finish_streamed_answer(
-                    state, full_answer, display_buffer, stray_marker_cut
+                    state,
+                    full_answer,
+                    display_buffer.replace(CLARIFY_MARKER, ""),
+                    stray_marker_cut,
+                    is_clarify,
                 )
         if switch_to_web:
             yield from self._stream_web_path(state)
@@ -680,6 +697,7 @@ class AskService:
         full_answer: str,
         display_buffer: str,
         stray_marker_cut: bool,
+        is_clarify: bool = False,
     ) -> Iterator[dict]:
         # Flush whatever's left in the buffer (case: an answer shorter
         # than len(NO_CONTEXT_MARKER) that never went through the
@@ -699,6 +717,9 @@ class AskService:
             used_citations: list[Citation] = []
         elif self._is_generation_error(full_answer):
             status = AskStatus.ERROR.value
+            used_citations = []
+        elif is_clarify and self._clarify_mode(state) == ClarifyMode.ALLOW:
+            status = AskStatus.CLARIFY.value
             used_citations = []
         else:
             status = AskStatus.ANSWERED.value
@@ -1036,6 +1057,7 @@ class AskService:
                 state.get("style_key"),
                 state.get("attachments"),
                 web=web,
+                clarify_mode=self._clarify_mode(state),
             )
             metrics.update(self._generation_metrics())
             usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
@@ -1059,6 +1081,20 @@ class AskService:
                 }
 
             answer = self._strip_stray_no_context_marker(answer)
+
+            clarify_question = self._extract_clarify_question(answer)
+            if clarify_question is not None:
+                if self._clarify_mode(state) == ClarifyMode.ALLOW:
+                    return {
+                        "answer": clarify_question,
+                        "citations": [],
+                        "status": AskStatus.CLARIFY.value,
+                        "token_usage": usage,
+                    }
+                # Not allowed this turn (right after a clarification): the
+                # marker never reaches the user, the text counts as an answer.
+                answer = clarify_question
+            answer = answer.replace(CLARIFY_MARKER, "")
 
             if self._is_generation_error(answer):
                 return {
@@ -1240,6 +1276,14 @@ class AskService:
         points back to (retrieval_query_vi) is added so the answer covers
         that question instead of the request itself."""
         question = state["question"]
+        if self._clarify_mode(state) == ClarifyMode.ANSWER_NOW:
+            # The user is answering our clarifying question: point the
+            # answer at the legal question it completes.
+            target = (state.get("retrieval_query_vi") or "").strip()
+            note = "(Đây là câu người dùng trả lời câu hỏi làm rõ của bạn ở lượt trước"
+            if target and target != (state.get("question_vi") or question).strip():
+                note += f". Câu hỏi pháp lý cần trả lời: {target}"
+            return f"{question}\n{note})"
         if not (web and state.get("wants_web_search")):
             return question
         target = (state.get("retrieval_query_vi") or "").strip()
@@ -1808,6 +1852,33 @@ class AskService:
         # well-grounded part of the question (a multi-part question where
         # the documents only cover one part).
         return " ".join(answer.strip().split()) == sentinel
+
+    def _clarify_mode(self, state: RAGState) -> str:
+        """ALLOW unless the feature is off or the last answer in history
+        was already a clarifying question — then ANSWER_NOW, so the user is
+        never asked twice in a row (the next turn must answer, stating its
+        assumptions)."""
+        if not self.settings.clarify_enabled:
+            return ClarifyMode.OFF
+        last = next(
+            (
+                turn
+                for turn in reversed(state.get("history", []))
+                if turn.role == ChatRole.ASSISTANT
+            ),
+            None,
+        )
+        if last is not None and last.status == AskStatus.CLARIFY.value:
+            return ClarifyMode.ANSWER_NOW
+        return ClarifyMode.ALLOW
+
+    def _extract_clarify_question(self, answer: str) -> str | None:
+        """The question after CLARIFY_MARKER when the answer opens with it,
+        else None."""
+        stripped = answer.strip()
+        if not stripped.startswith(CLARIFY_MARKER):
+            return None
+        return stripped[len(CLARIFY_MARKER) :].strip()
 
     def _extract_no_context_text(self, answer: str) -> str | None:
         """None if answer isn't the "no relevant data" case, otherwise

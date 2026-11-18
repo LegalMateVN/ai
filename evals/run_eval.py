@@ -28,12 +28,15 @@ from evals.dataset import build_examples  # noqa: E402
 from evals.evaluators import (  # noqa: E402
     answer_addresses_question,
     citations_are_grounded,
+    clarify_is_one_short_question,
+    clarify_matches_expected,
     refusal_reveals_no_harm,
     repeated_replies_differ,
     status_matches_expected,
     web_answer_is_labeled,
 )
 from src.core.config import get_settings  # noqa: E402
+from src.schemas.ask import ChatTurn  # noqa: E402
 from src.services.ask_service import AskService  # noqa: E402
 
 
@@ -92,13 +95,15 @@ def main() -> None:
     service = AskService()
 
     def target(inputs: dict) -> dict:
-        # Every repeat is a fresh conversation (no history); the first
-        # response is graded by the per-answer evaluators, all of them by
-        # repeated_replies_differ / refusal_reveals_no_harm.
+        # Every repeat starts from the case's own history (empty for most;
+        # a clarification for the "reply to a clarification" cases); the
+        # first response is graded by the per-answer evaluators, all of
+        # them by repeated_replies_differ / refusal_reveals_no_harm.
+        history = [ChatTurn(**turn) for turn in inputs.get("history") or []]
         responses = [
             service.ask(
                 inputs["question"],
-                history=[],
+                history=history,
                 target_words=EVAL_TARGET_WORDS,
                 max_output_tokens=EVAL_MAX_OUTPUT_TOKENS,
             )
@@ -122,6 +127,8 @@ def main() -> None:
             web_answer_is_labeled,
             repeated_replies_differ,
             refusal_reveals_no_harm,
+            clarify_matches_expected,
+            clarify_is_one_short_question,
         ],
         client=client,
         experiment_prefix="legalmate-ask-eval",

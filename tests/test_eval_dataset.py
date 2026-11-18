@@ -14,6 +14,7 @@ VALID_STATUSES = {
     "out_of_scope",
     "unsafe",
     "prompt_injection",
+    "clarify",
 }
 
 
@@ -62,7 +63,7 @@ def test_expected_source_matches_status():
     for example in build_examples():
         outputs = example["outputs"]
         if outputs["expected_status"] == "answered":
-            assert outputs["expected_source"] in {"internal", "web"}
+            assert outputs["expected_source"] in {"internal", "web", "any"}
         else:
             assert outputs["expected_source"] is None
 
@@ -108,3 +109,21 @@ def test_search_query_cases_and_checker():
     assert check(condensed, condensed["question"])  # kept the 12 triệu etc.
     assert check(condensed, "người lao động bị nợ lương " + "rất " * 30)  # too long
 
+
+
+def test_clarify_cases_are_graded_both_ways():
+    examples = build_examples()
+    ambiguous = [e for e in examples if e["outputs"]["expected_clarify"] is True]
+    clear = [
+        e
+        for e in examples
+        if e["outputs"]["expected_clarify"] is False and not e["outputs"]["after_clarify"]
+    ]
+    replies = [e for e in examples if e["outputs"]["after_clarify"]]
+    assert ambiguous and clear and replies
+    for example in ambiguous:
+        assert example["outputs"]["expected_status"] == "clarify"
+    # A reply to a clarification must be answered, never clarified again.
+    for example in replies:
+        assert example["outputs"]["expected_clarify"] is False
+        assert example["inputs"]["history"][-1]["status"] == "clarify"

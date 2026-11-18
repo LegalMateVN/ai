@@ -233,7 +233,7 @@ Elasticsearch trên Mac đang trống, nên mọi câu hỏi pháp lý sẽ rơi
 
 ## Phần 4. Góp ý nâng cấp thêm (bước 4, lập kế hoạch 17/11/2026)
 
-Đã làm: ✅ (bước 3) bỏ marker `[[n]]` khỏi history. ✅ 4.1 (A), ✅ 4.2 (H), ✅ 4.3 (E), ✅ 4.5 (G).
+Đã làm: ✅ (bước 3) bỏ marker `[[n]]` khỏi history. ✅ 4.1 (A), ✅ 4.2 (H), ✅ 4.3 (E), ✅ 4.5 (G), ✅ 4.6 (F).
 
 ### Hiện trạng liên quan (đã đọc code trên develop)
 
@@ -328,6 +328,27 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 - Lưu `status = clarify` trong history để lượt tiếp theo biết người dùng đang trả lời câu hỏi làm rõ.
 - Đo trên eval A: tỉ lệ hỏi lại ở câu rõ ràng phải gần 0.
 
+**F. Đã làm (4.6, 18/11/2026)**
+
+- `system.md` / `system_web.md` có thêm `{clarify_guidance}`, code điền theo `ClarifyMode`:
+  - `allow` (`clarify_allowed.md`): chỉ hỏi lại khi đủ 3 điều kiện: nguồn có liên quan; người dùng hỏi kết luận cho tình huống riêng mà thiếu một sự kiện; tuỳ sự kiện đó mà kết luận là có hay không. Câu hỏi chung (mức phạt, điều kiện, thủ tục, thời hiệu…) và sự kiện chỉ làm đổi mức độ thì không hỏi. Phân vân thì trả lời. Khi hỏi: `<<CLARIFY>>` + đúng 1 câu hỏi ngắn, không trích dẫn.
+  - `answer_now` (`clarify_answer_now.md`): lượt ngay sau một câu hỏi làm rõ. Bắt buộc trả lời, nêu giả định nếu còn thiếu. Câu hỏi gửi cho model có thêm ghi chú "đây là câu người dùng trả lời câu hỏi làm rõ" và câu hỏi pháp lý cần trả lời (`retrieval_query_vi`).
+  - `off`: `CLARIFY_ENABLED=false` trong `.env`.
+- Code: marker bị bỏ trước khi tới người dùng (stream: nhận ra ở đầu, kể cả khi bị cắt giữa 2 chunk; marker lạc ở chỗ khác cũng bị xoá). Có marker ở lượt `allow` thì `status = "clarify"`, không citation. Ở lượt `answer_now` mà model vẫn hỏi lại thì vẫn tính là `answered` (không bao giờ 2 lượt `clarify` liên tiếp).
+- History: lượt `clarify` hiện là "assistant: (hỏi lại để làm rõ) …". `guard.md`: câu trả lời ngắn cho câu hỏi làm rõ là LEGAL, `retrieval_query_vi` ghép câu hỏi ban đầu với thông tin mới.
+- fe-be: backend vốn đã lưu và gửi lại `status` của từng câu trả lời, chỉ thêm test. Web và mobile hiện như tin nhắn thường. Trang thống kê câu hỏi của admin có nhãn "Hỏi lại để làm rõ".
+- Eval: `evals/dataset.py` thêm 3 câu rõ ràng có tình huống, 4 câu mơ hồ (`clarify`), 2 câu trả lời sau khi được hỏi lại (`history`). Mọi ca `answered` coi là câu rõ ràng. Tiêu chí mới `clarify_matches_expected`, `clarify_is_one_short_question`. `evals/run_clarify_eval.py` chạy cục bộ, không cần LangSmith, in tỉ lệ hỏi lại theo nhóm.
+- Đo thật với Gemini (`gemini-3.8-flash`, 19 ca):
+
+  | Prompt | Câu rõ ràng | Câu mơ hồ | Lượt sau khi hỏi lại |
+  |---|---|---|---|
+  | Bản đầu (thêm điều kiện "không trả lời được bằng cách nêu 2–3 trường hợp") | 0/13 | 0/4 | 0/2 |
+  | Bản dùng (điều kiện "kết luận có hay không") | 0/13 | 1/4 | 0/2 |
+
+  Bản đầu không bao giờ hỏi lại. Bản dùng vẫn thận trọng: 3 câu mơ hồ còn lại model trả lời theo từng trường hợp (vd con đánh bạn: nêu theo độ tuổi và tỉ lệ thương tật). Câu hỏi làm rõ nó đặt: "Để biết bạn có được chia đất không, xin cho biết mảnh đất có nguồn gốc thế nào và được tạo lập trước hay trong thời kỳ hôn nhân?".
+- Thử thật qua backend: hỏi câu mảnh đất → `clarify`, không lộ marker; trả lời "mua năm 2018, sau khi cưới 2 năm" → `answered`, kết luận là tài sản chung, được chia.
+- Theo dõi tiếp: tỉ lệ `clarify` trên trang thống kê câu hỏi và 👎 có lý do "Không đúng câu hỏi" sau câu hỏi làm rõ. Muốn hỏi lại nhiều hơn thì nới `clarify_allowed.md` rồi chạy lại `run_clarify_eval.py`.
+
 **G. 👍/👎**
 
 - fe-be: bảng `ChatMessageFeedback` (messageId, userId, rating, lý do tuỳ chọn, requestId), API `POST /chats/messages/:id/feedback`, nút trên web và mobile, trang admin lọc 👎.
@@ -380,6 +401,6 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 | 1 | Phần 1: câu trả lời sinh tự động + `status` trong history | ai, fe-be (nhỏ) | ✅ ai#11, fe-be#77 |
 | 2 | Phần 3: web search (Tavily) + nhãn "Nguồn web" | ai, fe-be (backend + FE) | ✅ ai#12, fe-be#78 |
 | 3 | Phần 2: cửa sổ 3 cặp + tóm tắt cuộn | ai, fe-be | ai#13, fe-be#80 |
-| 4 | Phần 4: theo thứ tự 4.1–4.6 ở trên | ai, fe-be | ✅ 4.1 ai#21; ✅ 4.2 (chỉ test); ✅ 4.3 ai#22, fe-be#85; ✅ 4.5 ai#24, fe-be#88 |
+| 4 | Phần 4: theo thứ tự 4.1–4.6 ở trên | ai, fe-be | ✅ 4.1 ai#21; ✅ 4.2 (chỉ test); ✅ 4.3 ai#22, fe-be#85; ✅ 4.5 ai#24, fe-be#88; ✅ 4.6 ai#25, fe-be#89 |
 
 Cần từ bạn trước khi làm bước 2: **`TAVILY_API_KEY`**. Bạn tự điền vào `ai/.env`, mình không commit file này.
