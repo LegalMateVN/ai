@@ -258,3 +258,7 @@ class AskResponse(BaseModel):
     # The booking a lawyer_info answer pre-filled, if the user asked to book
     # — see BookingDraft. None for every other answer.
     booking: BookingDraft | None = None
+    # This turn's id — the key of its node_metrics.jsonl rows and log
+    # lines. The backend stores it with the answer so a 👍/👎 can be traced
+    # back to the turn. The stream sends it in the "done" event.
+    request_id: str | None = None
