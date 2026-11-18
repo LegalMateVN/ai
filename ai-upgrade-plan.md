@@ -361,6 +361,6 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 | 1 | Phần 1: câu trả lời sinh tự động + `status` trong history | ai, fe-be (nhỏ) | ✅ ai#11, fe-be#77 |
 | 2 | Phần 3: web search (Tavily) + nhãn "Nguồn web" | ai, fe-be (backend + FE) | ✅ ai#12, fe-be#78 |
 | 3 | Phần 2: cửa sổ 3 cặp + tóm tắt cuộn | ai, fe-be | ai#13, fe-be#80 |
-| 4 | Phần 4: theo thứ tự 4.1–4.6 ở trên | ai, fe-be | ✅ 4.1 ai#21; ✅ 4.2 (chỉ test); ✅ 4.3 ai#PR_AI, fe-be#PR_FEBE |
+| 4 | Phần 4: theo thứ tự 4.1–4.6 ở trên | ai, fe-be | ✅ 4.1 ai#21; ✅ 4.2 (chỉ test); ✅ 4.3 ai#22, fe-be#85 |
 
 Cần từ bạn trước khi làm bước 2: **`TAVILY_API_KEY`**. Bạn tự điền vào `ai/.env`, mình không commit file này.
