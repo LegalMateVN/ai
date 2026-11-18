@@ -300,3 +300,86 @@ def test_retrieve_down_weights_expired_and_keeps_top_k(dummy_settings_env, monke
     # expired one's place.
     assert pools == [service.settings.retrieval_candidate_pool_size]
     assert [c.document_title for c in result["citations"]] == ["Luật mới", "Khác"]
+
+
+# --- links between documents of the store ("Liên kết văn bản cũ") ---------------
+
+
+def test_lines_for_amending_and_replacing_document():
+    lines = validity_lines(
+        {
+            "document_number": "12/2026/QH15",
+            "replaces": ["Luật A (1/2010/QH12)"],
+            "amends": ["Luật B (2/2015/QH13)", "Luật C"],
+        },
+        TODAY,
+    )
+    assert lines == [
+        "Văn bản: số hiệu 12/2026/QH15",
+        "Tình trạng hiệu lực: Còn hiệu lực",
+        "Văn bản này thay thế: Luật A (1/2010/QH12)",
+        "Văn bản này sửa đổi, bổ sung: Luật B (2/2015/QH13); Luật C",
+    ]
+
+
+def test_lines_for_amended_document():
+    lines = validity_lines(
+        {
+            "validity_status": "partially_expired",
+            "amended_by": ["Luật sửa đổi 2026 (12/2026/QH15)"],
+        },
+        TODAY,
+    )
+    assert lines == [
+        "Tình trạng hiệu lực: HẾT HIỆU LỰC MỘT PHẦN",
+        "Đã bị sửa đổi, bổ sung bởi: Luật sửa đổi 2026 (12/2026/QH15)",
+    ]
+
+
+def test_empty_relation_lists_add_no_line():
+    assert validity_lines({"amends": [], "amended_by": None}, TODAY) == []
+
+
+def test_update_request_accepts_relations_and_clears_with_null():
+    request = UpdateDocumentMetadataRequest.model_validate(
+        {"amends": [" Luật B ", ""], "amendedBy": None, "replaces": []}
+    )
+    assert request.validity_metadata(only_set=True) == {
+        "amends": ["Luật B"],
+        "amended_by": None,
+        "replaces": None,
+    }
+
+
+def test_update_metadata_relations(dummy_settings_env, monkeypatch):
+    client = _client(monkeypatch)
+    response = client.patch(
+        "/ingestions/documents/7/metadata",
+        json={"amendedBy": ["Luật sửa đổi 2026"], "validityStatus": "partially_expired"},
+    )
+    assert response.status_code == 200
+    assert _FakeIngestion.calls == [
+        (
+            "update",
+            7,
+            {"validity_status": "partially_expired", "amended_by": ["Luật sửa đổi 2026"]},
+        )
+    ]
+
+
+def test_reference_block_carries_relation_lines(dummy_settings_env):
+    service = AskService()
+    metadata = {
+        "document_title": "Luật sửa đổi 2026",
+        "article": "Điều 1",
+        "document_id": 9,
+        "amends": ["Luật Đất đai 2024 (31/2024/QH15)"],
+    }
+    reference_text, _ = service._build_reference(
+        [({"content": "Điều 1. Sửa đổi Điều 5", "metadata": metadata}, 0.5)]
+    )
+    assert (
+        "Văn bản này sửa đổi, bổ sung: Luật Đất đai 2024 (31/2024/QH15)\n"
+        in reference_text
+    )
+    assert reference_text.index("sửa đổi, bổ sung") < reference_text.index("Nội dung:")
