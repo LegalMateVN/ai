@@ -25,6 +25,10 @@ _SPACE_BEFORE_PUNCT_RE = re.compile(r"[ \t]+([.,;:!?)])")
 _MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
 
 SUMMARY_HEADER = "[TÓM TẮT CÁC LƯỢT TRƯỚC]"
+# Put before an assistant turn that was a clarifying question (status
+# "clarify"), so the guard and the answer model read the next user turn as
+# the reply to it.
+CLARIFY_LABEL = "(hỏi lại để làm rõ)"
 RECENT_HEADER = "[CÁC LƯỢT GẦN NHẤT]"
 
 
@@ -64,6 +68,8 @@ def format_turns(turns: list[ChatTurn], answer_char_limit: int | None = None) ->
             and len(content) > answer_char_limit
         ):
             content = content[:answer_char_limit].rstrip() + "…"
+        if turn.role == ChatRole.ASSISTANT and turn.status == "clarify":
+            content = f"{CLARIFY_LABEL} {content}"
         lines.append(f"{turn.role.value}: {content}")
     return "\n".join(lines)
 

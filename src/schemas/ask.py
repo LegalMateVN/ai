@@ -144,6 +144,11 @@ class AskIntent(StrEnum):
 
 class AskStatus(StrEnum):
     ANSWERED = "answered"
+    # The model asked ONE short question back instead of answering, because
+    # a missing fact would change the legal conclusion (see
+    # GenerationService ClarifyMode). The next turn is the user's reply and
+    # must be answered — never two clarifications in a row.
+    CLARIFY = "clarify"
     NO_CONTEXT = "no_context"
     # Answered by LawyerAssistantService from live lawyer data (see
     # AskIntent.LAWYER) — AskResponse.lawyers lists the lawyers it named.

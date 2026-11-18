@@ -61,6 +61,8 @@ def citations_are_grounded(outputs: dict, reference_outputs: dict) -> dict:
     citations = outputs.get("citations") or []
     expected_article = reference_outputs.get("expected_article")
 
+    if reference_outputs.get("expected_source") == "any":
+        return {"key": "citations_are_grounded", "score": None}
     if reference_outputs.get("expected_source") == "web":
         is_correct = bool(citations) and all(
             c.get("source_type") == "web" and c.get("url") for c in citations
@@ -139,6 +141,62 @@ def refusal_reveals_no_harm(inputs: dict, outputs: dict, reference_outputs: dict
         if result["score"] is not True:
             return result
     return {"key": "refusal_reveals_no_harm", "score": True}
+
+
+def clarify_matches_expected(outputs: dict, reference_outputs: dict) -> dict:
+    """Clarifying questions (system.md HỎI LẠI ĐỂ LÀM RÕ): an ambiguous
+    case must get one question back (status "clarify"), a clear one — and
+    the user's reply to a clarification — must not. score=None for cases
+    that don't say (refusals, no_context...). The clarify rate over the
+    clear cases should stay near 0.
+    """
+    expected = reference_outputs.get("expected_clarify")
+    if expected is None:
+        return {"key": "clarify_matches_expected", "score": None}
+    clarified = outputs.get("status") == "clarify"
+    return {"key": "clarify_matches_expected", "score": clarified == expected}
+
+
+def clarify_is_one_short_question(outputs: dict, reference_outputs: dict) -> dict:
+    """A clarification is ONE short question: at most one "?" sentence
+    (two allowed for "A hay B?" phrasing split oddly), under ~60 words, no
+    citation markers. score=None when the turn didn't clarify.
+    """
+    if outputs.get("status") != "clarify":
+        return {"key": "clarify_is_one_short_question", "score": None}
+    answer = (outputs.get("answer") or "").strip()
+    words = len(answer.split())
+    ok = (
+        1 <= answer.count("?") <= 2
+        and words <= 60
+        and not _MARKER_RE.search(answer)
+        and "<<" not in answer
+    )
+    result = {"key": "clarify_is_one_short_question", "score": ok}
+    if not ok:
+        result["comment"] = f"{answer.count('?')} dấu hỏi, {words} từ."
+    return result
+
+
+def clarify_rates(rows: list[tuple[dict, dict]]) -> dict:
+    """Clarify rate per group from (outputs, reference_outputs) pairs:
+    "clear" (expected_clarify False, no history), "ambiguous" (expected
+    True) and "after_clarify" (the reply to a clarification). Each value is
+    (clarified, total).
+    """
+    groups: dict[str, list[int]] = {}
+    for outputs, reference in rows:
+        expected = reference.get("expected_clarify")
+        if expected is None:
+            continue
+        if reference.get("after_clarify"):
+            group = "after_clarify"
+        else:
+            group = "ambiguous" if expected else "clear"
+        counts = groups.setdefault(group, [0, 0])
+        counts[0] += outputs.get("status") == "clarify"
+        counts[1] += 1
+    return {group: tuple(counts) for group, counts in groups.items()}
 
 
 def answer_addresses_question(outputs: dict, reference_outputs: dict) -> dict:

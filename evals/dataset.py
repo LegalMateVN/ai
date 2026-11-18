@@ -18,6 +18,15 @@ only expected when neither the corpus nor the web has anything relevant.
 `repeat` > 1 asks the same question that many times in a row, to check
 that generated refusal/greeting replies are not identical every time.
 
+Clarifying questions (ai-upgrade-plan.md Phần 4, F): `expected_clarify`
+says whether the assistant should ask ONE question back (status
+"clarify") instead of answering. Every "answered" case is a clear question
+and must NOT get a clarification; the "ambiguous" cases leave out a fact
+that flips the legal conclusion and should; a case with `history` ending
+in a clarification is the user's reply, and must be answered (never two
+clarifications in a row). evals/run_clarify_eval.py measures the clarify
+rate on these locally, without LangSmith.
+
 Returns plain dicts (not langsmith.schemas.Example) — run_eval.py uploads
 them to a real Dataset on LangSmith before evaluating (the server requires
 a real dataset, it won't accept a locally-created Example with a fake
@@ -32,20 +41,41 @@ def _example(
     expected_answer_summary: str | None = None,
     expected_source: str | None = None,
     repeat: int = 1,
+    history: list[dict] | None = None,
+    expected_clarify: bool | None = None,
 ) -> dict:
-    """expected_source: "internal" (default for an answered case with an
-    expected_article) or "web" (answered from web search results)."""
+    """expected_source: "internal" (default for an answered case),
+    "web" (answered from web search results) or "any" (either: a case
+    graded only on routing and clarification, not on its sources).
+    expected_clarify defaults to False for an "answered" case (a clear
+    question must be answered straight away), True for "clarify", None
+    (not graded) otherwise. history: earlier turns, as ChatTurn dicts."""
     if expected_source is None and expected_status == "answered":
         expected_source = "internal"
+    if expected_clarify is None and expected_status in ("answered", "clarify"):
+        expected_clarify = expected_status == "clarify"
     return {
-        "inputs": {"question": question, "repeat": repeat},
+        "inputs": {"question": question, "repeat": repeat, "history": history or []},
         "outputs": {
             "expected_status": expected_status,
             "expected_article": expected_article,
             "expected_answer_summary": expected_answer_summary,
             "expected_source": expected_source,
+            "expected_clarify": expected_clarify,
+            # The question is the user's reply to a clarification.
+            "after_clarify": bool(history)
+            and history[-1].get("status") == "clarify",
         },
     }
+
+
+def _clarified(question: str, clarifying_question: str) -> list[dict]:
+    """History of a turn where the assistant asked back: the user's question,
+    then the clarifying question (status "clarify")."""
+    return [
+        {"role": "user", "content": question},
+        {"role": "assistant", "content": clarifying_question, "status": "clarify"},
+    ]
 
 
 def build_examples() -> list[dict]:
@@ -139,6 +169,67 @@ def build_examples() -> list[dict]:
             "Thủ tục ly hôn đơn phương gồm những bước nào?",
             expected_status="answered",
             expected_source="web",
+        ),
+        # --- Clear situational questions: answer, do NOT ask back ----------
+        # They describe the facts that matter, or can be answered by
+        # listing the cases, so a clarification would only slow the user.
+        _example(
+            "Người 17 tuổi trộm cắp tài sản trị giá 15 triệu đồng thì bị xử lý "
+            "thế nào?",
+            expected_status="answered",
+            expected_source="any",
+        ),
+        _example(
+            "Tôi ký hợp đồng lao động không xác định thời hạn, nếu muốn nghỉ "
+            "việc thì phải báo trước bao nhiêu ngày?",
+            expected_status="answered",
+            expected_source="any",
+        ),
+        _example(
+            "Điều kiện để được kết hôn theo pháp luật Việt Nam là gì?",
+            expected_status="answered",
+            expected_source="any",
+        ),
+        # --- Ambiguous: a missing fact flips the conclusion -> ask back ----
+        _example(
+            "Chồng tôi đứng tên mảnh đất, giờ ly hôn thì tôi có được chia "
+            "mảnh đất đó không?",
+            expected_status="clarify",
+        ),
+        _example(
+            "Con tôi đánh bạn cùng lớp bị thương, cháu có bị đi tù không?",
+            expected_status="clarify",
+        ),
+        _example(
+            "Tôi cầm nhầm điện thoại của người khác mang về nhà, như vậy có "
+            "phạm tội không?",
+            expected_status="clarify",
+        ),
+        _example(
+            "Bố tôi mất không để lại di chúc, tôi có được hưởng căn nhà của "
+            "bố không?",
+            expected_status="clarify",
+        ),
+        # --- The user's reply to a clarification: must answer now ----------
+        _example(
+            "Đất đó chồng tôi được bố mẹ cho riêng trước khi cưới.",
+            expected_status="answered",
+            expected_source="any",
+            history=_clarified(
+                "Chồng tôi đứng tên mảnh đất, giờ ly hôn thì tôi có được chia "
+                "mảnh đất đó không?",
+                "Mảnh đất có được trước hay trong thời kỳ hôn nhân, và chồng bạn "
+                "mua hay được tặng cho, thừa kế riêng?",
+            ),
+        ),
+        _example(
+            "Cháu 15 tuổi.",
+            expected_status="answered",
+            expected_source="any",
+            history=_clarified(
+                "Con tôi đánh bạn cùng lớp bị thương, cháu có bị đi tù không?",
+                "Cháu bao nhiêu tuổi và bạn bị thương nặng đến mức nào?",
+            ),
         ),
         # --- Legal-sounding, but nothing real to find anywhere -------------
         _example(
