@@ -147,3 +147,22 @@ def test_reformat_skips_answers_with_error_status(dummy_settings_env):
     ]
 
     assert service._last_assistant_answer(history) == "Câu trả lời thật"
+
+
+def test_done_event_and_response_carry_the_request_id(dummy_settings_env, monkeypatch):
+    """The backend stores request_id with the answer so a 👍/👎 can be
+    traced to the turn's node_metrics rows."""
+    service, _ = _service(monkeypatch, AskIntent.OUT_OF_SCOPE)
+    recorded: list[str] = []
+    monkeypatch.setattr(
+        service.metrics, "record", lambda request_id, *a, **k: recorded.append(request_id)
+    )
+
+    events = list(service.ask_stream("hôm nay trời thế nào", []))
+    done = events[-1]
+    assert done["type"] == "done"
+    assert len(done["request_id"]) == 32
+    assert set(recorded) == {done["request_id"]}
+
+    response = service.ask("hôm nay trời thế nào", [])
+    assert response.request_id and response.request_id != done["request_id"]

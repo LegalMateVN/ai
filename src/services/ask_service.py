@@ -285,6 +285,7 @@ class AskService:
         practice_areas: list[PracticeAreaOption] | None = None,
         history_summary: str | None = None,
     ) -> AskResponse:
+        request_id = uuid.uuid4().hex
         history_text = self._format_history(history, history_summary)
         # Start embedding early, BEFORE resolving attachments — runs in the
         # background in parallel with intent_guard_node (which runs right
@@ -293,7 +294,7 @@ class AskService:
         self._maybe_start_speculative_embed(question, history_text)
 
         initial_state: RAGState = {
-            "request_id": uuid.uuid4().hex,
+            "request_id": request_id,
             "question": question,
             "history": history,
             "history_summary": history_summary,
@@ -326,10 +327,44 @@ class AskService:
             practice_area=final_state.get("practice_area"),
             lawyers=final_state.get("lawyers", []),
             booking=final_state.get("booking"),
+            request_id=request_id,
         )
 
     def ask_stream(
         self,
+        question: str,
+        history: list[ChatTurn],
+        target_words: int = 300,
+        max_output_tokens: int = 2048,
+        style_key: str | None = None,
+        attachments: list[AttachmentInput] | None = None,
+        practice_areas: list[PracticeAreaOption] | None = None,
+        history_summary: str | None = None,
+    ) -> Iterator[dict]:
+        """Streaming variant of ask() — see _ask_stream_events for the
+        events. Adds this turn's request_id to the "done" event, whichever
+        branch produced it, so the backend can store it with the answer
+        (looked up later in node_metrics.jsonl from a 👍/👎).
+        """
+        request_id = uuid.uuid4().hex
+        for event in self._ask_stream_events(
+            request_id,
+            question,
+            history,
+            target_words,
+            max_output_tokens,
+            style_key,
+            attachments,
+            practice_areas,
+            history_summary,
+        ):
+            if event.get("type") == "done":
+                event = {**event, "request_id": request_id}
+            yield event
+
+    def _ask_stream_events(
+        self,
+        request_id: str,
         question: str,
         history: list[ChatTurn],
         target_words: int = 300,
@@ -368,7 +403,7 @@ class AskService:
         self._maybe_start_speculative_embed(question, history_text)
 
         state: RAGState = {
-            "request_id": uuid.uuid4().hex,
+            "request_id": request_id,
             "question": question,
             "history": history,
             "history_summary": history_summary,
