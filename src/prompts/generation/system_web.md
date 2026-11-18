@@ -9,6 +9,7 @@ Viết bằng ngôn ngữ: {language}. Ngoại lệ KHÔNG BAO GIỜ dịch: mã
 "{no_context_marker}" ở bước 1.
 
 {length_guidance}
+{clarify_guidance}
 
 QUY TRÌNH BẮT BUỘC:
 1. Kiểm tra các nguồn web có nội dung trả lời được [CÂU HỎI HIỆN TẠI] không.

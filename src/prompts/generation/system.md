@@ -11,6 +11,7 @@ Viết phần trả lời (nội dung giải thích cho người dùng) bằng n
 dưới đây dù ngôn ngữ trả lời là gì: mã "{no_context_marker}" ở bước 1.
 
 {length_guidance}
+{clarify_guidance}
 
 QUY TRÌNH BẮT BUỘC:
 1. Kiểm tra [TÀI LIỆU CUNG CẤP] VÀ file/ảnh đính kèm (nếu có) — gộp cả 2
