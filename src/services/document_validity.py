@@ -12,6 +12,11 @@ purpose — and the reference block given to the model says plainly when a
 document is no longer in force, so the answer can say "đã hết hiệu lực
 từ…, được thay bằng…".
 
+The admin can also link a document to an older one in the store ("thay
+thế" or "sửa đổi, bổ sung"): the newer document's chunks carry `replaces`
+/ `amends`, the older one's `amended_by` (and `replaced_by`, set by fe-be),
+each a list of document labels, rendered as their own lines.
+
 Chunks ingested before this existed have none of these keys: they count as
 in force and their reference block is unchanged.
 """
@@ -33,6 +38,9 @@ VALIDITY_METADATA_KEYS = (
     "expired_date",
     "validity_status",
     "replaced_by",
+    "replaces",
+    "amends",
+    "amended_by",
 )
 
 _VIETNAM_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -122,6 +130,31 @@ def validity_lines(metadata: dict, today: date | None = None) -> list[str]:
     else:
         note = "Còn hiệu lực"
     lines.append(f"Tình trạng hiệu lực: {note}")
+    lines.extend(relation_lines(metadata))
+    return lines
+
+
+def _labels(value: object) -> list[str]:
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        return []
+    return [str(item).strip() for item in value if item and str(item).strip()]
+
+
+def relation_lines(metadata: dict) -> list[str]:
+    """The links the admin made between documents of the store (fe-be
+    "Liên kết văn bản cũ"), so the model can tell which document changed
+    which — see system.md rule 3b."""
+    lines: list[str] = []
+    for key, prefix in (
+        ("replaces", "Văn bản này thay thế"),
+        ("amends", "Văn bản này sửa đổi, bổ sung"),
+        ("amended_by", "Đã bị sửa đổi, bổ sung bởi"),
+    ):
+        labels = _labels(metadata.get(key))
+        if labels:
+            lines.append(f"{prefix}: {'; '.join(labels)}")
     return lines
 
 
