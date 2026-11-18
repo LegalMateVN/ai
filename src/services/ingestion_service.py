@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from src.schemas.ingestion import ParsedDocument
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
@@ -34,6 +34,7 @@ class IngestionService:
         object_key: str | None = None,
         source_file: str | None = None,
         title: str | None = None,
+        validity: dict[str, Any] | None = None,
     ) -> dict:
         path = Path(file_path)
 
@@ -62,6 +63,7 @@ class IngestionService:
             object_key=object_key,
             source_file=display_source_file,
             title=title,
+            validity=validity,
         )
 
     def ingest_bytes(
@@ -72,6 +74,7 @@ class IngestionService:
         object_key: str | None = None,
         source_file: str | None = None,
         title: str | None = None,
+        validity: dict[str, Any] | None = None,
     ) -> dict:
         display_source_file = source_file or Path(file_name).name
 
@@ -95,6 +98,7 @@ class IngestionService:
             object_key=object_key,
             source_file=display_source_file,
             title=title,
+            validity=validity,
         )
 
     def _build_parse_progress_callback(
@@ -149,6 +153,7 @@ class IngestionService:
         object_key: str | None,
         source_file: str,
         title: str | None,
+        validity: dict[str, Any] | None = None,
     ) -> dict:
         # Save the normalized text (before chunking) to MinIO so the FE can
         # preview it — placed before the chunk/embed loop so that if that
@@ -171,6 +176,13 @@ class IngestionService:
 
         if not chunks:
             raise ValueError("No legal article headings found in document")
+
+        # Document-level validity (số hiệu, ngày hiệu lực, tình trạng...)
+        # goes on every chunk, like document_title — see
+        # document_validity.py.
+        if validity:
+            for chunk in chunks:
+                chunk.metadata.update(validity)
 
         # Write the total chunk count first, then increment processedChunks
         # after each embed call — this is the slowest step (one embedding
@@ -233,6 +245,7 @@ class IngestionService:
         object_key: str,
         source_file: str | None = None,
         title: str | None = None,
+        validity: dict[str, Any] | None = None,
     ) -> dict:
         document_bytes = self.minio_service.get_file_bytes(object_key)
         parser_source_name = source_file or object_key
@@ -245,6 +258,7 @@ class IngestionService:
             object_key=object_key,
             source_file=display_source_file,
             title=title,
+            validity=validity,
         )
 
         return result
@@ -264,24 +278,30 @@ class IngestionService:
             "elasticsearch_deleted": elasticsearch_deleted,
         }
 
-    def update_document_title_metadata(self, document_id: int, title: str) -> dict:
+    def update_document_metadata(
+        self, document_id: int, fields: dict[str, Any]
+    ) -> dict:
+        """Changes document-level chunk metadata (title, validity — see
+        document_validity.py) without re-ingesting. `fields` uses chunk
+        metadata keys; only the keys given are changed."""
         self.postgres_store.init_store()
         self.elasticsearch_store.init_store()
 
-        postgres_updated = self.postgres_store.update_document_title_by_document_id(
+        postgres_updated = self.postgres_store.update_document_metadata_by_document_id(
             document_id=document_id,
-            document_title=title,
+            fields=fields,
         )
         elasticsearch_updated = (
-            self.elasticsearch_store.update_document_title_by_document_id(
+            self.elasticsearch_store.update_document_metadata_by_document_id(
                 document_id=document_id,
-                document_title=title,
+                fields=fields,
             )
         )
 
         return {
             "document_id": document_id,
-            "title": title,
+            "title": fields.get("document_title"),
+            "updated_fields": sorted(fields),
             "postgres_updated": postgres_updated,
             "elasticsearch_updated": elasticsearch_updated,
         }
