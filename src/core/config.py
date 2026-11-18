@@ -196,6 +196,16 @@ class Settings(BaseSettings):
     retrieval_num_candidates: int = 50
     retrieval_rrf_k: int = 60
     retrieval_min_rrf_score: float = 0.015
+    # Score multiplier for chunks of a document that is no longer in force
+    # (see document_validity.py) — ranks them below in-force documents
+    # without dropping them (a user can ask about the old law on purpose).
+    # 1.0 turns it off.
+    retrieval_expired_score_factor: float = 0.5
+    # Chunks fetched from hybrid_search when rerank is off, before the
+    # validity down-weighting cuts back to retrieval_top_k — so an expired
+    # document can give its place to an in-force one ranked just below.
+    # With no expired document the top retrieval_top_k is unchanged.
+    retrieval_candidate_pool_size: int = 10
 
     # Disabled by default (opt-in) — turn on with RERANK_ENABLED=true once
     # COHERE_API_KEY is set and quality/latency testing is done.
