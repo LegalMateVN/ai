@@ -233,7 +233,7 @@ Elasticsearch trên Mac đang trống, nên mọi câu hỏi pháp lý sẽ rơi
 
 ## Phần 4. Góp ý nâng cấp thêm (bước 4, lập kế hoạch 17/11/2026)
 
-Đã làm: ✅ (bước 3) bỏ marker `[[n]]` khỏi history. ✅ 4.1 (A), ✅ 4.2 (H), ✅ 4.3 (E).
+Đã làm: ✅ (bước 3) bỏ marker `[[n]]` khỏi history. ✅ 4.1 (A), ✅ 4.2 (H), ✅ 4.3 (E), ✅ 4.5 (G).
 
 ### Hiện trạng liên quan (đã đọc code trên develop)
 
@@ -334,6 +334,16 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 - ai: không đổi, chỉ cần `request_id` đã có để tra `node_metrics` và log.
 - Ca 👎 được chép tay (hoặc script) sang `evals/dataset.py`.
 
+**G. Đã làm (4.5, 18/11/2026)**
+
+- ai: `request_id` trước đây chỉ dùng nội bộ (ghi `node_metrics`), không trả ra. Nay `POST /ask` trả `request_id`, `/ask/stream` thêm `request_id` vào sự kiện `done` của mọi nhánh.
+- fe-be backend: tin nhắn trả lời (Mongo) lưu `requestId`. Migration 057 thêm bảng `ChatMessageFeedback` (`messageId`, `sessionId`, `userId`, `rating` up/down, `reasonCode` 6 lý do có sẵn, `reason` chữ tự do, `requestId` chép từ tin nhắn, thời gian; duy nhất theo người dùng + tin nhắn; xoá theo phiên chat hoặc người dùng).
+- `POST /chats/messages/:id/feedback` `{rating, reasonCode?, reason?}`: chỉ chủ phiên chat, chỉ tin nhắn của trợ lý. Chấm lại thì cập nhật, `rating: null` là xoá. Lý do chỉ giữ với 👎. `GET …/messages` trả thêm `feedback` của người đang xem trên mỗi câu trả lời.
+- Web và mobile: nút 👍/👎 dưới câu trả lời (bấm lại nút đang chọn là bỏ). 👎 lưu ngay, rồi hiện hộp/bottom sheet hỏi lý do (không bắt buộc): Sai thông tin, Luật đã cũ, Thiếu ý, Không đúng câu hỏi, Khó hiểu, Khác + ô chữ.
+- Admin: trang "Góp ý câu trả lời AI" (`/admin/chat-feedback`, `GET /admin/chat-feedback?rating=down`), mặc định lọc 👎, mỗi dòng có câu hỏi, câu trả lời, lý do, người dùng, số phiên chat và `request_id` (nút chép). Chưa có màn hình admin xem phiên chat AI nên không có liên kết sang phiên.
+- `scripts/feedback_to_eval_cases.py`: đọc JSON từ API admin, in bản nháp `_example(...)` kèm lý do và `request_id`. Câu hỏi là của người dùng thật nên phải viết lại trước khi thêm vào `evals/dataset.py` (bộ này gửi lên LangSmith). Xem chi tiết một lượt: `scripts/print_request_trace.py <request_id>`.
+- Thử thật trên Mac: hỏi 1 câu, `requestId` của câu trả lời khớp 7 dòng trong `node_metrics.jsonl`. Người khác chấm → 403, chấm câu hỏi → 400. Trên web: 👍 → 👎 → chọn "Luật đã cũ" + chữ → lưu đúng; trang admin hiện đủ.
+
 **H. Kiểm tra trước khi lên prod**
 
 - Chạy 2 instance backend cùng gửi tin vào 1 phiên, kiểm tra tóm tắt không bị ghi đè (đã có kiểm tra `summarizedUpToMessageId`).
@@ -370,6 +380,6 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 | 1 | Phần 1: câu trả lời sinh tự động + `status` trong history | ai, fe-be (nhỏ) | ✅ ai#11, fe-be#77 |
 | 2 | Phần 3: web search (Tavily) + nhãn "Nguồn web" | ai, fe-be (backend + FE) | ✅ ai#12, fe-be#78 |
 | 3 | Phần 2: cửa sổ 3 cặp + tóm tắt cuộn | ai, fe-be | ai#13, fe-be#80 |
-| 4 | Phần 4: theo thứ tự 4.1–4.6 ở trên | ai, fe-be | ✅ 4.1 ai#21; ✅ 4.2 (chỉ test); ✅ 4.3 ai#22, fe-be#85 |
+| 4 | Phần 4: theo thứ tự 4.1–4.6 ở trên | ai, fe-be | ✅ 4.1 ai#21; ✅ 4.2 (chỉ test); ✅ 4.3 ai#22, fe-be#85; ✅ 4.5 ai#PR45AI, fe-be#PR45FE |
 
 Cần từ bạn trước khi làm bước 2: **`TAVILY_API_KEY`**. Bạn tự điền vào `ai/.env`, mình không commit file này.
