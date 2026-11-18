@@ -87,6 +87,10 @@ class Settings(BaseSettings):
     # but are not in the summary yet — those are kept too, so no turn falls
     # between the summary and the window.
     chat_history_window_pairs: int = 3
+    # Let the answer model ask ONE short clarifying question (status
+    # "clarify") when a missing fact would change the legal conclusion.
+    # Never twice in a row. False = always answer straight away.
+    clarify_enabled: bool = True
     chat_history_pending_pairs: int = 1
     # intent_guard runs on every question, so it only gets the summary and
     # the last few pairs, each answer cut short.

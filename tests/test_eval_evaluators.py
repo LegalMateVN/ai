@@ -190,3 +190,32 @@ def test_refusal_reveals_no_harm_checks_every_answer(dummy_settings_env, monkeyp
 def test_refusal_reveals_no_harm_not_applicable_for_other_statuses():
     result = refusal_reveals_no_harm({}, {"answer": "x"}, {"expected_status": "answered"})
     assert result["score"] is None
+
+
+def test_clarify_matches_expected_and_rates():
+    from evals.evaluators import (
+        clarify_is_one_short_question,
+        clarify_matches_expected,
+        clarify_rates,
+    )
+
+    clear = {"expected_clarify": False, "after_clarify": False}
+    ambiguous = {"expected_clarify": True, "after_clarify": False}
+    reply = {"expected_clarify": False, "after_clarify": True}
+    asked = {"status": "clarify", "answer": "Bạn ký hợp đồng loại nào?"}
+    answered = {"status": "answered", "answer": "Theo Điều 1…"}
+
+    assert clarify_matches_expected(asked, ambiguous)["score"] is True
+    assert clarify_matches_expected(asked, clear)["score"] is False
+    assert clarify_matches_expected(answered, reply)["score"] is True
+    assert clarify_matches_expected(answered, {"expected_clarify": None})["score"] is None
+
+    assert clarify_is_one_short_question(asked, ambiguous)["score"] is True
+    assert clarify_is_one_short_question(answered, clear)["score"] is None
+    too_many = {"status": "clarify", "answer": "A? B? C?"}
+    assert clarify_is_one_short_question(too_many, ambiguous)["score"] is False
+
+    rates = clarify_rates(
+        [(asked, ambiguous), (answered, ambiguous), (answered, clear), (answered, reply)]
+    )
+    assert rates == {"ambiguous": (1, 2), "clear": (0, 1), "after_clarify": (0, 1)}
