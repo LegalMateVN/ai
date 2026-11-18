@@ -233,7 +233,7 @@ Elasticsearch trên Mac đang trống, nên mọi câu hỏi pháp lý sẽ rơi
 
 ## Phần 4. Góp ý nâng cấp thêm (bước 4, lập kế hoạch 17/11/2026)
 
-Đã làm: ✅ (bước 3) bỏ marker `[[n]]` khỏi history.
+Đã làm: ✅ (bước 3) bỏ marker `[[n]]` khỏi history. ✅ 4.1 (A), ✅ 4.2 (H), ✅ 4.3 (E).
 
 ### Hiện trạng liên quan (đã đọc code trên develop)
 
@@ -301,6 +301,17 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 - Retrieve: ưu tiên văn bản còn hiệu lực (giảm điểm văn bản hết hiệu lực, không loại hẳn vì người dùng có thể hỏi luật cũ).
 - Prompt: nếu trích văn bản hết hiệu lực thì phải nói rõ "đã hết hiệu lực từ…, được thay bằng…".
 
+**E. Đã làm (4.3, 18/11/2026)**
+
+- fe-be: migration 055 thêm vào `documents` các cột `documentNumber`, `issuedDate`, `effectiveDate`, `expiredDate`, `validityStatus` (`in_force` / `expired` / `partially_expired`, mặc định `in_force`), `replacedBy` (chữ tự do). Đặt tên `validityStatus` thay vì `status` vì `status` đã là bộ lọc trạng thái ingest của `GET /documents`.
+- Màn hình tài liệu của admin: form tải lên và form sửa có thêm phần "Hiệu lực văn bản". Bảng có nhãn "Hết hiệu lực" / "Hết hiệu lực một phần". `PATCH /documents/:id` nay sửa được cả tên lẫn hiệu lực (chỉ đổi trường được gửi).
+- Backend gửi các trường này sang ai khi ingest (kể cả khi khôi phục) và mỗi lần sửa.
+- ai: lưu vào metadata chunk (Postgres + Elasticsearch). `PATCH /ingestions/documents/{id}/metadata` nhận thêm các trường này, chỉ đổi trường có trong body (null là xoá), `title` thành tuỳ chọn. Backend cũ chỉ gửi `{title}` vẫn chạy.
+- Retrieve: chunk của văn bản hết hiệu lực bị nhân điểm 0,5 (`RETRIEVAL_EXPIRED_SCORE_FACTOR`, 1.0 là tắt) rồi xếp lại. Lấy 10 ứng viên (`RETRIEVAL_CANDIDATE_POOL_SIZE`) rồi mới cắt về `retrieval_top_k`, nên văn bản còn hiệu lực xếp ngay dưới có thể chiếm chỗ. Không loại hẳn. Ngày hết hiệu lực đã qua thì tính là hết hiệu lực dù admin để "còn hiệu lực".
+- Prompt: khối "TÀI LIỆU n" có thêm dòng "Văn bản: số hiệu…, ban hành…, có hiệu lực từ…" và "Tình trạng hiệu lực: …". `system.md` quy tắc 3a: dùng văn bản hết hiệu lực thì phải nói "đã hết hiệu lực từ…, được thay bằng…". Citation có thêm các trường hiệu lực.
+- Chunk cũ chưa có các trường này: coi là còn hiệu lực, khối tài liệu giữ nguyên như trước.
+- Thử thật trên Mac: đặt tạm BLHS là hết hiệu lực từ 01/07/2025, câu trả lời mở đầu bằng "…đã hết hiệu lực từ ngày 01/07/2025, được thay bằng…". Sau đó đã trả lại trạng thái còn hiệu lực.
+
 **F. Câu hỏi làm rõ**
 
 - Cho model trả một marker (như `<<CLARIFY>>`) kèm đúng 1 câu hỏi ngắn khi thiếu thông tin làm thay đổi kết luận (loại hợp đồng, thời điểm, có/không có giấy tờ…).
@@ -318,6 +329,15 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 
 - Chạy 2 instance backend cùng gửi tin vào 1 phiên, kiểm tra tóm tắt không bị ghi đè (đã có kiểm tra `summarizedUpToMessageId`).
 - Tạo phiên cũ dài (> 30 tin) chưa có tóm tắt, kiểm tra backfill chạy dần và không làm chậm câu trả lời.
+
+**H. Đã làm (4.2, 18/11/2026): không có lỗi, không đổi code**
+
+- Chạy backend thứ 2 (cổng 23002, cùng Postgres/Mongo/AI). 4 lượt, mỗi lượt gửi đồng thời 1 tin vào cùng 1 phiên qua 2 backend: cả 4 lượt 2 bản tóm tắt chạy cùng lúc, bên thua ghi log "skipped: summarized meanwhile elsewhere". `summarizedUpToMessageId` chỉ tiến lên (12 → 16 → 21 → 25 / 32 tin). Tóm tắt cuối vẫn giữ đủ thông tin của các lượt đầu.
+- Phiên cũ 40 tin, chưa có tóm tắt: mỗi câu trả lời gấp thêm tối đa 10 cặp (19/42 → 37/44 → 42/48). Thời gian ra chữ đầu tiên 29–56 giây, phiên mới 28–32 giây. Prompt cùng cỡ (2,1–3,3k token). Chênh lệch là do model tự nghĩ lâu, không do backfill (tóm tắt chạy sau khi đã lưu câu trả lời).
+- Ghi chú phụ:
+  - Bên thua race vẫn tốn 1 lần gọi Gemini (không ghi token). Chấp nhận được.
+  - Câu hỏi dân sự (kho chỉ có BLHS) qua node `generate` nội bộ mất 6–84 giây rồi mới rơi sang web. Có lượt web nghĩ tới 15,7k token (128 giây). Liên quan D (nạp thêm luật).
+  - ObjectId của Mongo chỉ có thứ tự theo giây giữa 2 process. 2 instance cùng ghi vào 1 phiên trong cùng 1 giây có thể đảo thứ tự. Rất hiếm (1 người, 1 phiên, cùng giây), không sửa.
 
 ### Thứ tự đề xuất cho bước 4
 
@@ -341,6 +361,6 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 | 1 | Phần 1: câu trả lời sinh tự động + `status` trong history | ai, fe-be (nhỏ) | ✅ ai#11, fe-be#77 |
 | 2 | Phần 3: web search (Tavily) + nhãn "Nguồn web" | ai, fe-be (backend + FE) | ✅ ai#12, fe-be#78 |
 | 3 | Phần 2: cửa sổ 3 cặp + tóm tắt cuộn | ai, fe-be | ai#13, fe-be#80 |
-| 4 | Phần 4: theo thứ tự 4.1–4.6 ở trên | ai, fe-be | chờ bạn đồng ý |
+| 4 | Phần 4: theo thứ tự 4.1–4.6 ở trên | ai, fe-be | ✅ 4.1 ai#21; ✅ 4.2 (chỉ test); ✅ 4.3 ai#PR_AI, fe-be#PR_FEBE |
 
 Cần từ bạn trước khi làm bước 2: **`TAVILY_API_KEY`**. Bạn tự điền vào `ai/.env`, mình không commit file này.
