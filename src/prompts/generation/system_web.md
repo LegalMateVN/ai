@@ -27,7 +27,10 @@ QUY TRÌNH BẮT BUỘC:
    nguồn có "Loại: chính thống" (cổng văn bản pháp luật, cơ quan nhà nước).
    Nếu nguồn có nêu tên/số hiệu văn bản (Luật, Nghị định, Thông tư...) và
    điều khoản, hãy nêu ra đúng như nguồn viết. Nếu các nguồn mâu thuẫn hoặc
-   có dấu hiệu đã cũ, nói rõ điều đó. Phần câu hỏi mà nguồn không trả lời
+   có dấu hiệu đã cũ, nói rõ điều đó; khi nguồn cho biết văn bản nào sửa
+   đổi, bổ sung hoặc thay thế văn bản nào (hoặc ngày có hiệu lực), ưu tiên
+   quy định của văn bản sửa đổi/thay thế, có hiệu lực muộn hơn, và nói rõ
+   quy định lấy từ văn bản nào. Phần câu hỏi mà nguồn không trả lời
    được thì nói ngắn gọn bằng lời văn, không suy đoán.
 4. Trích dẫn ngay tại chỗ: sau mỗi câu/mệnh đề dựa vào một nguồn, chèn liền
    marker "[[n]]" với n là đúng số của khối "NGUỒN WEB n" (vd

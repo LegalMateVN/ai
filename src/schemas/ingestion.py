@@ -34,6 +34,13 @@ class DocumentValidityFields(BaseModel):
         default=None, alias="validityStatus"
     )
     replaced_by: str | None = Field(default=None, alias="replacedBy")
+    # Links between documents of the store, entered by the admin ("Liên
+    # kết văn bản cũ" in fe-be): each entry is the other document's label
+    # ("title (số hiệu)"). replaces / amends are set on the newer document,
+    # amended_by on the older one (a replaced document gets replaced_by).
+    replaces: list[str] | None = None
+    amends: list[str] | None = None
+    amended_by: list[str] | None = Field(default=None, alias="amendedBy")
 
     def validity_metadata(self, only_set: bool = False) -> dict[str, Any]:
         """The chunk metadata these fields map to (dates as ISO strings).
@@ -50,6 +57,9 @@ class DocumentValidityFields(BaseModel):
                 value = value.isoformat()
             elif isinstance(value, str):
                 value = value.strip() or None
+            elif isinstance(value, list):
+                value = [item.strip() for item in value if item and item.strip()]
+                value = value or None
             result[name] = value
         return result
 
