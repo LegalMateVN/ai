@@ -95,7 +95,9 @@ def _service(monkeypatch, intent=AskIntent.LEGAL):
     service = AskService()
     seen: dict = {}
 
-    def _fake_classify(question, history_text="", attachments=None, practice_areas=None):
+    def _fake_classify(
+        question, history_text="", attachments=None, practice_areas=None, persona=None
+    ):
         seen["guard_history"] = history_text
         return IntentClassification(
             intent=intent,
@@ -184,7 +186,9 @@ def test_full_conversation_recap_reads_the_summary(dummy_settings_env, monkeypat
     service = AskService()
     seen: dict = {}
 
-    def _fake_classify(question, history_text="", attachments=None, practice_areas=None):
+    def _fake_classify(
+        question, history_text="", attachments=None, practice_areas=None, persona=None
+    ):
         return IntentClassification(
             intent=AskIntent.LEGAL,
             is_reformat_only=True,

@@ -25,7 +25,9 @@ def _service(monkeypatch, pieces: list[str], *, retrieval_query="câu hỏi"):
     service = AskService()
     calls: list[dict] = []
 
-    def _fake_classify(question, history_text="", attachments=None, practice_areas=None):
+    def _fake_classify(
+        question, history_text="", attachments=None, practice_areas=None, persona=None
+    ):
         return IntentClassification(
             intent=AskIntent.LEGAL,
             is_reformat_only=False,
