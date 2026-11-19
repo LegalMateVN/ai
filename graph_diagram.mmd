@@ -14,6 +14,7 @@ graph TD;
 	fallback(fallback)
 	lawyer_lookup(lawyer_lookup)
 	platform_guide(platform_guide)
+	staff_data(staff_data)
 	safety_fallback(safety_fallback)
 	out_of_scope_fallback(out_of_scope_fallback)
 	security_fallback(security_fallback)
@@ -30,6 +31,8 @@ graph TD;
 	intent_guard -. &nbsp;khong_an_toan&nbsp; .-> safety_fallback;
 	intent_guard -. &nbsp;tan_cong_he_thong&nbsp; .-> security_fallback;
 	intent_guard -. &nbsp;loi_he_thong&nbsp; .-> service_unavailable_fallback;
+	intent_guard -. &nbsp;du_lieu_cua_toi&nbsp; .-> staff_data;
+	intent_guard -. &nbsp;tim_tren_web&nbsp; .-> web_search;
 	retrieve -. &nbsp;co_du_lieu&nbsp; .-> generate;
 	retrieve -. &nbsp;khong_co_du_lieu&nbsp; .-> web_search;
 	web_search -. &nbsp;khong_co_ket_qua&nbsp; .-> fallback;
@@ -43,6 +46,7 @@ graph TD;
 	safety_fallback --> __end__;
 	security_fallback --> __end__;
 	service_unavailable_fallback --> __end__;
+	staff_data --> __end__;
 	classDef default fill:#f2f0ff,line-height:1.2
 	classDef first fill-opacity:0
 	classDef last fill:#bfb6fc

@@ -17,6 +17,9 @@ from src.services.language_detection import detect_language_offline
 
 GUIDE_TEMPLATE = load_prompt("platform_guide/guide.md")
 SYSTEM_PROMPT_TEMPLATE = load_prompt("platform_guide/system.md")
+# Added when a lawyer asks (AskRequest.persona): only their part of the
+# guide, only portal links.
+ASKER_LAWYER_PROMPT = load_prompt("platform_guide/asker_lawyer.md")
 
 # Put in place of every number when fe-be's rules can't be read — the system
 # prompt tells the model not to state a figure there.
@@ -152,14 +155,18 @@ class PlatformGuideService:
         history_text: str,
         language: str,
         max_output_tokens: int,
+        persona: str = "client",
     ) -> GuideAnswer:
+        system_instruction = SYSTEM_PROMPT_TEMPLATE.format(
+            language=language,
+            unknown=UNKNOWN_VALUE,
+            guide=self._guide(),
+        )
+        if persona == "lawyer":
+            system_instruction += "\n\n" + ASKER_LAWYER_PROMPT
         config = types.GenerateContentConfig(
             model_selection_config=self._model_selection_config(),
-            system_instruction=SYSTEM_PROMPT_TEMPLATE.format(
-                language=language,
-                unknown=UNKNOWN_VALUE,
-                guide=self._guide(),
-            ),
+            system_instruction=system_instruction,
             temperature=0.2,
             max_output_tokens=max_output_tokens,
         )
