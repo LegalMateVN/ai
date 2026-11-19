@@ -92,6 +92,7 @@ class):
 | `RERANK_ENABLED`, `COHERE_API_KEY`, `RERANK_MODEL`, `RERANK_CANDIDATE_POOL_SIZE`, `RERANK_TIMEOUT_SECONDS`, `RERANK_MIN_RELEVANCE_SCORE` | false / … | optional Cohere reranking pass over retrieved chunks; `COHERE_API_KEY` only required when enabled |
 | `TAVILY_API_KEY`, `WEB_SEARCH_ENABLED`, `WEB_SEARCH_OFFICIAL_DOMAINS`, `WEB_SEARCH_MIN_SCORE`, `WEB_SEARCH_CACHE_TTL_SECONDS` | empty / true / … | web search (Tavily) when the legal document store has nothing for a legal question; off while `TAVILY_API_KEY` is empty (see `ai-upgrade-plan.md`, part 3) |
 | `BACKEND_API_URL`, `BACKEND_API_TIMEOUT_SECONDS`, `LAWYER_ASSISTANT_MAX_TOOL_ROUNDS` | `http://localhost:3000` / 10 / 7 | `fe-be` backend whose **public** lawyer endpoints the lawyer assistant calls as tools (no auth header is ever sent); Docker overrides it to `http://legalai_backend:3000` |
+| `STAFF_ASSISTANT_MAX_TOOL_ROUNDS` | 5 | Gemini calls allowed for one lawyer question about their own data (`staff_data` node), the last one without tools; reads `/assistant-data/lawyer/*` on the same `BACKEND_API_URL` with the per-question data token |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET`, `MINIO_SECURE` | localhost:9000 / minioadmin / minioadmin123 / legal-documents / false | **same MinIO bucket `fe-be` uploads to** — this service reads document bytes by `object_key`, it's never sent file contents over HTTP |
 | `DEFAULT_GEMINI_MODEL` | `gemini-3.8-flash` | fallback only, same override pattern as `DEFAULT_GEMINI_PROVIDER` |
 | `GENERATION_TEMPERATURE` | 0.3 | main answer-generation call |
@@ -251,6 +252,7 @@ START -> intent_guard -> retrieve -> generate -> END
                        -> reformat -> END
                        -> lawyer_lookup -> END
                        -> platform_guide -> END
+                       -> staff_data -> END   (lawyers only)
                        -> safety_fallback / out_of_scope_fallback /
                           security_fallback / service_unavailable_fallback -> END
 retrieve -> fallback -> END   (no chunks found)
@@ -258,7 +260,8 @@ retrieve -> fallback -> END   (no chunks found)
 
 1. **`intent_guard`** — a keyword blocklist catches obvious prompt-injection
    attempts without calling the LLM; otherwise Gemini classifies the
-   question (JSON mode) into `LEGAL` / `LAWYER` / `GUIDE` / `UNSAFE` / `OUT_OF_SCOPE` /
+   question (JSON mode) into `LEGAL` / `LAWYER` / `GUIDE` / `MY_DATA` (only
+   offered when the asker is a lawyer) / `UNSAFE` / `OUT_OF_SCOPE` /
    `PROMPT_INJECTION` / `SERVICE_UNAVAILABLE` (fails closed after repeated
    Gemini errors), and also returns whether it's reformat-only, a greeting,
    the detected language, and a Vietnamese translation of the question
@@ -308,9 +311,31 @@ retrieve -> fallback -> END   (no chunks found)
    `GET /platform-settings` on every answer, so an admin's change applies at
    once; if it can't be read, the model is told not to state a figure.
    Update the guide whenever `fe-be`'s screens, labels or flows change.
+6b. **`staff_data`** (`MY_DATA` questions of a **lawyer** about their own
+   work — "how many bookings today", "earnings this month against last",
+   "which client came back most", "what did I advise An last time") —
+   `StaffAssistantService` runs Gemini function calling over nine tools
+   backed by `fe-be`'s `GET /assistant-data/lawyer/*` routes
+   (`StaffDataClient`), design in `fe-be/staff-ai-assistant.md`. The backend
+   sends `persona: "lawyer"` and a `data_token` it signed for that account
+   and question (5 minutes, only valid on `/assistant-data`, never the
+   user's login token); the routes take no account id, so the model can
+   only ever read the asker's own data. Read-only: asked to accept a
+   booking or withdraw, it says so and links the page. Status `staff_data`,
+   plus `links` (`{label, href}` portal pages for "Xem chi tiết" cards). A
+   lawyer's `LAWYER` question gets the directory tools without
+   `prepare_booking`. A client never sees the `MY_DATA` label, and a
+   question without a data token can't reach this node.
 7. **`reformat`** handles "restate/shorten/translate the previous answer"
-   without a new retrieval pass, reusing the last real assistant answer
-   from `history`.
+   without a new retrieval pass, reusing a real assistant answer from
+   `history` — any kind (a greeting or a refusal too), the latest by
+   default; the guard's `reformat_answer` picks an older one ("dịch câu
+   trả lời đầu tiên"). Greetings, refusals and "no data" replies for a
+   lawyer add `prompts/responses/audience_lawyer.md`, so a lawyer is never
+   told to find a lawyer. A lawyer's `LAWYER` and `GUIDE` questions get the same care:
+   `lawyer_assistant/asker_lawyer.md` (themselves left out of the search,
+   read from the backend's `/assistant-data/lawyer/me`) and
+   `platform_guide/asker_lawyer.md` (only the lawyer part of the guide).
 
 ### Conversation memory
 

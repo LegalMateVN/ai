@@ -21,6 +21,7 @@ EXPECTED_NODES = {
     "fallback",
     "lawyer_lookup",
     "platform_guide",
+    "staff_data",
     "safety_fallback",
     "out_of_scope_fallback",
     "security_fallback",
