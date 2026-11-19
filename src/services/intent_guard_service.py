@@ -86,6 +86,12 @@ class IntentClassification(NamedTuple):
     # result was dropped. "" when the model left it out — the web search
     # then uses retrieval_query as before.
     web_query_vi: str = ""
+    # Which earlier answer a reformat (is_reformat_only, not a whole-
+    # conversation summary) re-presents: 1 = the latest answer, 2 = the one
+    # before it, …; 0 = the first answer of the conversation. Any kind of
+    # answer qualifies, not only legal ones ("dịch câu chào ban nãy").
+    # See AskService._reformat_source_turn.
+    reformat_answer: int = 1
 
 # This keyword group is kept as a hard LLM-independent blocking layer for a
 # reason: these are questions deliberately targeting the classifier itself
@@ -333,6 +339,7 @@ class IntentGuardService:
                         if intent in (AskIntent.LEGAL, AskIntent.LAWYER)
                         else None
                     ),
+                    reformat_answer=_reformat_answer(data.get("reformat_answer")),
                 )
 
             except Exception as exc:
@@ -389,3 +396,13 @@ class IntentGuardService:
             question_vi=question,
             retrieval_query_vi=question,
         )
+
+
+def _reformat_answer(value: object) -> int:
+    """IntentClassification.reformat_answer from the model's JSON: a whole
+    number >= 0, anything else (missing, negative, text) means the latest
+    answer."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 1
+    number = int(value)
+    return number if number >= 0 and number == value else 1

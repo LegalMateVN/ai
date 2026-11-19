@@ -406,7 +406,7 @@ class StaffAssistantService:
         if name == "get_my_reviews" and result.get("link"):
             found.append(
                 AskLink(
-                    label="Public profile" if english else "Trang hồ sơ công khai",
+                    label="Public page" if english else "Trang công khai",
                     href=result["link"],
                 )
             )

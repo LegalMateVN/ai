@@ -40,7 +40,7 @@ def _service_with_no_retrieval_hits(monkeypatch, intent: AskIntent) -> AskServic
     monkeypatch.setattr(
         service.generator,
         "compose_response_stream",
-        lambda kind, question, history_text, language, repeat_count, fallback_text, practice_area_name=None: iter(
+        lambda kind, question, history_text, language, repeat_count, fallback_text, practice_area_name=None, persona="client": iter(
             [fallback_text]
         ),
     )

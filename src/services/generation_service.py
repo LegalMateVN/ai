@@ -195,6 +195,12 @@ GENERATION_SYSTEM_PROMPT = load_prompt("generation/system.md")
 # per kind; the old fixed sentence is still passed in as the fallback when
 # Gemini fails.
 RESPONSE_SYSTEM_PROMPT = load_prompt("responses/system.md")
+# Who is asking, when it isn't a client (AskRequest.persona): appended to
+# RESPONSE_SYSTEM_PROMPT so greetings, refusals and "no data" replies fit
+# them — a lawyer is never told to go and find a lawyer.
+RESPONSE_AUDIENCE: dict[str, str] = {
+    "lawyer": "\n\n" + load_prompt("responses/audience_lawyer.md"),
+}
 RESPONSE_PROMPT_TEMPLATES: dict[str, str] = {
     kind: load_prompt(f"responses/{kind}.md")
     for kind in ("unsafe", "out_of_scope", "greeting", "security", "no_context")
@@ -439,6 +445,7 @@ class GenerationService:
         repeat_count: int,
         fallback_text: str,
         practice_area_name: str | None = None,
+        persona: str = "client",
     ) -> Iterator[str]:
         """Streams a freshly GENERATED reply for a turn that doesn't go
         through retrieval — kind is one of RESPONSE_PROMPT_TEMPLATES
@@ -489,7 +496,8 @@ class GenerationService:
                     model_selection_config=model_selection_config,
                     system_instruction=RESPONSE_SYSTEM_PROMPT.format(
                         language=language or "Vietnamese"
-                    ),
+                    )
+                    + RESPONSE_AUDIENCE.get(persona, ""),
                     temperature=self.settings.response_composer_temperature,
                     # Small fixed budget, not 0: the lite model rejects 0
                     # (see response_composer_thinking_budget).

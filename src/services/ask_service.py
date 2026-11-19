@@ -45,7 +45,7 @@ from src.services.generation_service import (
 )
 from src.services.intent_guard_service import IntentGuardService
 from src.services.language_detection import detect_language_offline
-from src.services.lawyer_assistant_service import LawyerAssistantService
+from src.services.lawyer_assistant_service import AskingLawyer, LawyerAssistantService
 from src.services.platform_guide_service import PlatformGuideService
 from src.services.staff_assistant_service import StaffAssistantService
 from src.services.staff_data_client import StaffDataClient
@@ -110,6 +110,10 @@ SERVICE_UNAVAILABLE_ANSWER = SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS["en"]
 # AskStatus each generated reply kind ends with — also what
 # _count_previous_status looks for in the history to know how many times
 # the user already got this kind of reply.
+# How much of each earlier user message a reformat sees, see
+# AskService._reformat_request.
+REFORMAT_EARLIER_REQUEST_CHARS = 200
+
 COMPOSED_REPLY_STATUS: dict[str, str] = {
     "unsafe": AskStatus.UNSAFE.value,
     "out_of_scope": AskStatus.OUT_OF_SCOPE.value,
@@ -183,6 +187,9 @@ class RAGState(TypedDict, total=False):
     # IntentClassification.is_full_history_summary and
     # AskService._build_full_history_reference.
     is_full_history_summary: bool
+    # Which earlier answer a single-answer reformat re-presents — see
+    # IntentClassification.reformat_answer and _reformat_source_turn.
+    reformat_answer: int
     # True when intent_status=OUT_OF_SCOPE and the question is just a
     # greeting/small talk — see IntentClassification.is_greeting and
     # AskService._out_of_scope_fallback_node.
@@ -536,10 +543,13 @@ class AskService:
                         state["question"], transcript, reference_text
                     )
                 else:
-                    previous_answer = self._last_assistant_answer(history)
-                    reference_citations = self._last_assistant_citations(history)
+                    source = self._reformat_source_turn(
+                        history, state.get("reformat_answer", 1)
+                    )
+                    reference_citations = source.citations if source else []
                     stream = self.generator.reformat_answer_stream(
-                        state["question"], previous_answer
+                        self._reformat_request(state),
+                        source.content if source else "",
                     )
 
                 full_answer = ""
@@ -661,10 +671,13 @@ class AskService:
                         ].lstrip()
                     if display_buffer.startswith(NO_CONTEXT_MARKER):
                         is_no_context = True
-                        if not web and self.web_search.enabled:
+                        if not web:
                             # The documents found don't answer the
                             # question — nothing has been shown yet, so
-                            # stop here and answer from the web instead.
+                            # stop here and answer from the web instead,
+                            # or (web search off / nothing found) give
+                            # the generated "no data" reply, see
+                            # _route_after_generate.
                             switch_to_web = True
                             close = getattr(answer_stream, "close", None)
                             if close is not None:
@@ -911,6 +924,7 @@ class AskService:
                 f"intent={classification.intent.value} "
                 f"is_reformat_only={classification.is_reformat_only} "
                 f"is_full_history_summary={classification.is_full_history_summary} "
+                f"reformat_answer={classification.reformat_answer} "
                 f"is_greeting={classification.is_greeting} "
                 f"wants_web_search={classification.wants_web_search} "
                 f"language={classification.language} "
@@ -921,6 +935,7 @@ class AskService:
                 "intent_status": classification.intent.value,
                 "is_reformat_only": classification.is_reformat_only,
                 "is_full_history_summary": classification.is_full_history_summary,
+                "reformat_answer": classification.reformat_answer,
                 "is_greeting": classification.is_greeting,
                 "language": classification.language,
                 "question_vi": classification.question_vi,
@@ -1179,15 +1194,18 @@ class AskService:
                     state["question"], transcript, reference_text
                 )
             else:
-                # A request to just re-present the immediately preceding
-                # legal answer — no new document lookup, just transforming
-                # the existing content. The router (_route_intent) has
-                # already made sure the immediately preceding turn is a
-                # real assistant answer before routing into this node.
-                previous_answer = self._last_assistant_answer(history)
-                reference_citations = self._last_assistant_citations(history)
+                # A request to just re-present one earlier answer (the
+                # latest by default) — no new document lookup, just
+                # transforming the existing content. The router
+                # (_route_intent) has already made sure the immediately
+                # preceding turn is a real assistant answer before routing
+                # into this node.
+                source = self._reformat_source_turn(
+                    history, state.get("reformat_answer", 1)
+                )
+                reference_citations = source.citations if source else []
                 answer = self.generator.reformat_answer(
-                    state["question"], previous_answer
+                    self._reformat_request(state), source.content if source else ""
                 )
 
             usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
@@ -1236,6 +1254,7 @@ class AskService:
             ),
             fallback_text,
             self._practice_area_name(state),
+            persona=state.get("persona") or Persona.CLIENT.value,
         )
 
     def _composed_reply(
@@ -1372,9 +1391,9 @@ class AskService:
                 state.get("practice_areas", []),
                 state.get("max_output_tokens", 2048),
                 # Only clients book; a lawyer asking about other lawyers
-                # gets the directory without the booking tool.
-                allow_booking=state.get("persona", Persona.CLIENT.value)
-                == Persona.CLIENT.value,
+                # gets the directory without the booking tool, as a
+                # colleague, and without themselves in it.
+                asker=self._asking_lawyer(state),
             )
             return {
                 "answer": result.answer,
@@ -1385,6 +1404,22 @@ class AskService:
                 "token_usage": state.get("token_usage", TokenUsage())
                 + result.token_usage,
             }
+
+    def _asking_lawyer(self, state: RAGState) -> AskingLawyer | None:
+        """Who is asking, for _lawyer_lookup_node: None for a client; for a
+        lawyer, their name and slug from /assistant-data/lawyer/me (read
+        with the question's data token) — empty when that fails, which
+        still keeps the booking tool away and the colleague tone."""
+        if state.get("persona", Persona.CLIENT.value) == Persona.CLIENT.value:
+            return None
+        token = state.get("data_token")
+        if token:
+            try:
+                me = StaffDataClient(token).get("/me")
+                return AskingLawyer(name=me.get("name"), slug=me.get("slug"))
+            except Exception as exc:
+                print(f"[lawyer_lookup] asking lawyer unavailable: {exc}")
+        return AskingLawyer(name=None, slug=None)
 
     def _staff_data_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "staff_data"):
@@ -1413,6 +1448,7 @@ class AskService:
                 state.get("history_text", ""),
                 state.get("language") or "Vietnamese",
                 state.get("max_output_tokens", 2048),
+                persona=state.get("persona") or Persona.CLIENT.value,
             )
             return {
                 "answer": result.answer,
@@ -1525,10 +1561,13 @@ class AskService:
         return "hop_le"
 
     def _route_after_generate(self, state: RAGState) -> str:
+        # Like a retrieval with no hits: web_search finds nothing when it is
+        # off, and the "no data" reply is then the generated one (it knows
+        # who is asking — a lawyer isn't told to find a lawyer), not the
+        # model's fixed NO_CONTEXT sentence.
         if (
             state.get("status") == AskStatus.NO_CONTEXT.value
             and not state.get("web_searched")
-            and self.web_search.enabled
         ):
             return "tim_tren_web"
         return "xong"
@@ -1756,6 +1795,65 @@ class AskService:
                 merged.append(attachment)
         return merged
 
+    def _reformat_request(self, state: RAGState) -> str:
+        """What a single-answer reformat is asked to do: the user's words,
+        the guard's standalone version when it differs, and the user's two
+        previous messages — "câu trả lời đầu tiên" alone doesn't say
+        "translate it", the turn before did (and the guard's standalone
+        version can miss that too)."""
+        question = state["question"]
+        lines = [question]
+        full = (state.get("retrieval_query_vi") or "").strip()
+        if full and full != (state.get("question_vi") or question).strip():
+            lines.append(f"(Ý đầy đủ của yêu cầu: {full})")
+        earlier = [
+            turn.content.strip()[:REFORMAT_EARLIER_REQUEST_CHARS]
+            for turn in state.get("history", [])
+            if turn.role == ChatRole.USER and turn.content.strip()
+        ][-2:]
+        if earlier:
+            quoted = " | ".join(f'"{text}"' for text in earlier)
+            lines.append(f"(Tin nhắn trước đó của người dùng, cũ → mới: {quoted})")
+        return "\n".join(lines)
+
+    def _reformat_source_turn(
+        self, history: list[ChatTurn], which: int
+    ) -> ChatTurn | None:
+        """The answer a reformat re-presents (IntentClassification.
+        reformat_answer): `which` counts back from the latest real answer
+        (1 = latest), 0 = the oldest one the backend sent — "the first
+        answer" of the conversation, as far as the history window reaches.
+        A count beyond the window stops at the oldest. System-error turns
+        are skipped, as in _last_real_assistant_turn. Its citations go with
+        it: a reformat always works on ONE answer, so their "[[n]]" numbers
+        can't collide with another answer's.
+        """
+        if which == 1:
+            return self._last_real_assistant_turn(history)
+        answers = [
+            turn
+            for turn in history
+            if turn.role == ChatRole.ASSISTANT and not self._is_system_error_turn(turn)
+        ]
+        if not answers:
+            return None
+        if which <= 0:
+            return answers[0]
+        return answers[-min(which, len(answers))]
+
+    def _is_system_error_turn(self, turn: ChatTurn) -> bool:
+        return turn.status in (
+            AskStatus.SERVICE_UNAVAILABLE.value,
+            AskStatus.ERROR.value,
+        ) or any(
+            self._matches_sentinel(turn.content, translation)
+            for translations in (
+                SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS,
+                GENERATION_ERROR_ANSWER_TRANSLATIONS,
+            )
+            for translation in translations.values()
+        )
+
     def _last_real_assistant_turn(self, history: list[ChatTurn]) -> ChatTurn | None:
         """Finds the most recent REAL assistant turn, used as input for a
         reformat request ("put it in a table", "make it shorter"...). If
@@ -1773,18 +1871,7 @@ class AskService:
             last = remaining[-1]
             if last.role != ChatRole.ASSISTANT:
                 return None
-            is_system_error = last.status in (
-                AskStatus.SERVICE_UNAVAILABLE.value,
-                AskStatus.ERROR.value,
-            ) or any(
-                self._matches_sentinel(last.content, translation)
-                for translations in (
-                    SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS,
-                    GENERATION_ERROR_ANSWER_TRANSLATIONS,
-                )
-                for translation in translations.values()
-            )
-            if is_system_error:
+            if self._is_system_error_turn(last):
                 remaining = remaining[:-2]
                 continue
             return last
@@ -1793,20 +1880,6 @@ class AskService:
     def _last_assistant_answer(self, history: list[ChatTurn]) -> str | None:
         turn = self._last_real_assistant_turn(history)
         return turn.content if turn else None
-
-    def _last_assistant_citations(self, history: list[ChatTurn]) -> list[Citation]:
-        """Citations to re-attach when reformatting the last real assistant
-        answer (see _reformat_node/the streaming reformat branch) — a
-        reformat does its own generation call with NO new retrieval, so
-        without this it would have no citations of its own even though the
-        reformatted text still carries the SAME "[[n]]" markers copied from
-        that original answer. Safe to match by index here because a
-        reformat only ever operates on ONE single source turn (never a
-        combination of several), so there's no risk of two different
-        turns' independently-numbered citation lists colliding.
-        """
-        turn = self._last_real_assistant_turn(history)
-        return turn.citations if turn else []
 
     def _resolve_retrieval_query(
         self,
