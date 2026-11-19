@@ -148,3 +148,15 @@ def test_an_empty_answer_counts_as_an_error(dummy_settings_env):
     result = service.answer("làm sao nạp tiền vào ví", "", "Vietnamese", 2048)
 
     assert result.status == AskStatus.ERROR.value
+
+
+def test_a_lawyer_gets_only_the_lawyer_part_and_portal_links(dummy_settings_env):
+    service = _service()
+    service.answer("bật tư vấn ngay thế nào", "", "Vietnamese", 2048, persona="lawyer")
+    lawyer_prompt = _system(service)
+
+    client_service = _service()
+    client_service.answer("bật tư vấn ngay thế nào", "", "Vietnamese", 2048)
+
+    assert "NGƯỜI HỎI LÀ LUẬT SƯ" in lawyer_prompt
+    assert "NGƯỜI HỎI LÀ LUẬT SƯ" not in _system(client_service)
