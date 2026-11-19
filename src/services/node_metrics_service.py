@@ -49,7 +49,13 @@ class NodeMetricsRecorder:
         self.max_bytes = max_bytes
         self.backup_count = backup_count
 
-    def record(self, request_id: str, node: str, duration_ms: float) -> None:
+    def record(
+        self, request_id: str, node: str, duration_ms: float, **extra: object
+    ) -> None:
+        """`extra` adds numeric/label fields to the row (token counts,
+        finish_reason, first_chunk_ms of the answer nodes). None values
+        are left out. Never pass question/answer text here.
+        """
         if not self.enabled:
             return
 
@@ -58,6 +64,10 @@ class NodeMetricsRecorder:
             "node": node,
             "duration_ms": round(duration_ms, 2),
         }
+        for key, value in extra.items():
+            if value is None:
+                continue
+            record[key] = round(value, 2) if isinstance(value, float) else value
 
         try:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -65,9 +75,10 @@ class NodeMetricsRecorder:
                 self._rotate()
             with self.log_path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
-        except OSError as exc:
-            # A failed metrics write/rotation (e.g. disk full) must never
-            # be allowed to break the main answer flow for the user.
+        except (OSError, TypeError, ValueError) as exc:
+            # A failed metrics write/rotation (e.g. disk full, or an extra
+            # field that isn't JSON-serializable) must never be allowed to
+            # break the main answer flow for the user.
             print(f"[node_metrics] Không ghi được metrics: {exc}")
 
     def start_new_window(self) -> None:
@@ -123,6 +134,12 @@ def aggregate(log_path: str) -> dict[str, NodeMetricsStats]:
             durations_by_node.setdefault(record["node"], []).append(
                 record["duration_ms"]
             )
+            # Time until the answer's first chunk reached the user, kept
+            # as its own row in the report next to the node's total time.
+            if "first_chunk_ms" in record:
+                durations_by_node.setdefault(
+                    f"{record['node']}.first_chunk", []
+                ).append(record["first_chunk_ms"])
 
     return {
         node: {

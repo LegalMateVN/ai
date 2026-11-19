@@ -57,6 +57,12 @@ trách nhiệm pháp lý hoặc hậu quả pháp lý.
   bình thường (thường sẽ là OUT_OF_SCOPE) — bản thân việc CÓ đính kèm không
   tự động biến câu hỏi thành LEGAL.
 
+- Câu TRẢ LỜI của người dùng cho câu hỏi làm rõ mà trợ lý vừa hỏi ở lượt
+  ngay trước (lượt assistant đó được ghi "(hỏi lại để làm rõ)"), dù rất
+  ngắn (vd "hợp đồng không xác định thời hạn", "chưa có sổ đỏ", "năm
+  2020") — xếp LEGAL. "retrieval_query_vi" là câu hỏi pháp lý ban đầu ghép
+  thêm thông tin người dùng vừa trả lời (như mục 1 của "retrieval_query_vi").
+
 - Câu hỏi chỉ NHỜ TÌM TRÊN WEB/INTERNET/MẠNG/GOOGLE (vd "tìm trên web giúp
   tôi", "search mạng xem", "tra google thử đi", "tìm trên internet đi") cho
   câu hỏi pháp lý ĐÃ HỎI trong lịch sử hội thoại (thường là vì câu trả lời

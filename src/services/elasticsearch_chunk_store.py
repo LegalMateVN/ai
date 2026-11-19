@@ -1,3 +1,5 @@
+from typing import Any
+
 from elasticsearch import Elasticsearch
 
 from src.core.config import get_settings
@@ -58,12 +60,14 @@ class ElasticsearchChunkStore:
         deleted_count = response.get("deleted", 0)
         return int(deleted_count)
 
-    def update_document_title_by_document_id(
-        self, document_id: int, document_title: str
+    def update_document_metadata_by_document_id(
+        self, document_id: int, fields: dict[str, Any]
     ) -> int:
+        """Sets every key of `fields` in the metadata of every chunk of the
+        document (a None value is stored as null), keeping other keys."""
         index_name = self.settings.elasticsearch_index
 
-        if not self.client.indices.exists(index=index_name):
+        if not fields or not self.client.indices.exists(index=index_name):
             return 0
 
         response = self.client.update_by_query(
@@ -78,11 +82,13 @@ class ElasticsearchChunkStore:
                     if (ctx._source.metadata == null) {
                         ctx._source.metadata = [:];
                     }
-                    ctx._source.metadata.document_title = params.document_title;
+                    for (entry in params.fields.entrySet()) {
+                        ctx._source.metadata[entry.getKey()] = entry.getValue();
+                    }
                 """,
                 "lang": "painless",
                 "params": {
-                    "document_title": document_title,
+                    "fields": fields,
                 },
             },
             conflicts="proceed",

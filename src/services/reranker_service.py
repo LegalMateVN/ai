@@ -30,23 +30,27 @@ class RerankerService:
         self,
         query: str,
         candidates: list[tuple[dict, float]],
+        top_n: int | None = None,
     ) -> list[tuple[dict, float]]:
+        """Returns at most `top_n` candidates (default retrieval_top_k),
+        best first."""
+        top_n = top_n or self.settings.retrieval_top_k
         # Not worth calling Cohere if there's nothing to reorder.
         if len(candidates) <= 1:
-            return candidates
+            return candidates[:top_n]
 
         try:
             response = self._get_client().rerank(
                 model=self.settings.rerank_model,
                 query=query,
                 documents=[source["content"] for source, _ in candidates],
-                top_n=self.settings.retrieval_top_k,
+                top_n=top_n,
             )
         except Exception as exc:
             print(
                 f"Lỗi rerank Cohere, fallback về thứ tự RRF gốc: {exc}"
             )
-            return candidates[: self.settings.retrieval_top_k]
+            return candidates[:top_n]
 
         # response.results is already sorted descending by relevance_score
         # and already capped at top_n — just map the index back to the

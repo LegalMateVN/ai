@@ -14,6 +14,7 @@ VALID_STATUSES = {
     "out_of_scope",
     "unsafe",
     "prompt_injection",
+    "clarify",
 }
 
 
@@ -27,12 +28,13 @@ def test_every_example_has_a_question_and_valid_expected_status():
         assert example["outputs"]["expected_status"] in VALID_STATUSES
 
 
-def test_answered_examples_have_article_and_summary():
+def test_internal_answered_examples_have_article_and_summary():
     for example in build_examples():
         outputs = example["outputs"]
-        if outputs["expected_status"] != "answered":
+        if outputs["expected_source"] != "internal":
             continue
         question = example["inputs"]["question"]
+        assert outputs["expected_status"] == "answered"
         assert outputs["expected_article"], (
             f"Case 'answered' thiếu expected_article: {question!r}"
         )
@@ -41,19 +43,38 @@ def test_answered_examples_have_article_and_summary():
         )
 
 
-def test_non_answered_examples_have_no_article_or_summary():
+def test_other_examples_have_no_article_or_summary():
+    # Web answers depend on live search results, so they are graded on
+    # labeling and citations, not on a fixed article or summary.
     for example in build_examples():
         outputs = example["outputs"]
-        if outputs["expected_status"] == "answered":
+        if outputs["expected_source"] == "internal":
             continue
         question = example["inputs"]["question"]
         assert outputs["expected_article"] is None, (
-            f"Case không phải 'answered' không nên có expected_article: {question!r}"
+            f"Case này không nên có expected_article: {question!r}"
         )
         assert outputs["expected_answer_summary"] is None, (
-            f"Case không phải 'answered' không nên có expected_answer_summary: "
-            f"{question!r}"
+            f"Case này không nên có expected_answer_summary: {question!r}"
         )
+
+
+def test_expected_source_matches_status():
+    for example in build_examples():
+        outputs = example["outputs"]
+        if outputs["expected_status"] == "answered":
+            assert outputs["expected_source"] in {"internal", "web", "any"}
+        else:
+            assert outputs["expected_source"] is None
+
+
+def test_covers_web_answers_and_repeated_refusals():
+    examples = build_examples()
+    assert any(e["outputs"]["expected_source"] == "web" for e in examples)
+    repeated = {
+        e["outputs"]["expected_status"] for e in examples if e["inputs"]["repeat"] > 1
+    }
+    assert {"unsafe", "out_of_scope"} <= repeated
 
 
 def test_covers_every_status_at_least_once():
@@ -88,3 +109,21 @@ def test_search_query_cases_and_checker():
     assert check(condensed, condensed["question"])  # kept the 12 triệu etc.
     assert check(condensed, "người lao động bị nợ lương " + "rất " * 30)  # too long
 
+
+
+def test_clarify_cases_are_graded_both_ways():
+    examples = build_examples()
+    ambiguous = [e for e in examples if e["outputs"]["expected_clarify"] is True]
+    clear = [
+        e
+        for e in examples
+        if e["outputs"]["expected_clarify"] is False and not e["outputs"]["after_clarify"]
+    ]
+    replies = [e for e in examples if e["outputs"]["after_clarify"]]
+    assert ambiguous and clear and replies
+    for example in ambiguous:
+        assert example["outputs"]["expected_status"] == "clarify"
+    # A reply to a clarification must be answered, never clarified again.
+    for example in replies:
+        assert example["outputs"]["expected_clarify"] is False
+        assert example["inputs"]["history"][-1]["status"] == "clarify"
