@@ -87,6 +87,10 @@ class Settings(BaseSettings):
     # but are not in the summary yet — those are kept too, so no turn falls
     # between the summary and the window.
     chat_history_window_pairs: int = 3
+    # Let the answer model ask ONE short clarifying question (status
+    # "clarify") when a missing fact would change the legal conclusion.
+    # Never twice in a row. False = always answer straight away.
+    clarify_enabled: bool = True
     chat_history_pending_pairs: int = 1
     # intent_guard runs on every question, so it only gets the summary and
     # the last few pairs, each answer cut short.
@@ -196,6 +200,16 @@ class Settings(BaseSettings):
     retrieval_num_candidates: int = 50
     retrieval_rrf_k: int = 60
     retrieval_min_rrf_score: float = 0.015
+    # Score multiplier for chunks of a document that is no longer in force
+    # (see document_validity.py) — ranks them below in-force documents
+    # without dropping them (a user can ask about the old law on purpose).
+    # 1.0 turns it off.
+    retrieval_expired_score_factor: float = 0.5
+    # Chunks fetched from hybrid_search when rerank is off, before the
+    # validity down-weighting cuts back to retrieval_top_k — so an expired
+    # document can give its place to an in-force one ranked just below.
+    # With no expired document the top retrieval_top_k is unchanged.
+    retrieval_candidate_pool_size: int = 10
 
     # Disabled by default (opt-in) — turn on with RERANK_ENABLED=true once
     # COHERE_API_KEY is set and quality/latency testing is done.

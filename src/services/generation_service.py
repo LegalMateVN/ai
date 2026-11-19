@@ -1,3 +1,4 @@
+from enum import StrEnum
 from typing import Iterator
 
 from google.genai import types
@@ -40,6 +41,39 @@ GENERATION_ERROR_ANSWER = GENERATION_ERROR_ANSWER_TRANSLATIONS["en"]
 # fixes this at the root, and is also safe for streaming (detected right
 # away, before any text is shown to the user — see AskService.ask_stream).
 NO_CONTEXT_MARKER = "<<NO_CONTEXT>>"
+
+# The model opens with this marker (untranslated) when it asks the user ONE
+# short clarifying question instead of answering — only allowed in
+# ClarifyMode.ALLOW (see _build_clarify_guidance). Stripped before the user
+# sees it; the turn gets status "clarify" (see AskService).
+CLARIFY_MARKER = "<<CLARIFY>>"
+
+
+class ClarifyMode(StrEnum):
+    # May ask one clarifying question when a missing fact would change the
+    # legal conclusion (clarify_allowed.md).
+    ALLOW = "allow"
+    # The previous turn was a clarifying question: answer now, stating any
+    # assumption — never two clarifications in a row (clarify_answer_now.md).
+    ANSWER_NOW = "answer_now"
+    # No clarification instructions at all (feature switched off).
+    OFF = "off"
+
+
+CLARIFY_ALLOWED_PROMPT = load_prompt("generation/clarify_allowed.md")
+CLARIFY_ANSWER_NOW_PROMPT = load_prompt("generation/clarify_answer_now.md")
+
+
+def _build_clarify_guidance(mode: str, language: str) -> str:
+    if mode == ClarifyMode.ALLOW:
+        return "\n" + CLARIFY_ALLOWED_PROMPT.format(
+            clarify_marker=CLARIFY_MARKER,
+            no_context_marker=NO_CONTEXT_MARKER,
+            language=language,
+        )
+    if mode == ClarifyMode.ANSWER_NOW:
+        return "\n" + CLARIFY_ANSWER_NOW_PROMPT.format(clarify_marker=CLARIFY_MARKER)
+    return ""
 
 # This USED TO derive a value back from (max_output_tokens -
 # thinking_budget) — dropped once we switched to thinking_budget=-1
@@ -222,8 +256,13 @@ class GenerationService:
         # caller reads it right after calling the matching method
         # (single-threaded, no race).
         self.last_usage = TokenUsage()
+        # finish_reason and implicitly cached prompt tokens of the most
+        # recent generate_answer[_stream] call, read by AskService for
+        # node_metrics (see _record_generation_metrics there).
+        self.last_finish_reason: str | None = None
+        self.last_cached_tokens = 0
 
-    def _log_finish_reason(self, node: str, candidates) -> None:
+    def _log_finish_reason(self, node: str, candidates) -> str | None:
         """Logs why Gemini stopped generating text (finish_reason) for a
         node — OBSERVATION ONLY (print), doesn't change behavior/persist to
         DB. Used to tell apart an answer truncated by running out of
@@ -238,6 +277,20 @@ class GenerationService:
         except (IndexError, TypeError, AttributeError):
             finish_reason = None
         print(f"[{node}] finish_reason={finish_reason}")
+        if finish_reason is None:
+            return None
+        return getattr(finish_reason, "name", None) or str(finish_reason)
+
+    def _remember_answer_metrics(self, candidates, usage_metadata) -> None:
+        """Keeps finish_reason and the implicitly cached prompt tokens of
+        an answer call, for node_metrics. cached_content_token_count tells
+        whether Gemini's implicit prefix cache already hits the system
+        prompt (see ai-upgrade-plan.md, Phần 4 C).
+        """
+        self.last_finish_reason = self._log_finish_reason("generate_answer", candidates)
+        self.last_cached_tokens = (
+            getattr(usage_metadata, "cached_content_token_count", None) or 0
+        )
 
     def _log_model_version(self, node: str, model_version: str | None) -> None:
         """Logs the model that ACTUALLY answered (response.model_version)
@@ -317,12 +370,14 @@ class GenerationService:
         target_words: int,
         style_key: str | None,
         web: bool = False,
+        clarify_mode: str = ClarifyMode.OFF,
     ) -> str:
         template = GENERATION_WEB_SYSTEM_PROMPT if web else GENERATION_SYSTEM_PROMPT
         return template.format(
             language=language,
             no_context_marker=NO_CONTEXT_MARKER,
             length_guidance=_build_length_guidance(target_words, style_key),
+            clarify_guidance=_build_clarify_guidance(clarify_mode, language),
         )
 
     def generate_answer(
@@ -336,8 +391,11 @@ class GenerationService:
         style_key: str | None = None,
         attachments: list[ResolvedAttachment] | None = None,
         web: bool = False,
+        clarify_mode: str = ClarifyMode.OFF,
     ) -> str:
         self.last_usage = TokenUsage()
+        self.last_finish_reason = None
+        self.last_cached_tokens = 0
         prompt = (ANSWER_WEB_PROMPT_TEMPLATE if web else ANSWER_PROMPT_TEMPLATE).format(
             history_text=history_text,
             reference_text=reference_text,
@@ -352,7 +410,7 @@ class GenerationService:
                 config=types.GenerateContentConfig(
                     model_selection_config=self._model_selection_config(),
                     system_instruction=self._build_generation_system_prompt(
-                        language, target_words, style_key, web
+                        language, target_words, style_key, web, clarify_mode
                     ),
                     temperature=self.settings.generation_temperature,
                     # AUTOMATIC — no separate thinking cap enforced
@@ -364,7 +422,7 @@ class GenerationService:
                     max_output_tokens=max_output_tokens,
                 ),
             )
-            self._log_finish_reason("generate_answer", response.candidates)
+            self._remember_answer_metrics(response.candidates, response.usage_metadata)
             self._log_model_version("generate_answer", response.model_version)
             self.last_usage = usage_from_response(response.usage_metadata)
             return response.text
@@ -504,8 +562,11 @@ class GenerationService:
         style_key: str | None = None,
         attachments: list[ResolvedAttachment] | None = None,
         web: bool = False,
+        clarify_mode: str = ClarifyMode.OFF,
     ) -> Iterator[str]:
         self.last_usage = TokenUsage()
+        self.last_finish_reason = None
+        self.last_cached_tokens = 0
         prompt = (ANSWER_WEB_PROMPT_TEMPLATE if web else ANSWER_PROMPT_TEMPLATE).format(
             history_text=history_text,
             reference_text=reference_text,
@@ -520,7 +581,7 @@ class GenerationService:
                 config=types.GenerateContentConfig(
                     model_selection_config=self._model_selection_config(),
                     system_instruction=self._build_generation_system_prompt(
-                        language, target_words, style_key, web
+                        language, target_words, style_key, web, clarify_mode
                     ),
                     temperature=self.settings.generation_temperature,
                     # AUTOMATIC — see the comment on generate_answer.
@@ -546,7 +607,7 @@ class GenerationService:
                     last_model_version = chunk.model_version
                 if chunk.text:
                     yield chunk.text
-            self._log_finish_reason("generate_answer_stream", last_candidates)
+            self._remember_answer_metrics(last_candidates, last_usage_metadata)
             self._log_model_version("generate_answer_stream", last_model_version)
             self.last_usage = usage_from_response(last_usage_metadata)
         except Exception as exc:

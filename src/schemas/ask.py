@@ -62,6 +62,16 @@ class Citation(BaseModel):
     # (see pdf-citation-viewer.tsx); a normal PDF/DOCX/TXT still gets the
     # precise in-page highlight via text matching, this field is ignored.
     page: int | None = None
+    # Validity of the cited document (see services/document_validity.py),
+    # copied from chunk metadata. None for documents ingested before these
+    # fields existed. validity_status is the status as of the answer
+    # (an expiry date already passed counts as "expired").
+    document_number: str | None = None
+    issued_date: str | None = None
+    effective_date: str | None = None
+    expired_date: str | None = None
+    validity_status: str | None = None
+    replaced_by: str | None = None
     # "internal" for a chunk of the legal document store, "web" for a web
     # search result (the store had nothing — see AskService._web_search_node).
     # A web citation has no document_id; the FE opens `url` instead and
@@ -156,6 +166,11 @@ class AskIntent(StrEnum):
 
 class AskStatus(StrEnum):
     ANSWERED = "answered"
+    # The model asked ONE short question back instead of answering, because
+    # a missing fact would change the legal conclusion (see
+    # GenerationService ClarifyMode). The next turn is the user's reply and
+    # must be answered — never two clarifications in a row.
+    CLARIFY = "clarify"
     NO_CONTEXT = "no_context"
     # Answered by LawyerAssistantService from live lawyer data (see
     # AskIntent.LAWYER) — AskResponse.lawyers lists the lawyers it named.
@@ -283,3 +298,7 @@ class AskResponse(BaseModel):
     booking: BookingDraft | None = None
     # Pages a staff_data answer points to, see AskLink. Empty otherwise.
     links: list[AskLink] = []
+    # This turn's id — the key of its node_metrics.jsonl rows and log
+    # lines. The backend stores it with the answer so a 👍/👎 can be traced
+    # back to the turn. The stream sends it in the "done" event.
+    request_id: str | None = None

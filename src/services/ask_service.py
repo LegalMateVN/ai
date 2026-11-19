@@ -36,9 +36,11 @@ from src.services.citation_formatter import CitationFormatter
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
 from src.services.embedding_service import EmbeddingService
 from src.services.generation_service import (
+    CLARIFY_MARKER,
     FALLBACK_ANSWER,
     GENERATION_ERROR_ANSWER_TRANSLATIONS,
     NO_CONTEXT_MARKER,
+    ClarifyMode,
     GenerationService,
 )
 from src.services.intent_guard_service import IntentGuardService
@@ -49,6 +51,13 @@ from src.services.staff_assistant_service import StaffAssistantService
 from src.services.staff_data_client import StaffDataClient
 from src.services.node_metrics_service import NodeMetricsRecorder
 from src.services.reranker_service import RerankerService
+from src.services.document_validity import (
+    VALIDITY_METADATA_KEYS,
+    apply_validity_weights,
+    effective_status,
+    today_in_vietnam,
+    validity_lines,
+)
 from src.services.search_query import pick_search_query
 from src.services.web_search_service import WebResult, WebSearchService
 
@@ -293,6 +302,7 @@ class AskService:
         persona: Persona = Persona.CLIENT,
         data_token: str | None = None,
     ) -> AskResponse:
+        request_id = uuid.uuid4().hex
         history_text = self._format_history(history, history_summary)
         # Start embedding early, BEFORE resolving attachments — runs in the
         # background in parallel with intent_guard_node (which runs right
@@ -301,7 +311,7 @@ class AskService:
         self._maybe_start_speculative_embed(question, history_text)
 
         initial_state: RAGState = {
-            "request_id": uuid.uuid4().hex,
+            "request_id": request_id,
             "question": question,
             "history": history,
             "history_summary": history_summary,
@@ -337,10 +347,48 @@ class AskService:
             lawyers=final_state.get("lawyers", []),
             booking=final_state.get("booking"),
             links=final_state.get("links", []),
+            request_id=request_id,
         )
 
     def ask_stream(
         self,
+        question: str,
+        history: list[ChatTurn],
+        target_words: int = 300,
+        max_output_tokens: int = 2048,
+        style_key: str | None = None,
+        attachments: list[AttachmentInput] | None = None,
+        practice_areas: list[PracticeAreaOption] | None = None,
+        history_summary: str | None = None,
+        persona: Persona = Persona.CLIENT,
+        data_token: str | None = None,
+    ) -> Iterator[dict]:
+        """Streaming variant of ask() — see _ask_stream_events for the
+        events. Adds this turn's request_id to the "done" event, whichever
+        branch produced it, so the backend can store it with the answer
+        (looked up later in node_metrics.jsonl from a 👍/👎).
+        """
+        request_id = uuid.uuid4().hex
+        for event in self._ask_stream_events(
+            request_id,
+            question,
+            history,
+            target_words,
+            max_output_tokens,
+            style_key,
+            attachments,
+            practice_areas,
+            history_summary,
+            persona,
+            data_token,
+        ):
+            if event.get("type") == "done":
+                event = {**event, "request_id": request_id}
+            yield event
+
+    def _ask_stream_events(
+        self,
+        request_id: str,
         question: str,
         history: list[ChatTurn],
         target_words: int = 300,
@@ -381,7 +429,7 @@ class AskService:
         self._maybe_start_speculative_embed(question, history_text)
 
         state: RAGState = {
-            "request_id": uuid.uuid4().hex,
+            "request_id": request_id,
             "question": question,
             "history": history,
             "history_summary": history_summary,
@@ -549,9 +597,10 @@ class AskService:
         # it's produced, so it's logged separately here.
         node_name = "generate_web" if web else "generate"
         switch_to_web = False
-        with self._timed_node(state, node_name):
+        with self._timed_node(state, node_name) as metrics:
             self._log_node(node_name)
             language = state.get("language", "Vietnamese")
+            stream_started = time.perf_counter()
 
             full_answer = ""  # the ORIGINAL text the model wrote, markers
             # "[[n]]" included as-is — used to filter citations at the end.
@@ -586,8 +635,18 @@ class AskService:
                 state.get("style_key"),
                 state.get("attachments"),
                 web=web,
+                clarify_mode=self._clarify_mode(state),
             )
+            # True when the answer opened with CLARIFY_MARKER: the rest is
+            # one clarifying question, streamed without the marker.
+            is_clarify = False
             for text_chunk in answer_stream:
+                if "first_chunk_ms" not in metrics:
+                    # Time from the call to the model's first text: almost
+                    # all of it is the model thinking.
+                    metrics["first_chunk_ms"] = (
+                        time.perf_counter() - stream_started
+                    ) * 1000
                 full_answer += text_chunk
                 display_buffer += text_chunk
 
@@ -595,6 +654,11 @@ class AskService:
                     if len(display_buffer) < len(NO_CONTEXT_MARKER):
                         continue
                     checked_marker = True
+                    if display_buffer.lstrip().startswith(CLARIFY_MARKER):
+                        is_clarify = True
+                        display_buffer = display_buffer.lstrip()[
+                            len(CLARIFY_MARKER) :
+                        ].lstrip()
                     if display_buffer.startswith(NO_CONTEXT_MARKER):
                         is_no_context = True
                         if not web and self.web_search.enabled:
@@ -614,6 +678,8 @@ class AskService:
                     if stray_marker_cut:
                         display_buffer = ""
                         continue
+                    # A clarify marker anywhere else never reaches the user.
+                    display_buffer = display_buffer.replace(CLARIFY_MARKER, "")
                     marker_idx = display_buffer.find(NO_CONTEXT_MARKER)
                     if marker_idx != -1:
                         safe_part = display_buffer[:marker_idx].rstrip()
@@ -636,13 +702,21 @@ class AskService:
                     yield {"type": "chunk", "text": display_buffer}
                     display_buffer = ""
 
+            if not switch_to_web:
+                # The stream was read to the end, so usage and
+                # finish_reason are final (a closed stream has neither).
+                metrics.update(self._generation_metrics())
             if switch_to_web:
                 state["token_usage"] = (
                     state.get("token_usage", TokenUsage()) + self.generator.last_usage
                 )
             else:
                 yield from self._finish_streamed_answer(
-                    state, full_answer, display_buffer, stray_marker_cut
+                    state,
+                    full_answer,
+                    display_buffer.replace(CLARIFY_MARKER, ""),
+                    stray_marker_cut,
+                    is_clarify,
                 )
         if switch_to_web:
             yield from self._stream_web_path(state)
@@ -653,6 +727,7 @@ class AskService:
         full_answer: str,
         display_buffer: str,
         stray_marker_cut: bool,
+        is_clarify: bool = False,
     ) -> Iterator[dict]:
         # Flush whatever's left in the buffer (case: an answer shorter
         # than len(NO_CONTEXT_MARKER) that never went through the
@@ -672,6 +747,9 @@ class AskService:
             used_citations: list[Citation] = []
         elif self._is_generation_error(full_answer):
             status = AskStatus.ERROR.value
+            used_citations = []
+        elif is_clarify and self._clarify_mode(state) == ClarifyMode.ALLOW:
+            status = AskStatus.CLARIFY.value
             used_citations = []
         else:
             status = AskStatus.ANSWERED.value
@@ -911,11 +989,19 @@ class AskService:
             # exactly retrieval_top_k before it goes into the prompt — the
             # prompt's context size stays the same whether rerank is on or
             # off.
+            # Either way a few more than retrieval_top_k are fetched, so the
+            # validity down-weighting below (expired documents rank lower)
+            # can let an in-force document ranked just below take an
+            # expired one's place; the list is cut back to exactly
+            # retrieval_top_k after it.
             rerank_enabled = self.settings.rerank_enabled
             pool_size = (
                 self.settings.rerank_candidate_pool_size
                 if rerank_enabled
-                else self.settings.retrieval_top_k
+                else max(
+                    self.settings.retrieval_candidate_pool_size,
+                    self.settings.retrieval_top_k,
+                )
             )
 
             search_started = time.perf_counter()
@@ -936,7 +1022,7 @@ class AskService:
             rerank_elapsed_ms = 0.0
             if rerank_enabled:
                 rerank_started = time.perf_counter()
-                hits = self.reranker.rerank(retrieval_query, hits)
+                hits = self.reranker.rerank(retrieval_query, hits, top_n=len(hits))
                 rerank_elapsed_ms = (time.perf_counter() - rerank_started) * 1000
                 self.metrics.record(request_id, "retrieve.rerank", rerank_elapsed_ms)
 
@@ -950,6 +1036,13 @@ class AskService:
                     hits = [
                         (doc, score) for doc, score in hits if score >= min_score
                     ]
+
+            # After the relevance threshold (which uses the raw score), so
+            # the down-weighting only reorders and never filters an
+            # expired document out.
+            hits = apply_validity_weights(
+                hits, self.settings.retrieval_expired_score_factor
+            )[: self.settings.retrieval_top_k]
 
             print(
                 f"[latency] hybrid_search={search_elapsed_ms:.0f}ms "
@@ -987,7 +1080,7 @@ class AskService:
 
     def _generate(self, state: RAGState, web: bool) -> dict:
         node_name = "generate_web" if web else "generate"
-        with self._timed_node(state, node_name):
+        with self._timed_node(state, node_name) as metrics:
             self._log_node(node_name)
             answer = self.generator.generate_answer(
                 self._question_for_answer(state, web),
@@ -999,7 +1092,9 @@ class AskService:
                 state.get("style_key"),
                 state.get("attachments"),
                 web=web,
+                clarify_mode=self._clarify_mode(state),
             )
+            metrics.update(self._generation_metrics())
             usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
 
             # Even when retrieval found documents above the RRF threshold,
@@ -1021,6 +1116,20 @@ class AskService:
                 }
 
             answer = self._strip_stray_no_context_marker(answer)
+
+            clarify_question = self._extract_clarify_question(answer)
+            if clarify_question is not None:
+                if self._clarify_mode(state) == ClarifyMode.ALLOW:
+                    return {
+                        "answer": clarify_question,
+                        "citations": [],
+                        "status": AskStatus.CLARIFY.value,
+                        "token_usage": usage,
+                    }
+                # Not allowed this turn (right after a clarification): the
+                # marker never reaches the user, the text counts as an answer.
+                answer = clarify_question
+            answer = answer.replace(CLARIFY_MARKER, "")
 
             if self._is_generation_error(answer):
                 return {
@@ -1202,6 +1311,14 @@ class AskService:
         points back to (retrieval_query_vi) is added so the answer covers
         that question instead of the request itself."""
         question = state["question"]
+        if self._clarify_mode(state) == ClarifyMode.ANSWER_NOW:
+            # The user is answering our clarifying question: point the
+            # answer at the legal question it completes.
+            target = (state.get("retrieval_query_vi") or "").strip()
+            note = "(Đây là câu người dùng trả lời câu hỏi làm rõ của bạn ở lượt trước"
+            if target and target != (state.get("question_vi") or question).strip():
+                note += f". Câu hỏi pháp lý cần trả lời: {target}"
+            return f"{question}\n{note})"
         if not (web and state.get("wants_web_search")):
             return question
         target = (state.get("retrieval_query_vi") or "").strip()
@@ -1448,11 +1565,30 @@ class AskService:
         correct.
         """
         start = time.perf_counter()
+        # Extra fields the node body may fill in (see
+        # _generation_metrics), written on the same metrics row.
+        extra: dict = {}
         try:
-            yield
+            yield extra
         finally:
             duration_ms = (time.perf_counter() - start) * 1000
-            self.metrics.record(state.get("request_id", ""), name, duration_ms)
+            self.metrics.record(state.get("request_id", ""), name, duration_ms, **extra)
+
+    def _generation_metrics(self) -> dict:
+        """Token counts and finish_reason of the answer call that just
+        finished, for the generate/generate_web metrics row. Thinking
+        tokens show how much of the wait is the model thinking, and
+        cached_tokens whether Gemini's implicit cache hits the system
+        prompt.
+        """
+        usage = self.generator.last_usage
+        return {
+            "prompt_tokens": usage.prompt_tokens,
+            "cached_tokens": getattr(self.generator, "last_cached_tokens", 0),
+            "thinking_tokens": usage.thinking_tokens,
+            "answer_tokens": usage.answer_tokens,
+            "finish_reason": getattr(self.generator, "last_finish_reason", None),
+        }
 
     def _format_history(
         self, history: list[ChatTurn], summary: str | None = None
@@ -1785,6 +1921,33 @@ class AskService:
         # the documents only cover one part).
         return " ".join(answer.strip().split()) == sentinel
 
+    def _clarify_mode(self, state: RAGState) -> str:
+        """ALLOW unless the feature is off or the last answer in history
+        was already a clarifying question — then ANSWER_NOW, so the user is
+        never asked twice in a row (the next turn must answer, stating its
+        assumptions)."""
+        if not self.settings.clarify_enabled:
+            return ClarifyMode.OFF
+        last = next(
+            (
+                turn
+                for turn in reversed(state.get("history", []))
+                if turn.role == ChatRole.ASSISTANT
+            ),
+            None,
+        )
+        if last is not None and last.status == AskStatus.CLARIFY.value:
+            return ClarifyMode.ANSWER_NOW
+        return ClarifyMode.ALLOW
+
+    def _extract_clarify_question(self, answer: str) -> str | None:
+        """The question after CLARIFY_MARKER when the answer opens with it,
+        else None."""
+        stripped = answer.strip()
+        if not stripped.startswith(CLARIFY_MARKER):
+            return None
+        return stripped[len(CLARIFY_MARKER) :].strip()
+
     def _extract_no_context_text(self, answer: str) -> str | None:
         """None if answer isn't the "no relevant data" case, otherwise
         returns the content after NO_CONTEXT_MARKER (already translated
@@ -2008,15 +2171,22 @@ class AskService:
     ) -> tuple[str, list[Citation]]:
         reference_blocks: list[str] = []
         citations: list[Citation] = []
+        today = today_in_vietnam()
 
         for index, (source, score) in enumerate(hits, start=1):
             content = source["content"]
             metadata = source["metadata"]
             label = self.citation_formatter.format_label(metadata)
+            # Số hiệu / ngày hiệu lực / tình trạng hiệu lực, when the admin
+            # entered them — see document_validity.py and system.md rule 3a.
+            validity = "".join(
+                f"{line}\n" for line in validity_lines(metadata, today)
+            )
 
             reference_blocks.append(
                 f"--- TÀI LIỆU {index} (điểm: {score:.4f}) ---\n"
                 f"Nguồn: {label}\n"
+                f"{validity}"
                 f"Nội dung: {content}\n"
             )
 
@@ -2033,6 +2203,16 @@ class AskService:
                     document_id=metadata.get("document_id"),
                     score=score,
                     page=metadata.get("page"),
+                    document_number=metadata.get("document_number"),
+                    issued_date=metadata.get("issued_date"),
+                    effective_date=metadata.get("effective_date"),
+                    expired_date=metadata.get("expired_date"),
+                    validity_status=(
+                        effective_status(metadata, today)
+                        if any(metadata.get(key) for key in VALIDITY_METADATA_KEYS)
+                        else None
+                    ),
+                    replaced_by=metadata.get("replaced_by"),
                 )
             )
 

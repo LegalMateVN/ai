@@ -78,20 +78,26 @@ class PostgresChunkStore:
 
         return deleted_count
 
-    def update_document_title_by_document_id(
-        self, document_id: int, document_title: str
+    def update_document_metadata_by_document_id(
+        self, document_id: int, fields: dict[str, Any]
     ) -> int:
+        """Merges `fields` into the metadata of every chunk of the document
+        (jsonb `||`: listed keys are overwritten, a None value is stored as
+        JSON null, other keys are kept)."""
+        if not fields:
+            return 0
+
         conn = self._get_connection()
         cur = conn.cursor()
 
         cur.execute(
             """
             UPDATE document_chunks
-            SET metadata = jsonb_set(metadata, '{document_title}', to_jsonb(%s::text), true),
+            SET metadata = metadata || %s::jsonb,
                 updated_at = now()
             WHERE document_id = %s;
             """,
-            (document_title, document_id),
+            (json.dumps(fields, ensure_ascii=False), document_id),
         )
         updated_count = cur.rowcount
 
