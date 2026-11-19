@@ -327,8 +327,15 @@ retrieve -> fallback -> END   (no chunks found)
    `prepare_booking`. A client never sees the `MY_DATA` label, and a
    question without a data token can't reach this node.
 7. **`reformat`** handles "restate/shorten/translate the previous answer"
-   without a new retrieval pass, reusing the last real assistant answer
-   from `history`.
+   without a new retrieval pass, reusing a real assistant answer from
+   `history` — any kind (a greeting or a refusal too), the latest by
+   default; the guard's `reformat_answer` picks an older one ("dịch câu
+   trả lời đầu tiên"). Greetings, refusals and "no data" replies for a
+   lawyer add `prompts/responses/audience_lawyer.md`, so a lawyer is never
+   told to find a lawyer. A lawyer's `LAWYER` and `GUIDE` questions get the same care:
+   `lawyer_assistant/asker_lawyer.md` (themselves left out of the search,
+   read from the backend's `/assistant-data/lawyer/me`) and
+   `platform_guide/asker_lawyer.md` (only the lawyer part of the guide).
 
 ### Conversation memory
 

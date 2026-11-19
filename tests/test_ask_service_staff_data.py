@@ -94,23 +94,43 @@ def test_no_data_tools_without_a_token_or_for_a_client(dummy_settings_env, monke
         assert response.links == []
 
 
-def test_a_lawyer_asking_about_other_lawyers_gets_no_booking_tool(
+def test_a_lawyer_asking_about_other_lawyers_is_known_to_the_lookup(
     dummy_settings_env, monkeypatch
 ):
+    """Who asks comes from /assistant-data/lawyer/me with the data token:
+    the lookup then drops the booking tool and leaves them out. A client
+    gets none of it; a failed /me still marks the asker as a lawyer."""
+    from src.services import ask_service as ask_module
+    from src.services.lawyer_assistant_service import AskingLawyer, LawyerAnswer
+
     service, _, _ = _service(monkeypatch, intent=AskIntent.LAWYER)
-    flags = []
+    askers = []
 
-    def _lawyer_answer(*args, allow_booking=True, **kwargs):
-        flags.append(allow_booking)
-        from src.services.lawyer_assistant_service import LawyerAnswer
-
+    def _lawyer_answer(*args, asker=None, **kwargs):
+        askers.append(asker)
         return LawyerAnswer(
             answer="LS. A", lawyers=[], status="lawyer_info", token_usage=TokenUsage()
         )
 
+    class _Me:
+        def __init__(self, token):
+            self.token = token
+
+        def get(self, path):
+            assert path == "/me"
+            if self.token == "broken":
+                raise RuntimeError("backend down")
+            return {"name": "Nguyễn Minh Tuấn", "slug": "tuan"}
+
     monkeypatch.setattr(service.lawyer_assistant, "answer", _lawyer_answer)
+    monkeypatch.setattr(ask_module, "StaffDataClient", _Me)
 
     service.ask("luật sư đất đai nào giỏi", [], persona=Persona.LAWYER, data_token="t")
+    service.ask("luật sư đất đai nào giỏi", [], persona=Persona.LAWYER, data_token="broken")
     service.ask("luật sư đất đai nào giỏi", [])
 
-    assert flags == [False, True]
+    assert askers == [
+        AskingLawyer(name="Nguyễn Minh Tuấn", slug="tuan"),
+        AskingLawyer(name=None, slug=None),
+        None,
+    ]
