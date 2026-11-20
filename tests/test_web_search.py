@@ -95,7 +95,9 @@ def _service(monkeypatch, web_results, generated):
     service = AskService()
     calls: list[dict] = []
 
-    def _fake_classify(question, history_text="", attachments=None, practice_areas=None):
+    def _fake_classify(
+        question, history_text="", attachments=None, practice_areas=None, persona=None
+    ):
         return IntentClassification(
             intent=AskIntent.LEGAL,
             is_reformat_only=False,
@@ -203,7 +205,9 @@ def test_graph_path_reaches_generate_web(web_env, monkeypatch):
 
 
 def _classify_as(monkeypatch, service, **fields):
-    def _fake_classify(question, history_text="", attachments=None, practice_areas=None):
+    def _fake_classify(
+        question, history_text="", attachments=None, practice_areas=None, persona=None
+    ):
         base = dict(
             intent=AskIntent.LEGAL,
             is_reformat_only=False,

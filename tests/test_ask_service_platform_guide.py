@@ -21,7 +21,7 @@ def _service(monkeypatch) -> AskService:
     monkeypatch.setattr(
         service.guard,
         "classify",
-        lambda question, history_text="", attachments=None, practice_areas=None: (
+        lambda question, history_text="", attachments=None, practice_areas=None, persona=None: (
             IntentClassification(
                 intent=AskIntent.GUIDE,
                 is_reformat_only=False,

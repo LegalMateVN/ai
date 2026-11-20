@@ -110,6 +110,23 @@ class ChatTurn(BaseModel):
     status: str | None = None
 
 
+class Persona(StrEnum):
+    # Who is asking, as the backend knows from the account (never from the
+    # question): a client gets the legal assistant only; a lawyer also gets
+    # tools over their own data (fe-be staff-ai-assistant.md).
+    CLIENT = "client"
+    LAWYER = "lawyer"
+    ADMIN = "admin"
+
+
+class AskLink(BaseModel):
+    # A portal page a staff_data answer points to ("Xem chi tiết"), as a
+    # path of fe-be's web portal (e.g. "/lawyer/earnings"); the backend
+    # only keeps portal paths, the app maps them to its screens.
+    label: str
+    href: str
+
+
 class PracticeAreaOption(BaseModel):
     # One of the backend's PracticeAreas rows (fe-be
     # phase2-data-model.md §3.1). NestJS sends the whole list with every
@@ -132,6 +149,11 @@ class AskIntent(StrEnum):
     # become a lawyer...) — answered by PlatformGuideService from the
     # hand-written guide, not the legal corpus.
     GUIDE = "GUIDE"
+    # A lawyer (later an admin) asking about their own data on the platform
+    # — schedule, clients, earnings... (fe-be staff-ai-assistant.md). Only
+    # offered to the guard when AskRequest.persona isn't "client"; answered
+    # by StaffAssistantService from the backend's /assistant-data routes.
+    MY_DATA = "MY_DATA"
     UNSAFE = "UNSAFE"
     OUT_OF_SCOPE = "OUT_OF_SCOPE"
     PROMPT_INJECTION = "PROMPT_INJECTION"
@@ -155,6 +177,9 @@ class AskStatus(StrEnum):
     LAWYER_INFO = "lawyer_info"
     # Answered by PlatformGuideService (see AskIntent.GUIDE).
     GUIDE = "guide"
+    # Answered by StaffAssistantService from the asker's own data (see
+    # AskIntent.MY_DATA) — AskResponse.links lists the pages it points to.
+    STAFF_DATA = "staff_data"
     UNSAFE = "unsafe"
     OUT_OF_SCOPE = "out_of_scope"
     PROMPT_INJECTION = "prompt_injection"
@@ -221,6 +246,14 @@ class AskRequest(BaseModel):
     # PracticeAreaOption). Empty = no tagging, practice_area always comes
     # back None (an older caller that doesn't send this field).
     practice_areas: list[PracticeAreaOption] = []
+    # See Persona. "client" (the default) is also what an older caller that
+    # doesn't send it gets.
+    persona: Persona = Persona.CLIENT
+    # Signed by the backend for this account and this question, good for 5
+    # minutes and only on its /assistant-data routes — how
+    # StaffAssistantService reads the asker's data. Never the user's login
+    # token. None for a client.
+    data_token: str | None = Field(default=None, repr=False)
 
 
 class BookingDraft(BaseModel):
@@ -263,6 +296,8 @@ class AskResponse(BaseModel):
     # The booking a lawyer_info answer pre-filled, if the user asked to book
     # — see BookingDraft. None for every other answer.
     booking: BookingDraft | None = None
+    # Pages a staff_data answer points to, see AskLink. Empty otherwise.
+    links: list[AskLink] = []
     # This turn's id — the key of its node_metrics.jsonl rows and log
     # lines. The backend stores it with the answer so a 👍/👎 can be traced
     # back to the turn. The stream sends it in the "done" event.
