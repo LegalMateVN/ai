@@ -88,12 +88,23 @@ GREETING_ANSWER = load_prompt("messages/greeting_answer.md")
 # A language file may hold several variants separated by a "---" line; the
 # keyword-blocked branch picks one at random so a repeated attempt doesn't
 # get the exact same sentence (it still never calls an LLM).
-SECURITY_ANSWER_VARIANTS: dict[str, list[str]] = {
-    lang: [part.strip() for part in text.split("\n---\n") if part.strip()]
-    for lang, text in load_prompt_dir("messages/security_answer_translations").items()
-}
+def _load_variants(relative_dir: str) -> dict[str, list[str]]:
+    return {
+        lang: [part.strip() for part in text.split("\n---\n") if part.strip()]
+        for lang, text in load_prompt_dir(relative_dir).items()
+    }
+
+
+SECURITY_ANSWER_VARIANTS = _load_variants("messages/security_answer_translations")
 SECURITY_ANSWER = SECURITY_ANSWER_VARIANTS["vi"][0]
-SECURITY_ANSWER_EN_VARIANTS = SECURITY_ANSWER_VARIANTS["en"]
+# The same pre-written replies for staff (fe-be staff-ai-assistant.md): a
+# lawyer or an admin isn't called "bạn" nor sent off to find a lawyer, and
+# is told what the assistant does for them. Vietnamese and English only;
+# any other language gets the English ones.
+STAFF_SECURITY_ANSWER_VARIANTS: dict[str, dict[str, list[str]]] = {
+    Persona.LAWYER.value: _load_variants("messages/security_answer_lawyer"),
+    Persona.ADMIN.value: _load_variants("messages/security_answer_admin"),
+}
 
 # Happens exactly when Gemini errors/runs out of quota (guard fails closed),
 # so we can't call Gemini again to translate this message (it would just
@@ -495,7 +506,12 @@ class AskService:
                 # exists — same placeholder idea as reading attachments.
                 yield {"type": "status", "text": "Đang tìm luật sư..."}
             if intent_route == "du_lieu_cua_toi":
-                yield {"type": "status", "text": "Đang xem dữ liệu của bạn..."}
+                yield {
+                    "type": "status",
+                    "text": "Đang xem số liệu nền tảng..."
+                    if state.get("persona") == Persona.ADMIN.value
+                    else "Đang xem dữ liệu của bạn...",
+                }
             plan = self._composed_reply_plan(state, intent_route)
             if plan is not None:
                 yield from self._stream_composed_reply(state, intent_route, *plan)
@@ -1424,8 +1440,10 @@ class AskService:
                 state.get("max_output_tokens", 2048),
                 # Only clients book; a lawyer asking about other lawyers
                 # gets the directory without the booking tool, as a
-                # colleague, and without themselves in it.
+                # colleague, and without themselves in it; an admin gets it
+                # without the booking tool, as the platform's operator.
                 asker=self._asking_lawyer(state),
+                persona=state.get("persona") or Persona.CLIENT.value,
             )
             return {
                 "answer": result.answer,
@@ -1442,7 +1460,7 @@ class AskService:
         lawyer, their name and slug from /assistant-data/lawyer/me (read
         with the question's data token) — empty when that fails, which
         still keeps the booking tool away and the colleague tone."""
-        if state.get("persona", Persona.CLIENT.value) == Persona.CLIENT.value:
+        if state.get("persona", Persona.CLIENT.value) != Persona.LAWYER.value:
             return None
         token = state.get("data_token")
         if token:
@@ -1455,13 +1473,15 @@ class AskService:
 
     def _staff_data_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "staff_data"):
-            self._log_node("staff_data", f"persona={state.get('persona')}")
+            persona = state.get("persona") or Persona.LAWYER.value
+            self._log_node("staff_data", f"persona={persona}")
             result = self.staff_assistant.answer(
                 state["question"],
                 state.get("history_text", ""),
                 state.get("language") or "Vietnamese",
                 state.get("max_output_tokens", 2048),
-                StaffDataClient(state["data_token"] or ""),
+                StaffDataClient(state["data_token"] or "", persona=persona),
+                persona=persona,
             )
             return {
                 "answer": result.answer,
@@ -1520,7 +1540,10 @@ class AskService:
         # translations, then one of its variants at random so a repeated
         # attempt doesn't get the exact same sentence.
         detected = detect_language_offline(state.get("question", ""))
-        variants = SECURITY_ANSWER_VARIANTS.get(detected, SECURITY_ANSWER_EN_VARIANTS)
+        by_language = STAFF_SECURITY_ANSWER_VARIANTS.get(
+            state.get("persona") or Persona.CLIENT.value, SECURITY_ANSWER_VARIANTS
+        )
+        variants = by_language.get(detected, by_language["en"])
         return {
             "answer": random.choice(variants),
             "citations": [],
@@ -1573,9 +1596,10 @@ class AskService:
             return "huong_dan"
 
         if intent_status == AskIntent.MY_DATA.value:
-            # Only a lawyer's question carries a data token; the guard is
-            # never offered MY_DATA for a client, but a client's question
-            # must not reach the data tools even if it said so.
+            # Only a lawyer's or an admin's question carries a data token;
+            # the guard is never offered MY_DATA for a client, but a
+            # client's question must not reach the data tools even if it
+            # said so.
             if state.get("persona") != Persona.CLIENT.value and state.get(
                 "data_token"
             ):
