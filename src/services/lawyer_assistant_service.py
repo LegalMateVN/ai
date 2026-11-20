@@ -34,7 +34,14 @@ class AskingLawyer(NamedTuple):
     name: str | None
     slug: str | None
 
-USER_PROMPT_TEMPLATE = """[LỊCH SỬ HỘI THOẠI]
+# The current time goes in the user turn, not the system prompt: the
+# system prompt stays byte-for-byte the same across requests so Gemini's
+# implicit cache can reuse it (a timestamp near its top changed the prefix
+# every minute).
+USER_PROMPT_TEMPLATE = """[BÂY GIỜ LÀ]
+{now}
+
+[LỊCH SỬ HỘI THOẠI]
 {history_text}
 
 [CÂU HỎI HIỆN TẠI]
@@ -242,7 +249,6 @@ class LawyerAssistantService:
         if asker is not None or persona == "admin":
             allow_booking = False
         system_instruction = SYSTEM_PROMPT_TEMPLATE.format(
-            now=_vietnam_now_text(now or datetime.now(timezone.utc)),
             language=language,
             practice_areas_text="\n".join(
                 f"- {area.slug}: {area.name}" for area in practice_areas
@@ -275,6 +281,7 @@ class LawyerAssistantService:
                 parts=[
                     types.Part.from_text(
                         text=USER_PROMPT_TEMPLATE.format(
+                            now=_vietnam_now_text(now or datetime.now(timezone.utc)),
                             history_text=history_text.strip() or "(không có)",
                             question=question,
                         )
