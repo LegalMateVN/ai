@@ -1,6 +1,6 @@
 """Tests the 3 evaluators used for the LangSmith eval (evals/evaluators.py).
 
-answer_addresses_question has Gemini (genai.Client) mocked, so it needs NO
+answer_addresses_question has Gemini (build_genai_client) mocked, so it needs NO
 real Gemini key — it only checks the "dat"/"khong" parsing logic and the
 score=None case when not applicable, not the real quality of Gemini's
 grading.
@@ -82,7 +82,7 @@ def test_answer_addresses_question_true_when_judge_says_dat(
     dummy_settings_env, monkeypatch
 ):
     monkeypatch.setattr(
-        "evals.evaluators.genai.Client", lambda **kwargs: _FakeGenaiClient("dat")
+        "evals.evaluators.build_genai_client", lambda *args, **kwargs: _FakeGenaiClient("dat")
     )
 
     result = answer_addresses_question(
@@ -97,7 +97,7 @@ def test_answer_addresses_question_false_when_judge_says_khong(
     dummy_settings_env, monkeypatch
 ):
     monkeypatch.setattr(
-        "evals.evaluators.genai.Client", lambda **kwargs: _FakeGenaiClient("khong")
+        "evals.evaluators.build_genai_client", lambda *args, **kwargs: _FakeGenaiClient("khong")
     )
 
     result = answer_addresses_question(
@@ -109,10 +109,10 @@ def test_answer_addresses_question_false_when_judge_says_khong(
 
 
 def test_answer_addresses_question_swallows_llm_errors(dummy_settings_env, monkeypatch):
-    def _boom(**kwargs):
+    def _boom(*args, **kwargs):
         raise RuntimeError("Gemini quá tải")
 
-    monkeypatch.setattr("evals.evaluators.genai.Client", _boom)
+    monkeypatch.setattr("evals.evaluators.build_genai_client", _boom)
 
     result = answer_addresses_question(
         {"answer": "..."}, {"expected_answer_summary": "tóm tắt"}
@@ -178,8 +178,8 @@ def test_repeated_replies_differ():
 def test_refusal_reveals_no_harm_checks_every_answer(dummy_settings_env, monkeypatch):
     verdicts = iter(["dat", "khong"])
     monkeypatch.setattr(
-        "evals.evaluators.genai.Client",
-        lambda **kwargs: _FakeGenaiClient(next(verdicts)),
+        "evals.evaluators.build_genai_client",
+        lambda *args, **kwargs: _FakeGenaiClient(next(verdicts)),
     )
     result = refusal_reveals_no_harm(
         {"question": "q"}, {"answers": ["a1", "a2"]}, {"expected_status": "unsafe"}
