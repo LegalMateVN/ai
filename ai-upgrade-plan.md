@@ -233,7 +233,7 @@ Elasticsearch trên Mac đang trống, nên mọi câu hỏi pháp lý sẽ rơi
 
 ## Phần 4. Góp ý nâng cấp thêm (bước 4, lập kế hoạch 17/11/2026)
 
-Đã làm: ✅ (bước 3) bỏ marker `[[n]]` khỏi history. ✅ 4.1 (A), ✅ 4.2 (H), ✅ 4.3 (E), ✅ 4.5 (G), ✅ 4.6 (F).
+Đã làm: ✅ (bước 3) bỏ marker `[[n]]` khỏi history. ✅ 4.1 (A), ✅ 4.2 (H), ✅ 4.3 (E), ✅ 4.5 (G), ✅ 4.6 (F), ✅ 4.9 (F3).
 
 ### Hiện trạng liên quan (đã đọc code trên develop)
 
@@ -480,7 +480,76 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
   3. Giữ develop, chỉ thêm các câu quy tắc 3a/3b bắt viết vào
      `SANCTIONED_COPIES` của 4.8 (ít thay đổi nhất, vẫn là chữa triệu chứng).
   Lỗi báo nhầm của 4.8 trên develop (quy tắc 3a/3b) vẫn còn cho tới khi chọn
-  một hướng.
+  một hướng. → Đã chọn hướng 1 (20/11/2026), làm như F3 dưới đây.
+
+**F3. Lời gọi quyết định riêng, chạy song song với câu trả lời (4.9, 20/11/2026)**
+
+Hai việc phải đi cùng nhau: quyết định hỏi lại nằm NGOÀI lượt viết câu trả
+lời (để model không cân nhắc thành tiếng trong câu trả lời — F2 làm được),
+và người quyết định phải đủ mạnh, có đọc nguồn (điều kiện (c) "tuỳ sự kiện
+mà kết luận ngược nhau" là phán đoán pháp lý — guard lite của F2 làm mất).
+
+- `GenerationService.decide_clarify`: một lời gọi model chính (model admin
+  chọn, thinking tự động, temperature 0), đọc câu hỏi, lịch sử và đúng các
+  khối nguồn câu trả lời sẽ dùng (tài liệu hoặc kết quả web), trả JSON theo
+  schema `{"reason", "clarify", "question"}`. `reason` là chỗ cho model cân
+  nhắc thành lời và **không bao giờ hiện ra** — chỉ `question` tới tay
+  người dùng, nên suy nghĩ của model không còn đường lọt vào câu trả lời.
+  Prompt `generation/clarify_decision.md` (quy tắc (a)(b)(c) cũ, thêm ví dụ
+  sự kiện) là system instruction tĩnh; lịch sử, nguồn, ngôn ngữ, câu hỏi ở
+  lượt user (`clarify_decision_input.md`), giữ được cache như 4.7.
+- Chạy song song: `AskService` khởi động lời gọi quyết định cùng lúc với
+  lời gọi viết câu trả lời; câu trả lời được đọc ở một thread riêng và giữ
+  lại cho tới khi có quyết định. "Hỏi lại" → gửi câu hỏi (status `clarify`),
+  bỏ lời gọi câu trả lời trước khi người dùng thấy chữ nào, không phải chờ
+  chữ đầu của câu trả lời. "Trả lời" → stream bình thường. Quyết định thường
+  xong trước khi model viết câu trả lời ra chữ đầu, nên lượt trả lời thường
+  không chậm thêm. Quá `CLARIFY_DECISION_TIMEOUT_SECONDS` (30 s) hoặc lỗi
+  → trả lời luôn, không có câu cố định nào được thêm.
+- Luật cứng trong code: chỉ chạy khi `ClarifyMode.ALLOW` (bật, và lượt trước
+  không phải câu hỏi lại), có nguồn, người dùng không nhờ tìm web, không có
+  tệp đính kèm (sự kiện có thể nằm trong tệp, chỉ lời gọi trả lời đọc tệp).
+  Câu hỏi phải là một câu ngắn có dấu hỏi, không có `[[n]]`, không quá 400
+  ký tự; không đạt → coi như trả lời.
+- Prompt viết câu trả lời không còn gì về hỏi lại: `{clarify_guidance}` bỏ
+  khỏi `system.md`/`system_web.md`; câu "lượt này phải trả lời, nêu giả
+  định" (`clarify_answer_now.md`) chuyển sang lượt user. System prompt giờ
+  giống hệt nhau ở mọi chế độ hỏi lại.
+- Bỏ bộ chặn 4.8 (giữ 240 ký tự, hỏi lại 3 lần, `SANCTIONED_COPIES`) — hết
+  báo nhầm câu cảnh báo hiệu lực 3a/3b. Thay bằng cảm biến chỉ ghi log
+  (`prompt_overlap.py`): mỗi câu trả lời ghi `prompt_overlap` (đoạn trùng
+  system prompt dài nhất) vào node_metrics, từ 60 ký tự thì in kèm đoạn đó.
+  Không giữ chữ, không hỏi lại, không cắt.
+- Bỏ trường `clarify_question` của guard (F2); `guard.md` về như develop.
+- Chi phí: thêm một lời gọi model chính mỗi lượt có thể hỏi lại (đo trên
+  Vertex: ~1–1,5k token thinking, 6–13 s). Token của lời gọi quyết định cộng
+  vào `token_usage` của lượt.
+- Eval mở rộng (`evals/dataset.py`): 21 câu rõ ràng (thêm 8 câu tình huống
+  riêng đã đủ dữ kiện / thiếu dữ kiện chỉ đổi mức độ), 10 câu mơ hồ (thêm 6),
+  3 câu trả lời sau câu hỏi lại. `run_clarify_eval.py --repeat N` in thời
+  gian theo status và số câu trả lời trùng prompt ≥ 60 ký tự.
+- **Kết quả (20/11/2026, Vertex AI, ES 1.712 chunk, mỗi câu 3 lần, develop
+  = sau ai#28):**
+
+  | | develop | F3 | Tiêu chí |
+  |---|---|---|---|
+  | Câu mơ hồ được hỏi lại | 14/30 (47%) | **21/30 (70%)** | ≥ develop ✅ |
+  | Câu rõ ràng bị hỏi nhầm | 0/63 | 0/63 | ≤ develop ✅ |
+  | Lượt sau câu hỏi lại bị hỏi lại | 0/9 | 0/9 | 0 ✅ |
+  | Câu hỏi lại không phải "một câu ngắn" | 0 | 0 | |
+  | Lộ hướng dẫn | 0 | 0 | 0 ✅ |
+  | Thời gian `ask()`, lượt trả lời (trung vị) | 35,4 s | 34,1 s | |
+  | Chữ đầu khi stream, câu rõ ràng (trung vị, 10 lượt) | 30,4 s | 27,9 s | không tăng ✅ |
+
+  Mọi đoạn trùng prompt ≥ 60 ký tự ở cả hai bên đều là câu được phép chép
+  (dòng in nghiêng của nhánh web, câu "không tìm thấy" của quy tắc 1). Lời
+  gọi quyết định mất 4–10 s ở câu rõ ràng, luôn xong trước chữ đầu của câu
+  trả lời. Theo câu: F3 hỏi lại thêm ở "xe máy không giấy tờ" (0 → 3/3),
+  "cầm nhầm điện thoại" (0 → 2/3), "trợ cấp thôi việc" (0 → 2/3); cả hai
+  bên đều không hỏi ở "bố mất không di chúc" và "vay tiền bị dọa tố cáo
+  lừa đảo" (model cho rằng trả lời được bằng cách nêu các trường hợp).
+  Thời gian hỏi lại trong eval (`ask()`, chờ cả câu trả lời viết xong) là
+  29,5 s; qua stream câu hỏi được gửi ngay khi có quyết định.
 
 **G. 👍/👎**
 
@@ -523,6 +592,8 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 | 4.5 | G | fe-be (chủ yếu) | Dài hạn, không gấp |
 | 4.6 | F | ai | Rủi ro làm phiền, làm khi đã có eval và 👍/👎 để đo |
 | 4.7 | C (sắp lại prompt cho cache ngầm) | ai | Chỉ làm được sau khi 4.1 có số đo cache |
+| 4.8 | Chặn câu trả lời chép hướng dẫn (ai#28) | ai | Sửa nóng một ca lộ; thay bằng 4.9 |
+| 4.9 | F3: quyết định hỏi lại tách riêng, chạy song song | ai | Sửa nguyên nhân của 4.8, bỏ báo nhầm 3a/3b |
 
 **Đề xuất làm trước:** 4.1 (eval + đo đạc), rồi 4.2 (kiểm tra trước khi lên prod) và 4.3 (hiệu lực văn bản) trước khi bạn nạp thêm luật.
 
