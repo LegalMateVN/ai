@@ -101,7 +101,7 @@ def test_streamed_web_answer_records_first_chunk_and_tokens(dummy_settings_env, 
     monkeypatch.setattr(
         service.guard,
         "classify",
-        lambda question, history_text="", attachments=None, practice_areas=None: IntentClassification(
+        lambda question, history_text="", attachments=None, practice_areas=None, persona=None: IntentClassification(
             intent=AskIntent.LEGAL,
             is_reformat_only=False,
             is_full_history_summary=False,
