@@ -30,3 +30,27 @@ def dummy_settings_env(monkeypatch):
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def no_real_clarify_decision(monkeypatch, request):
+    """The clarify decision (GenerationService.decide_clarify) is a real
+    Gemini call AskService starts on its own whenever a turn may clarify —
+    in tests that stub only the answer model it would go to the network
+    with a fake key. Default: "answer now", instantly. Tests of the
+    decision itself opt out with @pytest.mark.real_clarify_decision.
+    """
+    if request.node.get_closest_marker("real_clarify_decision"):
+        return
+    from src.services.generation_service import ClarifyDecision, GenerationService
+
+    monkeypatch.setattr(
+        GenerationService, "decide_clarify", lambda self, *a, **k: ClarifyDecision()
+    )
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "real_clarify_decision: keep GenerationService.decide_clarify unstubbed",
+    )
