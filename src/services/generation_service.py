@@ -197,9 +197,11 @@ GENERATION_SYSTEM_PROMPT = load_prompt("generation/system.md")
 RESPONSE_SYSTEM_PROMPT = load_prompt("responses/system.md")
 # Who is asking, when it isn't a client (AskRequest.persona): appended to
 # RESPONSE_SYSTEM_PROMPT so greetings, refusals and "no data" replies fit
-# them — a lawyer is never told to go and find a lawyer.
+# them — a lawyer is never told to go and find a lawyer, an admin is talked
+# to as the platform's operator.
 RESPONSE_AUDIENCE: dict[str, str] = {
     "lawyer": "\n\n" + load_prompt("responses/audience_lawyer.md"),
+    "admin": "\n\n" + load_prompt("responses/audience_admin.md"),
 }
 RESPONSE_PROMPT_TEMPLATES: dict[str, str] = {
     kind: load_prompt(f"responses/{kind}.md")
