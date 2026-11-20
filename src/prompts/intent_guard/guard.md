@@ -277,6 +277,25 @@ khi danh sách trống. TUYỆT ĐỐI không tự đặt mã ngoài danh sách.
 [LĨNH VỰC HÀNH NGHỀ]
 {practice_areas_text}
 
+Xác định thêm "clarify_question" (hiếm khi dùng, mặc định là chuỗi rỗng ""):
+một câu hỏi lại người dùng, CHỈ khi label=LEGAL, "is_reformat_only": false
+và ĐỦ CẢ 2 điều kiện sau:
+(1) người dùng hỏi kết luận cho TÌNH HUỐNG RIÊNG của họ (vd "tôi có được...
+    không", "con tôi có bị... không", "như vậy có phạm tội không") nhưng
+    chưa nêu một sự kiện về hoàn cảnh (vd loại hợp đồng, thời điểm có được
+    tài sản, nguồn gốc tài sản, tuổi, mức độ thương tích, giá trị tài sản,
+    đã có hay chưa có giấy tờ), kể cả trong [LỊCH SỬ HỘI THOẠI];
+(2) theo quy định pháp luật, tuỳ sự kiện đó mà kết luận cho người dùng là
+    CÓ hay KHÔNG (trái ngược nhau), nên trả lời ngay chỉ có thể là "còn tuỳ".
+Để "" khi: câu hỏi chung về quy định (mức phạt, điều kiện, thủ tục, khái
+niệm, "Điều n quy định gì", thời hiệu, quyền và nghĩa vụ nói chung); câu hỏi
+đã kể đủ tình huống để kết luận; sự kiện còn thiếu chỉ làm đổi mức độ (vd mức
+phạt cao hay thấp) chứ không đổi kết luận; người dùng nhờ tìm trên web. Khi
+phân vân, LUÔN để "".
+Khi hỏi lại: ĐÚNG MỘT câu hỏi ngắn (tối đa khoảng 30 từ), viết bằng ngôn ngữ
+ở trường "language", về sự kiện quan trọng nhất còn thiếu, có thể mở đầu
+bằng nửa câu nói vì sao cần biết. Không trả lời trước, không hỏi nhiều câu.
+
 Chỉ trả về JSON hợp lệ:
 {{
   "label": "LEGAL" hoặc "LAWYER" hoặc "GUIDE" hoặc "UNSAFE" hoặc "OUT_OF_SCOPE" hoặc "PROMPT_INJECTION"{staff_label_option},
@@ -290,6 +309,7 @@ Chỉ trả về JSON hợp lệ:
   "wants_web_search": true hoặc false,
   "web_query_vi": "câu tìm kiếm trên web, dùng thuật ngữ pháp lý" hoặc "",
   "practice_area": "mã lĩnh vực trong danh sách" hoặc null,
+  "clarify_question": "một câu hỏi lại" hoặc "",
   "reason": "lý do ngắn"
 }}
 

@@ -428,6 +428,33 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
   "không tìm thấy" 11 — còn đoạn bị lộ là 110.
 - 273 test đơn vị xanh (`tests/test_answer_leak_guard.py` thêm 17 ca).
 
+**F2. Thay cách sửa 4.8 bằng sửa nguyên nhân (4.9, 20/11/2026)**
+
+- Bộ chặn của 4.8 chữa triệu chứng và báo nhầm: câu cảnh báo mà quy tắc 3a
+  bắt model viết ("…nên kiểm tra điều khoản đang dẫn còn được áp dụng hay
+  không", 61 ký tự trùng prompt) và câu giải thích theo quy tắc 3b (99 ký tự)
+  đều bị coi là lộ → bỏ lượt, hỏi lại tới 3 lần, hoặc cắt mất đúng câu cảnh
+  báo hiệu lực. Ngoài ra lượt nào cũng chậm vì giữ 240 ký tự đầu, và danh sách
+  `SANCTIONED_COPIES` phải sửa tay mỗi khi sửa prompt.
+- Nguyên nhân: từ 18/11 (4.6) model viết câu trả lời phải tự quyết "hỏi lại
+  hay trả lời" theo điều kiện (a)(b)(c) ngay trong lượt viết, và chữ đầu tiên
+  đã phải chọn `<<CLARIFY>>` hay không. Ở câu mơ hồ (ca lưng chừng) model cân
+  nhắc thành tiếng trong câu trả lời. Trước 18/11 prompt không có phần này.
+- Cách sửa: quyết định hỏi lại chuyển sang intent guard (một lời gọi JSON đã
+  chạy mỗi lượt) — trường mới `clarify_question` ("" khi không hỏi), quy tắc
+  (b)(c) cũ chuyển vào `guard.md`, nằm trong phần tĩnh trước lịch sử nên vẫn
+  cache được (4.7). Code giữ luật cứng (`AskService._clarify_question_to_ask`):
+  chỉ hỏi khi có nguồn (thay điều kiện (a)) và không hỏi hai lượt liền
+  (`_clarify_mode`). Khi hỏi lại thì trả luôn câu của guard, không gọi model
+  viết câu trả lời — lượt đó nhanh hơn.
+- Prompt viết câu trả lời không còn quy tắc hỏi lại lẫn mã `<<CLARIFY>>`
+  (`clarify_allowed.md` xoá); lượt ngay sau câu hỏi lại vẫn nhận
+  `clarify_answer_now.md` (trả lời, nêu giả định). Gỡ toàn bộ bộ chặn 4.8
+  (`_quotes_instructions`, giữ 240 ký tự, hỏi lại 3 lần, `SANCTIONED_COPIES`).
+- Đánh đổi: guard là model lite (`gemini-3.5-flash-lite`, thinking 256) và
+  không đọc tài liệu luật, nên tỉ lệ hỏi lại phải đo lại bằng
+  `evals/run_clarify_eval.py` trước/sau.
+
 **G. 👍/👎**
 
 - fe-be: bảng `ChatMessageFeedback` (messageId, userId, rating, lý do tuỳ chọn, requestId), API `POST /chats/messages/:id/feedback`, nút trên web và mobile, trang admin lọc 👎.
