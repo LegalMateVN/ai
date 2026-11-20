@@ -20,6 +20,9 @@ SYSTEM_PROMPT_TEMPLATE = load_prompt("platform_guide/system.md")
 # Added when a lawyer asks (AskRequest.persona): only their part of the
 # guide, only portal links.
 ASKER_LAWYER_PROMPT = load_prompt("platform_guide/asker_lawyer.md")
+# Added when an admin asks: the admin portal's part, which the client and
+# lawyer guide doesn't have.
+ASKER_ADMIN_PROMPT = load_prompt("platform_guide/asker_admin.md")
 
 # Put in place of every number when fe-be's rules can't be read — the system
 # prompt tells the model not to state a figure there.
@@ -164,6 +167,8 @@ class PlatformGuideService:
         )
         if persona == "lawyer":
             system_instruction += "\n\n" + ASKER_LAWYER_PROMPT
+        elif persona == "admin":
+            system_instruction += "\n\n" + ASKER_ADMIN_PROMPT
         config = types.GenerateContentConfig(
             model_selection_config=self._model_selection_config(),
             system_instruction=system_instruction,

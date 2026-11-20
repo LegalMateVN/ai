@@ -32,9 +32,14 @@ def _service(monkeypatch, intent=AskIntent.MY_DATA):
 
     monkeypatch.setattr(service.guard, "classify", _classify)
     tokens = []
+    # (persona the staff assistant was told, route prefix its client reads)
+    prefixes = []
 
-    def _answer(question, history_text, language, max_output_tokens, data, now=None):
+    def _answer(
+        question, history_text, language, max_output_tokens, data, now=None, persona="lawyer"
+    ):
         tokens.append(data.headers["Authorization"])
+        prefixes.append((persona, data.prefix))
         return StaffAnswer(
             answer="Tháng này bạn nhận 2.700.000đ.",
             status=AskStatus.STAFF_DATA.value,
@@ -43,6 +48,7 @@ def _service(monkeypatch, intent=AskIntent.MY_DATA):
         )
 
     monkeypatch.setattr(service.staff_assistant, "answer", _answer)
+    service.prefixes = prefixes
     return service, personas, tokens
 
 
@@ -134,3 +140,46 @@ def test_a_lawyer_asking_about_other_lawyers_is_known_to_the_lookup(
         AskingLawyer(name=None, slug=None),
         None,
     ]
+
+
+def test_an_admin_reads_the_admin_routes(dummy_settings_env, monkeypatch):
+    service, personas, tokens = _service(monkeypatch)
+
+    events = list(
+        service.ask_stream("hôm nay cần xử lý gì", [], persona=Persona.ADMIN, data_token="adm")
+    )
+
+    assert personas == [Persona.ADMIN]
+    assert tokens == ["Bearer adm"]
+    assert service.prefixes == [("admin", "/assistant-data/admin")]
+    assert events[0] == {"type": "status", "text": "Đang xem số liệu nền tảng..."}
+    assert events[-1]["status"] == "staff_data"
+
+
+def test_an_admin_asking_about_lawyers_gets_no_booking_and_no_lawyer_me(
+    dummy_settings_env, monkeypatch
+):
+    """An admin is not a lawyer: /assistant-data/lawyer/me is never read
+    (their token would be refused there); the lookup is told the persona
+    and drops the booking tool itself."""
+    from src.services import ask_service as ask_module
+    from src.services.lawyer_assistant_service import LawyerAnswer
+
+    service, _, _ = _service(monkeypatch, intent=AskIntent.LAWYER)
+    calls = []
+
+    def _lawyer_answer(*args, asker=None, persona="client", **kwargs):
+        calls.append((asker, persona))
+        return LawyerAnswer(
+            answer="LS. A", lawyers=[], status="lawyer_info", token_usage=TokenUsage()
+        )
+
+    def _no_client(*args, **kwargs):
+        raise AssertionError("no data route is read for an admin's lawyer search")
+
+    monkeypatch.setattr(service.lawyer_assistant, "answer", _lawyer_answer)
+    monkeypatch.setattr(ask_module, "StaffDataClient", _no_client)
+
+    service.ask("luật sư đất đai nào giỏi", [], persona=Persona.ADMIN, data_token="adm")
+
+    assert calls == [(None, "admin")]
