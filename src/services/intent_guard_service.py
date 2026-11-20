@@ -92,6 +92,13 @@ class IntentClassification(NamedTuple):
     # answer qualifies, not only legal ones ("dịch câu chào ban nãy").
     # See AskService._reformat_source_turn.
     reformat_answer: int = 1
+    # One short clarifying question, in the user's language, when intent=
+    # LEGAL (not a reformat, not a web request) and a missing fact about
+    # the user's own situation would flip the legal conclusion; "" otherwise
+    # (most questions). Only a proposal: AskService asks it only when
+    # clarifying is allowed this turn and sources were found — see
+    # AskService._clarify_question_to_ask.
+    clarify_question: str = ""
 
 # This keyword group is kept as a hard LLM-independent blocking layer for a
 # reason: these are questions deliberately targeting the classifier itself
@@ -340,6 +347,13 @@ class IntentGuardService:
                         else None
                     ),
                     reformat_answer=_reformat_answer(data.get("reformat_answer")),
+                    clarify_question=(
+                        str(data.get("clarify_question") or "").strip()
+                        if intent == AskIntent.LEGAL
+                        and not is_reformat_only
+                        and not data.get("wants_web_search", False)
+                        else ""
+                    ),
                 )
 
             except Exception as exc:

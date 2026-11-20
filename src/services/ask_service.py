@@ -36,7 +36,6 @@ from src.services.citation_formatter import CitationFormatter
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
 from src.services.embedding_service import EmbeddingService
 from src.services.generation_service import (
-    CLARIFY_MARKER,
     FALLBACK_ANSWER,
     GENERATION_ERROR_ANSWER_TRANSLATIONS,
     NO_CONTEXT_MARKER,
@@ -190,6 +189,9 @@ class RAGState(TypedDict, total=False):
     # Which earlier answer a single-answer reformat re-presents — see
     # IntentClassification.reformat_answer and _reformat_source_turn.
     reformat_answer: int
+    # The guard's proposed clarifying question ("" for none) — see
+    # IntentClassification.clarify_question and _clarify_question_to_ask.
+    clarify_question: str
     # True when intent_status=OUT_OF_SCOPE and the question is just a
     # greeting/small talk — see IntentClassification.is_greeting and
     # AskService._out_of_scope_fallback_node.
@@ -605,6 +607,21 @@ class AskService:
         # Same idea as the "reformat" branch above: doesn't call
         # _generate_node directly since it needs to yield each chunk as
         # it's produced, so it's logged separately here.
+        clarify_question = self._clarify_question_to_ask(state)
+        if clarify_question is not None:
+            # Asked instead of answering — no answer-model call at all.
+            self._log_node("clarify")
+            yield {"type": "chunk", "text": clarify_question}
+            yield {"type": "citations", "citations": []}
+            yield {
+                "type": "done",
+                "status": AskStatus.CLARIFY.value,
+                "token_usage": state.get("token_usage", TokenUsage()).model_dump(),
+                "language": state.get("language") or "English",
+                "practice_area": state.get("practice_area"),
+            }
+            return
+
         node_name = "generate_web" if web else "generate"
         switch_to_web = False
         with self._timed_node(state, node_name) as metrics:
@@ -647,19 +664,10 @@ class AskService:
                 web=web,
                 clarify_mode=self._clarify_mode(state),
             )
-            # True when the answer opened with CLARIFY_MARKER: the rest is
-            # one clarifying question, streamed without the marker.
-            is_clarify = False
             for text_chunk in answer_stream:
                 if "first_chunk_ms" not in metrics:
-                    # Time from the call to the first text shown: almost
-                    # all of it is the model thinking. Since the leak guard
-                    # (see GenerationService._answer_attempt_stream) holds
-                    # the opening back until it has LEAK_CHECK_CHARS to
-                    # check, this also includes writing those first
-                    # characters — and, on the rare turn where the model
-                    # answered with its own instructions, a whole discarded
-                    # attempt.
+                    # Time from the call to the model's first text: almost
+                    # all of it is the model thinking.
                     metrics["first_chunk_ms"] = (
                         time.perf_counter() - stream_started
                     ) * 1000
@@ -670,11 +678,6 @@ class AskService:
                     if len(display_buffer) < len(NO_CONTEXT_MARKER):
                         continue
                     checked_marker = True
-                    if display_buffer.lstrip().startswith(CLARIFY_MARKER):
-                        is_clarify = True
-                        display_buffer = display_buffer.lstrip()[
-                            len(CLARIFY_MARKER) :
-                        ].lstrip()
                     if display_buffer.startswith(NO_CONTEXT_MARKER):
                         is_no_context = True
                         if not web:
@@ -697,8 +700,6 @@ class AskService:
                     if stray_marker_cut:
                         display_buffer = ""
                         continue
-                    # A clarify marker anywhere else never reaches the user.
-                    display_buffer = display_buffer.replace(CLARIFY_MARKER, "")
                     marker_idx = display_buffer.find(NO_CONTEXT_MARKER)
                     if marker_idx != -1:
                         safe_part = display_buffer[:marker_idx].rstrip()
@@ -733,9 +734,8 @@ class AskService:
                 yield from self._finish_streamed_answer(
                     state,
                     full_answer,
-                    display_buffer.replace(CLARIFY_MARKER, ""),
+                    display_buffer,
                     stray_marker_cut,
-                    is_clarify,
                 )
         if switch_to_web:
             yield from self._stream_web_path(state)
@@ -746,7 +746,6 @@ class AskService:
         full_answer: str,
         display_buffer: str,
         stray_marker_cut: bool,
-        is_clarify: bool = False,
     ) -> Iterator[dict]:
         # Flush whatever's left in the buffer (case: an answer shorter
         # than len(NO_CONTEXT_MARKER) that never went through the
@@ -766,9 +765,6 @@ class AskService:
             used_citations: list[Citation] = []
         elif self._is_generation_error(full_answer):
             status = AskStatus.ERROR.value
-            used_citations = []
-        elif is_clarify and self._clarify_mode(state) == ClarifyMode.ALLOW:
-            status = AskStatus.CLARIFY.value
             used_citations = []
         else:
             status = AskStatus.ANSWERED.value
@@ -931,6 +927,7 @@ class AskService:
                 f"is_reformat_only={classification.is_reformat_only} "
                 f"is_full_history_summary={classification.is_full_history_summary} "
                 f"reformat_answer={classification.reformat_answer} "
+                f"clarify={bool(classification.clarify_question)} "
                 f"is_greeting={classification.is_greeting} "
                 f"wants_web_search={classification.wants_web_search} "
                 f"language={classification.language} "
@@ -942,6 +939,7 @@ class AskService:
                 "is_reformat_only": classification.is_reformat_only,
                 "is_full_history_summary": classification.is_full_history_summary,
                 "reformat_answer": classification.reformat_answer,
+                "clarify_question": classification.clarify_question,
                 "is_greeting": classification.is_greeting,
                 "language": classification.language,
                 "question_vi": classification.question_vi,
@@ -1100,6 +1098,16 @@ class AskService:
         return self._generate(state, web=True)
 
     def _generate(self, state: RAGState, web: bool) -> dict:
+        clarify_question = self._clarify_question_to_ask(state)
+        if clarify_question is not None:
+            # Asked instead of answering — no answer-model call at all.
+            self._log_node("clarify")
+            return {
+                "answer": clarify_question,
+                "citations": [],
+                "status": AskStatus.CLARIFY.value,
+                "token_usage": state.get("token_usage", TokenUsage()),
+            }
         node_name = "generate_web" if web else "generate"
         with self._timed_node(state, node_name) as metrics:
             self._log_node(node_name)
@@ -1137,20 +1145,6 @@ class AskService:
                 }
 
             answer = self._strip_stray_no_context_marker(answer)
-
-            clarify_question = self._extract_clarify_question(answer)
-            if clarify_question is not None:
-                if self._clarify_mode(state) == ClarifyMode.ALLOW:
-                    return {
-                        "answer": clarify_question,
-                        "citations": [],
-                        "status": AskStatus.CLARIFY.value,
-                        "token_usage": usage,
-                    }
-                # Not allowed this turn (right after a clarification): the
-                # marker never reaches the user, the text counts as an answer.
-                answer = clarify_question
-            answer = answer.replace(CLARIFY_MARKER, "")
 
             if self._is_generation_error(answer):
                 return {
@@ -2019,13 +2013,18 @@ class AskService:
             return ClarifyMode.ANSWER_NOW
         return ClarifyMode.ALLOW
 
-    def _extract_clarify_question(self, answer: str) -> str | None:
-        """The question after CLARIFY_MARKER when the answer opens with it,
-        else None."""
-        stripped = answer.strip()
-        if not stripped.startswith(CLARIFY_MARKER):
+    def _clarify_question_to_ask(self, state: RAGState) -> str | None:
+        """The guard's clarifying question, when this turn asks it instead
+        of answering: clarifying is allowed (never two in a row, see
+        _clarify_mode) and sources were found — with nothing to answer
+        from, the turn goes to the web or the "no data" reply instead, and
+        asking for a detail first would only delay that."""
+        question = (state.get("clarify_question") or "").strip()
+        if not question or self._clarify_mode(state) != ClarifyMode.ALLOW:
             return None
-        return stripped[len(CLARIFY_MARKER) :].strip()
+        if not state.get("citations"):
+            return None
+        return question
 
     def _extract_no_context_text(self, answer: str) -> str | None:
         """None if answer isn't the "no relevant data" case, otherwise

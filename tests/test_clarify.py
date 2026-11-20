@@ -1,27 +1,35 @@
-"""Clarifying questions (ai-upgrade-plan.md Phần 4, F): the answer model
-may reply with CLARIFY_MARKER + one short question when a missing fact
-would change the legal conclusion; the turn gets status "clarify", the
-marker never reaches the user, and the turn right after a clarification
-must answer (never two in a row).
+"""Clarifying questions (ai-upgrade-plan.md Phần 4, F and G): the intent
+guard proposes ONE short question (IntentClassification.clarify_question)
+when a missing fact would change the legal conclusion; AskService asks it
+instead of answering — without calling the answer model — when clarifying
+is allowed this turn and sources were found. The turn gets status
+"clarify", and the turn right after a clarification must answer (never two
+in a row). The answer prompt itself says nothing about clarifying.
 
 Uses dummy_settings_env (no real Gemini key); the guard, retrieval and
-the answer stream are stubbed.
+the answer model are stubbed.
 """
+
+import json
 
 from src.schemas.ask import AskIntent, AskStatus, ChatRole, ChatTurn, Citation
 from src.services.ask_service import AskService
 from src.services.chat_history import CLARIFY_LABEL, format_turns
-from src.services.generation_service import (
-    CLARIFY_MARKER,
-    ClarifyMode,
-    GenerationService,
-)
-from src.services.intent_guard_service import IntentClassification
+from src.services.generation_service import ClarifyMode, GenerationService
+from src.services.intent_guard_service import IntentClassification, IntentGuardService
 
 _CITATION = Citation(index=1, text="Điều 1", content="Nội dung", score=1.0)
+_QUESTION = "Bạn ký hợp đồng lao động xác định thời hạn hay không?"
 
 
-def _service(monkeypatch, pieces: list[str], *, retrieval_query="câu hỏi"):
+def _service(
+    monkeypatch,
+    pieces: list[str],
+    *,
+    clarify_question: str = "",
+    retrieval_query="câu hỏi",
+    citations=(_CITATION,),
+):
     service = AskService()
     calls: list[dict] = []
 
@@ -36,6 +44,7 @@ def _service(monkeypatch, pieces: list[str], *, retrieval_query="câu hỏi"):
             language="Vietnamese",
             question_vi=question,
             retrieval_query_vi=retrieval_query,
+            clarify_question=clarify_question,
         )
 
     def _fake_stream(question, history_text, reference_text, *args, **kwargs):
@@ -51,7 +60,10 @@ def _service(monkeypatch, pieces: list[str], *, retrieval_query="câu hỏi"):
     monkeypatch.setattr(
         service,
         "_retrieve_node",
-        lambda state: {"citations": [_CITATION], "reference_text": "TÀI LIỆU 1"},
+        lambda state: {
+            "citations": list(citations),
+            "reference_text": "TÀI LIỆU 1" if citations else "",
+        },
     )
     monkeypatch.setattr(service.generator, "generate_answer_stream", _fake_stream)
     monkeypatch.setattr(service.generator, "generate_answer", _fake_generate)
@@ -64,7 +76,7 @@ def _after_clarify() -> list[ChatTurn]:
         ChatTurn(role=ChatRole.USER, content="Công ty cho tôi nghỉ việc có đúng không?"),
         ChatTurn(
             role=ChatRole.ASSISTANT,
-            content="Bạn ký hợp đồng lao động loại nào?",
+            content=_QUESTION,
             status=AskStatus.CLARIFY.value,
         ),
     ]
@@ -74,40 +86,73 @@ def _text(events: list[dict]) -> str:
     return "".join(e["text"] for e in events if e["type"] == "chunk")
 
 
-def test_stream_clarify_strips_marker_and_sets_status(dummy_settings_env, monkeypatch):
-    # The marker arrives split across chunks, as Gemini may send it.
+def test_stream_asks_the_guards_question_without_the_answer_model(
+    dummy_settings_env, monkeypatch
+):
     service, calls = _service(
-        monkeypatch,
-        ["<<CLAR", "IFY>> Bạn ký hợp đồng lao động ", "xác định thời hạn hay không?"],
+        monkeypatch, ["không được gọi"], clarify_question=_QUESTION
     )
 
     events = list(service.ask_stream("Công ty cho tôi nghỉ việc có đúng không?", []))
 
-    assert calls[0]["clarify_mode"] == ClarifyMode.ALLOW
-    assert _text(events) == "Bạn ký hợp đồng lao động xác định thời hạn hay không?"
-    assert CLARIFY_MARKER not in _text(events)
+    assert calls == []
+    assert _text(events) == _QUESTION
+    assert events[-1]["type"] == "done"
     assert events[-1]["status"] == AskStatus.CLARIFY.value
     citations = next(e for e in events if e["type"] == "citations")
     assert citations["citations"] == []
 
 
-def test_stream_normal_answer_stays_answered(dummy_settings_env, monkeypatch):
-    service, _ = _service(
+def test_non_stream_ask_returns_clarify(dummy_settings_env, monkeypatch):
+    service, calls = _service(
+        monkeypatch, ["không được gọi"], clarify_question="Bạn đã đăng ký kết hôn chưa?"
+    )
+
+    response = service.ask("Chia tài sản khi chia tay thế nào?", [])
+
+    assert calls == []
+    assert response.status == AskStatus.CLARIFY
+    assert response.answer == "Bạn đã đăng ký kết hôn chưa?"
+    assert response.citations == []
+
+
+def test_no_proposed_question_answers_normally(dummy_settings_env, monkeypatch):
+    service, calls = _service(
         monkeypatch, ["Theo Điều 1, người lao động được ", "nghỉ phép năm.[[1]]"]
     )
 
     events = list(service.ask_stream("Người lao động được nghỉ phép bao nhiêu ngày?", []))
 
+    assert calls[0]["clarify_mode"] == ClarifyMode.ALLOW
     assert events[-1]["status"] == AskStatus.ANSWERED.value
     assert _text(events).startswith("Theo Điều 1")
 
 
+def test_no_sources_means_no_clarifying_question(dummy_settings_env, monkeypatch):
+    # Nothing to answer from: asking for a detail first would only delay
+    # the web / "no data" reply.
+    service, _ = _service(monkeypatch, ["x"], clarify_question=_QUESTION, citations=())
+    assert (
+        service._clarify_question_to_ask(
+            {"clarify_question": _QUESTION, "citations": [], "history": []}
+        )
+        is None
+    )
+    assert (
+        service._clarify_question_to_ask(
+            {"clarify_question": _QUESTION, "citations": [_CITATION], "history": []}
+        )
+        == _QUESTION
+    )
+
+
 def test_turn_after_clarify_must_answer(dummy_settings_env, monkeypatch):
-    # Even if the model asks again, the user never gets a second
-    # clarification: the marker is dropped and the turn counts as answered.
+    # Even if the guard proposes another question, the user never gets a
+    # second clarification in a row.
     service, calls = _service(
         monkeypatch,
-        [f"{CLARIFY_MARKER} Bạn làm việc được bao lâu rồi?"],
+        ["Giả sử hợp đồng không xác định thời hạn, thì…"],
+        clarify_question="Bạn làm việc được bao lâu rồi?",
         retrieval_query="Công ty chấm dứt hợp đồng lao động không xác định thời hạn",
     )
 
@@ -121,7 +166,7 @@ def test_turn_after_clarify_must_answer(dummy_settings_env, monkeypatch):
     assert "câu hỏi làm rõ" in calls[0]["question"]
     assert "chấm dứt hợp đồng lao động" in calls[0]["question"]
     assert events[-1]["status"] == AskStatus.ANSWERED.value
-    assert CLARIFY_MARKER not in _text(events)
+    assert "bao lâu" not in _text(events)
 
 
 def test_clarify_is_allowed_again_after_an_answer(dummy_settings_env, monkeypatch):
@@ -140,29 +185,20 @@ def test_clarify_can_be_switched_off(dummy_settings_env, monkeypatch):
     from src.core.config import get_settings
 
     get_settings.cache_clear()
-    service, calls = _service(monkeypatch, [f"{CLARIFY_MARKER} Loại hợp đồng nào?"])
+    service, calls = _service(
+        monkeypatch, ["Theo Điều 1…[[1]]"], clarify_question="Loại hợp đồng nào?"
+    )
 
     events = list(service.ask_stream("Công ty cho tôi nghỉ việc có đúng không?", []))
 
     assert calls[0]["clarify_mode"] == ClarifyMode.OFF
     assert events[-1]["status"] == AskStatus.ANSWERED.value
-    assert _text(events) == "Loại hợp đồng nào?"
+    assert _text(events) == "Theo Điều 1…[[1]]"
 
 
-def test_non_stream_ask_returns_clarify(dummy_settings_env, monkeypatch):
-    service, calls = _service(
-        monkeypatch, [f"{CLARIFY_MARKER} Bạn đã đăng ký kết hôn chưa?"]
-    )
-
-    response = service.ask("Chia tài sản khi chia tay thế nào?", [])
-
-    assert calls[0]["clarify_mode"] == ClarifyMode.ALLOW
-    assert response.status == AskStatus.CLARIFY
-    assert response.answer == "Bạn đã đăng ký kết hôn chưa?"
-    assert response.citations == []
-
-
-def test_system_prompt_carries_the_clarify_rules_only_when_asked(dummy_settings_env):
+def test_answer_prompt_never_carries_clarify_rules(dummy_settings_env):
+    # The decision lives in the guard; the answer prompt only gets the
+    # "answer now, state your assumptions" note right after a clarification.
     generator = GenerationService()
     for web in (False, True):
         allow = generator._build_generation_system_prompt(
@@ -174,10 +210,62 @@ def test_system_prompt_carries_the_clarify_rules_only_when_asked(dummy_settings_
         off = generator._build_generation_system_prompt(
             "Vietnamese", 300, None, web, ClarifyMode.OFF
         )
-        assert "HỎI LẠI ĐỂ LÀM RÕ" in allow and CLARIFY_MARKER in allow
+        assert allow == off
+        for prompt in (allow, answer_now):
+            assert "HỎI LẠI ĐỂ LÀM RÕ" not in prompt
+            assert "<<CLARIFY>>" not in prompt
         assert "BẮT BUỘC" in answer_now and "Giả sử" in answer_now
-        assert "HỎI LẠI ĐỂ LÀM RÕ" not in answer_now
-        assert CLARIFY_MARKER not in off
+
+
+class _FakeModels:
+    def __init__(self, payload: dict):
+        self.payload = payload
+
+    def generate_content(self, **kwargs):
+        class _Response:
+            text = json.dumps(self.payload)
+            usage_metadata = None
+            model_version = "fake"
+
+        return _Response()
+
+
+def _guard_with(payload: dict) -> IntentGuardService:
+    guard = IntentGuardService()
+    guard.client = type("_Client", (), {"models": _FakeModels(payload)})()
+    return guard
+
+
+_BASE = {
+    "label": "LEGAL",
+    "is_reformat_only": False,
+    "language": "Vietnamese",
+    "question_vi": "q",
+    "retrieval_query_vi": "q",
+}
+
+
+def test_guard_keeps_the_question_only_for_a_new_legal_question(dummy_settings_env):
+    asked = {**_BASE, "clarify_question": f"  {_QUESTION} "}
+    assert _guard_with(asked).classify("q").clarify_question == _QUESTION
+
+    for extra in (
+        {"label": "OUT_OF_SCOPE"},
+        {"is_reformat_only": True},
+        {"wants_web_search": True},
+    ):
+        result = _guard_with({**asked, **extra}).classify("q")
+        assert result.clarify_question == ""
+
+    assert _guard_with(_BASE).classify("q").clarify_question == ""
+
+
+def test_guard_prompt_carries_the_clarify_rules_in_its_static_part():
+    from src.services.intent_guard_service import GUARD_PROMPT_TEMPLATE
+
+    rules = GUARD_PROMPT_TEMPLATE.index('Xác định thêm "clarify_question"')
+    assert rules < GUARD_PROMPT_TEMPLATE.index("{history_text}")
+    assert '"clarify_question":' in GUARD_PROMPT_TEMPLATE
 
 
 def test_history_labels_the_clarifying_turn():
