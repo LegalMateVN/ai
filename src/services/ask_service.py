@@ -1,7 +1,9 @@
+import queue
 import random
 import threading
 import time
 import uuid
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import Iterator, TypedDict
 
@@ -39,6 +41,7 @@ from src.services.generation_service import (
     FALLBACK_ANSWER,
     GENERATION_ERROR_ANSWER_TRANSLATIONS,
     NO_CONTEXT_MARKER,
+    ClarifyDecision,
     ClarifyMode,
     GenerationService,
 )
@@ -141,6 +144,14 @@ CONTEXT_DEPENDENT_WORDS = [
 # from PAST turns before they go back into a prompt.
 
 
+# Runs GenerationService.decide_clarify alongside the answer call (see
+# AskService._start_clarify_decision). Shared by every request: each
+# decision is one short Gemini call.
+_CLARIFY_DECISIONS = ThreadPoolExecutor(
+    max_workers=16, thread_name_prefix="clarify-decision"
+)
+
+
 class RAGState(TypedDict, total=False):
     # Internal id used to tie together metrics rows (see
     # NodeMetricsRecorder) belonging to the same question-answer turn —
@@ -189,9 +200,6 @@ class RAGState(TypedDict, total=False):
     # Which earlier answer a single-answer reformat re-presents — see
     # IntentClassification.reformat_answer and _reformat_source_turn.
     reformat_answer: int
-    # The guard's proposed clarifying question ("" for none) — see
-    # IntentClassification.clarify_question and _clarify_question_to_ask.
-    clarify_question: str
     # True when intent_status=OUT_OF_SCOPE and the question is just a
     # greeting/small talk — see IntentClassification.is_greeting and
     # AskService._out_of_scope_fallback_node.
@@ -607,21 +615,10 @@ class AskService:
         # Same idea as the "reformat" branch above: doesn't call
         # _generate_node directly since it needs to yield each chunk as
         # it's produced, so it's logged separately here.
-        clarify_question = self._clarify_question_to_ask(state)
-        if clarify_question is not None:
-            # Asked instead of answering — no answer-model call at all.
-            self._log_node("clarify")
-            yield {"type": "chunk", "text": clarify_question}
-            yield {"type": "citations", "citations": []}
-            yield {
-                "type": "done",
-                "status": AskStatus.CLARIFY.value,
-                "token_usage": state.get("token_usage", TokenUsage()).model_dump(),
-                "language": state.get("language") or "English",
-                "practice_area": state.get("practice_area"),
-            }
-            return
-
+        decision = self._start_clarify_decision(state)
+        # Filled by _hold_for_clarify_decision: the decision once known, and
+        # the question when the turn asks it instead of answering.
+        clarify_outcome: dict = {}
         node_name = "generate_web" if web else "generate"
         switch_to_web = False
         with self._timed_node(state, node_name) as metrics:
@@ -652,22 +649,28 @@ class AskService:
             stray_marker_cut = False
             display_buffer = ""
 
-            answer_stream = self.generator.generate_answer_stream(
-                self._question_for_answer(state, web),
-                state["history_text"],
-                state["reference_text"],
-                language,
-                state["target_words"],
-                state["max_output_tokens"],
-                state.get("style_key"),
-                state.get("attachments"),
-                web=web,
-                clarify_mode=self._clarify_mode(state),
+            answer_stream = self._hold_for_clarify_decision(
+                self.generator.generate_answer_stream(
+                    self._question_for_answer(state, web),
+                    state["history_text"],
+                    state["reference_text"],
+                    language,
+                    state["target_words"],
+                    state["max_output_tokens"],
+                    state.get("style_key"),
+                    state.get("attachments"),
+                    web=web,
+                    clarify_mode=self._clarify_mode(state),
+                ),
+                decision,
+                clarify_outcome,
             )
             for text_chunk in answer_stream:
                 if "first_chunk_ms" not in metrics:
-                    # Time from the call to the model's first text: almost
-                    # all of it is the model thinking.
+                    # Time from the call to the first text shown: almost
+                    # all of it is the model thinking (the clarify decision
+                    # runs meanwhile, and only adds to this when it takes
+                    # longer than that).
                     metrics["first_chunk_ms"] = (
                         time.perf_counter() - stream_started
                     ) * 1000
@@ -722,6 +725,29 @@ class AskService:
                     yield {"type": "chunk", "text": display_buffer}
                     display_buffer = ""
 
+            if "answer_first_chunk_ms" in clarify_outcome:
+                metrics["answer_first_chunk_ms"] = clarify_outcome["answer_first_chunk_ms"]
+            settled = clarify_outcome.get("decision")
+            if settled is not None:
+                metrics["clarify_decision_ms"] = round(settled.elapsed_ms)
+                state["token_usage"] = (
+                    state.get("token_usage", TokenUsage()) + settled.usage
+                )
+            if clarify_outcome.get("question"):
+                # Asked instead of answering: the answer call was dropped
+                # before any of it was shown.
+                metrics["clarified"] = True
+                self._log_node("clarify")
+                yield {"type": "chunk", "text": clarify_outcome["question"]}
+                yield {"type": "citations", "citations": []}
+                yield {
+                    "type": "done",
+                    "status": AskStatus.CLARIFY.value,
+                    "token_usage": state.get("token_usage", TokenUsage()).model_dump(),
+                    "language": state.get("language") or "English",
+                    "practice_area": state.get("practice_area"),
+                }
+                return
             if not switch_to_web:
                 # The stream was read to the end, so usage and
                 # finish_reason are final (a closed stream has neither).
@@ -927,7 +953,6 @@ class AskService:
                 f"is_reformat_only={classification.is_reformat_only} "
                 f"is_full_history_summary={classification.is_full_history_summary} "
                 f"reformat_answer={classification.reformat_answer} "
-                f"clarify={bool(classification.clarify_question)} "
                 f"is_greeting={classification.is_greeting} "
                 f"wants_web_search={classification.wants_web_search} "
                 f"language={classification.language} "
@@ -939,7 +964,6 @@ class AskService:
                 "is_reformat_only": classification.is_reformat_only,
                 "is_full_history_summary": classification.is_full_history_summary,
                 "reformat_answer": classification.reformat_answer,
-                "clarify_question": classification.clarify_question,
                 "is_greeting": classification.is_greeting,
                 "language": classification.language,
                 "question_vi": classification.question_vi,
@@ -1098,16 +1122,8 @@ class AskService:
         return self._generate(state, web=True)
 
     def _generate(self, state: RAGState, web: bool) -> dict:
-        clarify_question = self._clarify_question_to_ask(state)
-        if clarify_question is not None:
-            # Asked instead of answering — no answer-model call at all.
-            self._log_node("clarify")
-            return {
-                "answer": clarify_question,
-                "citations": [],
-                "status": AskStatus.CLARIFY.value,
-                "token_usage": state.get("token_usage", TokenUsage()),
-            }
+        decision = self._start_clarify_decision(state)
+        decision_started = time.monotonic()
         node_name = "generate_web" if web else "generate"
         with self._timed_node(state, node_name) as metrics:
             self._log_node(node_name)
@@ -1125,6 +1141,22 @@ class AskService:
             )
             metrics.update(self._generation_metrics())
             usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
+
+            settled = self._settle_clarify_decision(decision, decision_started)
+            if settled is not None:
+                metrics["clarify_decision_ms"] = round(settled.elapsed_ms)
+                usage = usage + settled.usage
+                if settled.question:
+                    # The answer was written alongside but is dropped: the
+                    # turn asks instead (ask() has no stream to cut short).
+                    metrics["clarified"] = True
+                    self._log_node("clarify")
+                    return {
+                        "answer": settled.question,
+                        "citations": [],
+                        "status": AskStatus.CLARIFY.value,
+                        "token_usage": usage,
+                    }
 
             # Even when retrieval found documents above the RRF threshold,
             # the model can still judge for itself that they don't actually
@@ -1627,6 +1659,9 @@ class AskService:
             "thinking_tokens": usage.thinking_tokens,
             "answer_tokens": usage.answer_tokens,
             "finish_reason": getattr(self.generator, "last_finish_reason", None),
+            # Longest run copied verbatim from the system prompt (logged
+            # only, see prompt_overlap.py).
+            "prompt_overlap": getattr(self.generator, "last_prompt_overlap", 0),
         }
 
     def _format_history(
@@ -2013,18 +2048,137 @@ class AskService:
             return ClarifyMode.ANSWER_NOW
         return ClarifyMode.ALLOW
 
-    def _clarify_question_to_ask(self, state: RAGState) -> str | None:
-        """The guard's clarifying question, when this turn asks it instead
-        of answering: clarifying is allowed (never two in a row, see
-        _clarify_mode) and sources were found — with nothing to answer
-        from, the turn goes to the web or the "no data" reply instead, and
-        asking for a detail first would only delay that."""
-        question = (state.get("clarify_question") or "").strip()
-        if not question or self._clarify_mode(state) != ClarifyMode.ALLOW:
+    def _start_clarify_decision(self, state: RAGState) -> Future | None:
+        """Starts GenerationService.decide_clarify on another thread, when
+        this turn may ask a clarifying question — None otherwise:
+        - clarifying is allowed (on, and never two in a row: _clarify_mode);
+        - there are sources to judge from (documents or web results) — with
+          none, the turn goes to the web or the "no data" reply, and asking
+          for a detail first would only delay that;
+        - the user didn't just ask to search the web ("tìm trên web giúp
+          tôi" follows up a question already asked);
+        - no attachments: the facts may be in the file, which only the
+          answer call reads.
+        """
+        if self._clarify_mode(state) != ClarifyMode.ALLOW:
             return None
-        if not state.get("citations"):
+        if not state.get("citations") or not state.get("reference_text"):
             return None
-        return question
+        if state.get("wants_web_search") or state.get("attachments"):
+            return None
+        return _CLARIFY_DECISIONS.submit(
+            self.generator.decide_clarify,
+            state["question"],
+            state.get("history_text", ""),
+            state["reference_text"],
+            state.get("language") or "Vietnamese",
+        )
+
+    def _settle_clarify_decision(
+        self, decision: Future | None, started: float
+    ) -> ClarifyDecision | None:
+        """The decision, waiting for it until clarify_decision_timeout_seconds
+        after `started` (time.monotonic()); None when there is none (not
+        started, timed out, or failed)."""
+        if decision is None:
+            return None
+        remaining = self.settings.clarify_decision_timeout_seconds - (
+            time.monotonic() - started
+        )
+        try:
+            return decision.result(timeout=max(remaining, 0))
+        except Exception as exc:  # timeout, or decide_clarify raised
+            print(f"[clarify_decision] no decision in time, answering: {exc!r}")
+            return None
+
+    def _hold_for_clarify_decision(
+        self, answer_stream: Iterator[str], decision: Future | None, outcome: dict
+    ) -> Iterator[str]:
+        """The answer's chunks, released only once the clarify decision is
+        known. If it says ask, nothing is released: outcome["question"] is
+        set, the answer call is dropped, and the caller sends the question.
+        outcome["decision"] holds the decision (for usage/metrics), and
+        outcome["answer_first_chunk_ms"] when the answer model's first words
+        came — to see in node_metrics whether waiting for the decision ever
+        delays an answer.
+
+        The answer is read on its own thread so a quick "ask" decision is
+        sent at once, not after the answer model's first words (~20 s of
+        thinking). Normally the decision arrives well before those, so an
+        answered turn waits for nothing.
+        """
+        if decision is None:
+            yield from answer_stream
+            return
+
+        started = time.monotonic()
+        events: queue.Queue = queue.Queue()
+        stop = threading.Event()
+
+        def read_answer() -> None:
+            # The answer generator is only ever advanced and closed on this
+            # thread (a generator can't be closed from another thread while
+            # it runs).
+            try:
+                for chunk in answer_stream:
+                    if stop.is_set():
+                        break
+                    events.put(("chunk", chunk))
+            except BaseException as exc:  # handed to the caller's thread
+                events.put(("error", exc))
+            finally:
+                close = getattr(answer_stream, "close", None)
+                if close is not None:
+                    close()
+                events.put(("end", None))
+
+        threading.Thread(target=read_answer, daemon=True).start()
+        decision.add_done_callback(lambda _: events.put(("decided", None)))
+
+        held: list[str] = []
+        answer_done = False
+        try:
+            while True:
+                remaining = self.settings.clarify_decision_timeout_seconds - (
+                    time.monotonic() - started
+                )
+                try:
+                    kind, value = events.get(timeout=max(remaining, 0))
+                except queue.Empty:
+                    break  # out of time: answer without a decision
+                if kind == "chunk":
+                    if not held:
+                        outcome["answer_first_chunk_ms"] = round(
+                            (time.monotonic() - started) * 1000
+                        )
+                    held.append(value)
+                elif kind == "end":
+                    answer_done = True
+                elif kind == "error":
+                    raise value
+                else:  # "decided"
+                    break
+
+            # Same deadline: after a timeout this doesn't wait again.
+            settled = self._settle_clarify_decision(decision, started)
+            outcome["decision"] = settled
+            if settled is not None and settled.question:
+                outcome["question"] = settled.question
+                return
+
+            yield from held
+            while not answer_done:
+                kind, value = events.get()
+                if kind == "chunk":
+                    yield value
+                elif kind == "end":
+                    answer_done = True
+                elif kind == "error":
+                    raise value
+        finally:
+            # Asked instead, or the caller stopped reading (e.g. the answer
+            # turned out to be "no context"): let the reader drop the call.
+            stop.set()
 
     def _extract_no_context_text(self, answer: str) -> str | None:
         """None if answer isn't the "no relevant data" case, otherwise

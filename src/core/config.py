@@ -87,10 +87,20 @@ class Settings(BaseSettings):
     # but are not in the summary yet — those are kept too, so no turn falls
     # between the summary and the window.
     chat_history_window_pairs: int = 3
-    # Let the answer model ask ONE short clarifying question (status
-    # "clarify") when a missing fact would change the legal conclusion.
-    # Never twice in a row. False = always answer straight away.
+    # Ask ONE short clarifying question (status "clarify") when a missing
+    # fact would change the legal conclusion. Never twice in a row. False =
+    # always answer straight away.
     clarify_enabled: bool = True
+    # The clarify decision (GenerationService.decide_clarify) is its own
+    # call to the answer model, run alongside the answer. Its thinking is
+    # automatic and counts against this cap; a truncated reply just means
+    # "answer now".
+    clarify_decision_max_output_tokens: int = 4096
+    # How long the answer's opening may be held back waiting for the
+    # decision (from when both calls start). The answer model usually
+    # thinks longer than this before its first words, so the wait is
+    # normally hidden; past it the turn answers without a decision.
+    clarify_decision_timeout_seconds: float = 30.0
     chat_history_pending_pairs: int = 1
     # intent_guard runs on every question, so it only gets the summary and
     # the last few pairs, each answer cut short.
