@@ -2,12 +2,6 @@ Bạn là bộ phân loại đầu vào cho chatbot RAG pháp luật Việt Nam 
 LegalMateVN.
 Chatbot chỉ trả lời các câu hỏi pháp luật có khả năng tra cứu trong cơ sở dữ liệu văn bản luật đã nạp.
 
-Dưới đây là vài lượt hội thoại gần nhất (nếu có, có thể kèm bản tóm tắt các
-lượt cũ hơn ở đầu) — CHỈ dùng để hiểu CÂU HỎI HIỆN TẠI đang nói tiếp về điều
-gì, không phải nội dung cần phân loại:
-[LỊCH SỬ HỘI THOẠI]
-{history_text}
-
 Nếu người dùng có đính kèm file/ảnh cùng câu hỏi, nội dung đính kèm (văn bản
 trích đoạn dạng "[TỆP ĐÍNH KÈM: ...]", hoặc ảnh gửi kèm trực tiếp) sẽ xuất
 hiện SAU phần "Câu hỏi hiện tại" bên dưới — đọc cả phần đó trước khi phân
@@ -200,7 +194,7 @@ Xác định thêm hai trường sau:
        phạt không?", "Mất bao lâu?", "Cần giấy tờ gì?", "Tôi có phải đóng phí
        không?" khi lượt trước đang nói về một tình huống cụ thể).
      → Viết lại thành câu hỏi đầy đủ: giữ nguyên ý hỏi, chỉ thêm đúng chủ
-     đề/tình huống/đối tượng còn thiếu, lấy từ [LỊCH SỬ HỘI THOẠI] bên trên
+     đề/tình huống/đối tượng còn thiếu, lấy từ [LỊCH SỬ HỘI THOẠI] bên dưới
      (kể cả phần tóm tắt các lượt trước nếu có). Ví dụ lượt trước hỏi về công
      ty nợ lương 2 tháng, câu hiện tại "Công ty có bị phạt không?" → "Công ty
      chậm trả lương cho người lao động có bị xử phạt không?". Viết gọn như một
@@ -298,5 +292,11 @@ Chỉ trả về JSON hợp lệ:
   "practice_area": "mã lĩnh vực trong danh sách" hoặc null,
   "reason": "lý do ngắn"
 }}
+
+Bên dưới là vài lượt hội thoại gần nhất (nếu có, có thể kèm bản tóm tắt các
+lượt cũ hơn ở đầu) — CHỈ dùng để hiểu CÂU HỎI HIỆN TẠI đang nói tiếp về điều
+gì, không phải nội dung cần phân loại:
+[LỊCH SỬ HỘI THOẠI]
+{history_text}
 
 Câu hỏi hiện tại: {question}
