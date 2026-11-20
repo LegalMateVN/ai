@@ -12,10 +12,10 @@ the correct answer.
 import re
 from pathlib import Path
 
-from google import genai
 from google.genai import types
 
 from src.core.config import get_settings
+from src.core.genai_client import build_genai_client
 
 _PROMPTS_DIR = Path(__file__).parent / "prompts"
 _JUDGE_PROMPT = (_PROMPTS_DIR / "judge.md").read_text(encoding="utf-8").strip()
@@ -30,7 +30,10 @@ def _ask_judge(key: str, prompt: str) -> dict:
     """
     settings = get_settings()
     try:
-        client = genai.Client(api_key=settings.gemini_api_key)
+        # Same channel as the system under test (DEFAULT_GEMINI_PROVIDER),
+        # not always the AI Studio key: the AI Studio prepaid credits ran
+        # out on 20/11/2026 while chats were billed to Vertex AI.
+        client = build_genai_client(settings.default_gemini_provider)
         response = client.models.generate_content(
             model=settings.default_gemini_model,
             contents=prompt,
