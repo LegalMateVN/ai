@@ -652,8 +652,14 @@ class AskService:
             is_clarify = False
             for text_chunk in answer_stream:
                 if "first_chunk_ms" not in metrics:
-                    # Time from the call to the model's first text: almost
-                    # all of it is the model thinking.
+                    # Time from the call to the first text shown: almost
+                    # all of it is the model thinking. Since the leak guard
+                    # (see GenerationService._answer_attempt_stream) holds
+                    # the opening back until it has LEAK_CHECK_CHARS to
+                    # check, this also includes writing those first
+                    # characters — and, on the rare turn where the model
+                    # answered with its own instructions, a whole discarded
+                    # attempt.
                     metrics["first_chunk_ms"] = (
                         time.perf_counter() - stream_started
                     ) * 1000
