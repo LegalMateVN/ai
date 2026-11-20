@@ -392,6 +392,42 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 - Thử thật qua backend: hỏi câu mảnh đất → `clarify`, không lộ marker; trả lời "mua năm 2018, sau khi cưới 2 năm" → `answered`, kết luận là tài sản chung, được chia.
 - Theo dõi tiếp: tỉ lệ `clarify` trên trang thống kê câu hỏi và 👎 có lý do "Không đúng câu hỏi" sau câu hỏi làm rõ. Muốn hỏi lại nhiều hơn thì nới `clarify_allowed.md` rồi chạy lại `run_clarify_eval.py`.
 
+**F. Sửa thêm (4.8, 20/11/2026): chặn model trả lời bằng chính hướng dẫn**
+
+- Hiện tượng: 1 trong 4 lượt thử câu mơ hồ, thay vì hỏi lại, model trả về đoạn
+  mở đầu giữa chừng bằng điều kiện (c) của `clarify_allowed.md` chép nguyên
+  văn rồi nói tiếp bằng tiếng Anh ("Notice the exact logic… That is the exact
+  condition when you MUST clarify!"). Người dùng thật sẽ đọc được nguyên văn
+  hướng dẫn nội bộ.
+- Không phải lỗi SDK: `.text` của google-genai đã bỏ các part có `thought`, và
+  đo thực tế cho thấy API **không** trả part `thought` nào — model viết thẳng
+  phần suy nghĩ vào câu trả lời. Cũng không sửa được bằng prompt: quy tắc 6
+  của `system.md` vốn đã cấm tiết lộ system prompt.
+- Cách sửa (`generation_service.py`): so câu trả lời với system prompt; nếu có
+  một đoạn ≥ 60 ký tự trùng nguyên văn (bỏ qua hoa thường và cách xuống dòng)
+  thì coi là lộ hướng dẫn.
+  - Streaming: giữ lại 240 ký tự đầu trước khi hiển thị bất cứ thứ gì, nên lượt
+    bị lộ bị bỏ đi khi người dùng **chưa thấy gì**, và hỏi lại model. Lộ ở giữa
+    chừng (đã hiện rồi, không rút lại được) thì cắt phần còn lại, giống cách
+    xử lý marker `NO_CONTEXT` lạc trong `AskService._stream_generate`.
+  - Hỏi lại tối đa 3 lần; từ lần 2 thêm một câu nhắc vào **lượt user** (không
+    đụng system prompt, để giữ nguyên prefix cache của 4.7). Nhiệt độ sinh là
+    0.3 nên chỉ lấy mẫu lại thôi có thể ra y hệt.
+  - **Không đặt sẵn câu trả lời cố định cho trường hợp này**: câu người dùng
+    nhận luôn là câu model viết. Chỉ khi cả 3 lần đều lộ mới rơi vào nhánh
+    "lỗi generate" vốn có (Phần 1 giữ câu tĩnh riêng cho nhánh đó vì khi ấy
+    Gemini đang hỏng) — chưa từng gặp 3 lần liên tiếp.
+- `SANCTIONED_COPIES`: 3 đoạn mà câu trả lời **được phép** chép nguyên văn
+  (câu "không tìm thấy trong cơ sở dữ liệu" của quy tắc 1, dòng in nghiêng của
+  quy tắc 2 trong `system_web.md`, và câu mở đầu `system_web.md` mà model dùng
+  lại khi viết dòng in nghiêng đó) bị cắt khỏi phần đem so. Có test bắt buộc
+  cả 3 vẫn còn trong prompt, để sửa prompt mà quên cập nhật thì test đỏ chứ
+  không âm thầm biến mọi câu trả lời web thành "lộ hướng dẫn".
+- Khoảng cách an toàn, đo trên câu trả lời thật hôm nay (ngưỡng 60): câu hỏi
+  lại 10 ký tự, câu trả lời có citation 13, câu trả lời nhánh web 18, câu
+  "không tìm thấy" 11 — còn đoạn bị lộ là 110.
+- 273 test đơn vị xanh (`tests/test_answer_leak_guard.py` thêm 17 ca).
+
 **G. 👍/👎**
 
 - fe-be: bảng `ChatMessageFeedback` (messageId, userId, rating, lý do tuỳ chọn, requestId), API `POST /chats/messages/:id/feedback`, nút trên web và mobile, trang admin lọc 👎.
