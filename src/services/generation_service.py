@@ -1,5 +1,7 @@
+import json
+import time
 from enum import StrEnum
-from typing import Iterator
+from typing import Iterator, NamedTuple
 
 from google.genai import types
 
@@ -13,6 +15,7 @@ from src.services.attachment_service import (
     build_multimodal_contents,
 )
 from src.services.language_detection import detect_language_offline
+from src.services.prompt_overlap import NOTABLE_RUN_CHARS, longest_shared_run
 
 FALLBACK_ANSWER = load_prompt("messages/fallback_answer.md")
 
@@ -43,16 +46,17 @@ GENERATION_ERROR_ANSWER = GENERATION_ERROR_ANSWER_TRANSLATIONS["en"]
 NO_CONTEXT_MARKER = "<<NO_CONTEXT>>"
 
 class ClarifyMode(StrEnum):
-    # A clarifying question may be asked this turn. The DECISION is the
-    # intent guard's (IntentClassification.clarify_question, kept by
-    # AskService only when sources were found), never the answer model's:
-    # with the (a)(b)(c) conditions in the answer prompt, the model once
-    # weighed them out loud in the answer itself, quoting condition (c)
-    # word for word (ai-upgrade-plan.md Phần 4, G). So in this mode the
-    # answer prompt says nothing about clarifying.
+    # A clarifying question may be asked this turn. The DECISION is a
+    # separate call (decide_clarify), never the answer model's: with the
+    # (a)(b)(c) conditions in the answer prompt, the model once weighed
+    # them out loud in the answer itself, quoting condition (c) word for
+    # word (ai-upgrade-plan.md Phần 4, F2/F3). So the answer prompt says
+    # nothing about clarifying.
     ALLOW = "allow"
     # The previous turn was a clarifying question: answer now, stating any
-    # assumption — never two clarifications in a row (clarify_answer_now.md).
+    # assumption — never two clarifications in a row (clarify_answer_now.md,
+    # added to the USER turn so the system prompt stays the same on every
+    # turn and Gemini can cache its prefix).
     ANSWER_NOW = "answer_now"
     # Feature switched off: no clarifying question, no instructions.
     OFF = "off"
@@ -61,10 +65,59 @@ class ClarifyMode(StrEnum):
 CLARIFY_ANSWER_NOW_PROMPT = load_prompt("generation/clarify_answer_now.md")
 
 
-def _build_clarify_guidance(mode: str) -> str:
+def _with_clarify_note(prompt: str, mode: str) -> str:
+    """The answer's user turn, plus the "answer now" instruction on the
+    turn right after a clarifying question."""
     if mode == ClarifyMode.ANSWER_NOW:
-        return "\n" + CLARIFY_ANSWER_NOW_PROMPT
-    return ""
+        return f"{prompt}\n\n{CLARIFY_ANSWER_NOW_PROMPT}"
+    return prompt
+
+
+# Decides whether to ask ONE clarifying question before answering — run by
+# AskService alongside the answer call, see decide_clarify.
+CLARIFY_DECISION_PROMPT = load_prompt("generation/clarify_decision.md")
+CLARIFY_DECISION_INPUT_TEMPLATE = load_prompt("generation/clarify_decision_input.md")
+CLARIFY_DECISION_SCHEMA = types.Schema(
+    type=types.Type.OBJECT,
+    properties={
+        # First, so the model reasons before it decides. Never shown: the
+        # reasoning has a field of its own instead of leaking into text the
+        # user reads (the 4.8 incident).
+        "reason": types.Schema(type=types.Type.STRING),
+        "clarify": types.Schema(type=types.Type.BOOLEAN),
+        "question": types.Schema(type=types.Type.STRING),
+    },
+    required=["reason", "clarify", "question"],
+    property_ordering=["reason", "clarify", "question"],
+)
+# A clarifying question longer than this is not the "one short question"
+# the prompt asks for (~30 words); it's treated as no decision.
+CLARIFY_QUESTION_MAX_CHARS = 400
+
+
+class ClarifyDecision(NamedTuple):
+    # The question to ask instead of answering; "" = answer now.
+    question: str = ""
+    # The model's own reasoning (logged, never shown to the user).
+    reason: str = ""
+    usage: TokenUsage = TokenUsage()
+    elapsed_ms: float = 0.0
+
+
+def _usable_clarify_question(data: dict) -> str:
+    """The question from a decision, or "" when it says answer now or the
+    question isn't one short question."""
+    if data.get("clarify") is not True:
+        return ""
+    question = " ".join(str(data.get("question") or "").split())
+    if (
+        not question
+        or len(question) > CLARIFY_QUESTION_MAX_CHARS
+        or "[[" in question
+        or not any(mark in question for mark in "?？؟")
+    ):
+        return ""
+    return question
 
 # This USED TO derive a value back from (max_output_tokens -
 # thinking_budget) — dropped once we switched to thinking_budget=-1
@@ -258,6 +311,25 @@ class GenerationService:
         # node_metrics (see _record_generation_metrics there).
         self.last_finish_reason: str | None = None
         self.last_cached_tokens = 0
+        # Longest run of the last answer copied verbatim from its system
+        # prompt (see _note_prompt_overlap) — logged only, never acted on.
+        self.last_prompt_overlap = 0
+
+    def _note_prompt_overlap(self, answer: str, system_prompt: str) -> None:
+        """Records (and, when long, logs) how much of the answer was copied
+        word for word from its instructions — the sensor that replaced the
+        4.8 leak guard, see prompt_overlap.py. Never changes the answer."""
+        try:
+            run = longest_shared_run(answer, system_prompt)
+        except Exception as exc:  # a sensor must never break an answer
+            print(f"[generate_answer] prompt overlap check failed: {exc}")
+            return
+        self.last_prompt_overlap = len(run)
+        if len(run) >= NOTABLE_RUN_CHARS:
+            print(
+                f"[generate_answer] answer shares {len(run)} chars with the "
+                f"system prompt: {run!r}"
+            )
 
     def _log_finish_reason(self, node: str, candidates) -> str | None:
         """Logs why Gemini stopped generating text (finish_reason) for a
@@ -367,14 +439,12 @@ class GenerationService:
         target_words: int,
         style_key: str | None,
         web: bool = False,
-        clarify_mode: str = ClarifyMode.OFF,
     ) -> str:
         template = GENERATION_WEB_SYSTEM_PROMPT if web else GENERATION_SYSTEM_PROMPT
         return template.format(
             language=language,
             no_context_marker=NO_CONTEXT_MARKER,
             length_guidance=_build_length_guidance(target_words, style_key),
-            clarify_guidance=_build_clarify_guidance(clarify_mode),
         )
 
     def generate_answer(
@@ -393,12 +463,18 @@ class GenerationService:
         self.last_usage = TokenUsage()
         self.last_finish_reason = None
         self.last_cached_tokens = 0
+        self.last_prompt_overlap = 0
         prompt = (ANSWER_WEB_PROMPT_TEMPLATE if web else ANSWER_PROMPT_TEMPLATE).format(
             history_text=history_text,
             reference_text=reference_text,
             question=question,
         )
-        contents = build_multimodal_contents(prompt, attachments)
+        contents = build_multimodal_contents(
+            _with_clarify_note(prompt, clarify_mode), attachments
+        )
+        system_prompt = self._build_generation_system_prompt(
+            language, target_words, style_key, web
+        )
 
         try:
             response = self.client.models.generate_content(
@@ -406,9 +482,7 @@ class GenerationService:
                 contents=contents,
                 config=types.GenerateContentConfig(
                     model_selection_config=self._model_selection_config(),
-                    system_instruction=self._build_generation_system_prompt(
-                        language, target_words, style_key, web, clarify_mode
-                    ),
+                    system_instruction=system_prompt,
                     temperature=self.settings.generation_temperature,
                     # AUTOMATIC — no separate thinking cap enforced
                     # anymore, see the comment on _build_length_guidance.
@@ -422,10 +496,78 @@ class GenerationService:
             self._remember_answer_metrics(response.candidates, response.usage_metadata)
             self._log_model_version("generate_answer", response.model_version)
             self.last_usage = usage_from_response(response.usage_metadata)
+            self._note_prompt_overlap(response.text or "", system_prompt)
             return response.text
         except Exception as exc:
             print(f"Lỗi generate answer: {exc}")
             return self._pick_generation_error_answer(question)
+
+    def decide_clarify(
+        self,
+        question: str,
+        history_text: str,
+        reference_text: str,
+        language: str = "Vietnamese",
+    ) -> ClarifyDecision:
+        """Whether to ask the user ONE clarifying question instead of
+        answering: the (a)(b)(c) conditions of clarify_decision.md, judged
+        by the answer model (it needs the sources: whether a missing fact
+        flips the legal conclusion is a legal judgement) in a call of its
+        own, returning JSON. AskService runs it alongside the answer call,
+        so on most turns it costs no time.
+
+        Thread-safe: may run on another thread while the answer streams, so
+        it never touches self.last_* — its usage is returned instead. Any
+        failure (network, truncated or malformed JSON, a question that
+        isn't one short question) means "answer now": the answer the user
+        gets is then the one the model was already writing.
+        """
+        started = time.perf_counter()
+        prompt = CLARIFY_DECISION_INPUT_TEMPLATE.format(
+            history_text=history_text.strip() or "(không có)",
+            reference_text=reference_text,
+            language=language or "Vietnamese",
+            question=question,
+        )
+        usage = TokenUsage()
+        try:
+            response = self.client.models.generate_content(
+                model=self.model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    model_selection_config=self._model_selection_config(),
+                    system_instruction=CLARIFY_DECISION_PROMPT,
+                    temperature=0,
+                    response_mime_type="application/json",
+                    response_schema=CLARIFY_DECISION_SCHEMA,
+                    # AUTOMATIC, like the answer: this IS the hard part of
+                    # the old answer prompt, and it runs while the answer
+                    # model thinks anyway.
+                    thinking_config=types.ThinkingConfig(thinking_budget=-1),
+                    max_output_tokens=self.settings.clarify_decision_max_output_tokens,
+                ),
+            )
+            usage = usage_from_response(response.usage_metadata)
+            data = json.loads(response.text or "")
+            if not isinstance(data, dict):
+                raise ValueError(f"not a JSON object: {response.text!r}")
+        except Exception as exc:
+            print(f"[clarify_decision] no decision, answering: {exc}")
+            return ClarifyDecision(
+                usage=usage, elapsed_ms=(time.perf_counter() - started) * 1000
+            )
+        decision = ClarifyDecision(
+            question=_usable_clarify_question(data),
+            reason=str(data.get("reason") or ""),
+            usage=usage,
+            elapsed_ms=(time.perf_counter() - started) * 1000,
+        )
+        print(
+            f"[clarify_decision] clarify={data.get('clarify')} "
+            f"asked={bool(decision.question)} {decision.elapsed_ms:.0f}ms "
+            f"reason={decision.reason[:200]!r}"
+        )
+        return decision
 
     def compose_response_stream(
         self,
@@ -566,12 +708,18 @@ class GenerationService:
         self.last_usage = TokenUsage()
         self.last_finish_reason = None
         self.last_cached_tokens = 0
+        self.last_prompt_overlap = 0
         prompt = (ANSWER_WEB_PROMPT_TEMPLATE if web else ANSWER_PROMPT_TEMPLATE).format(
             history_text=history_text,
             reference_text=reference_text,
             question=question,
         )
-        contents = build_multimodal_contents(prompt, attachments)
+        contents = build_multimodal_contents(
+            _with_clarify_note(prompt, clarify_mode), attachments
+        )
+        system_prompt = self._build_generation_system_prompt(
+            language, target_words, style_key, web
+        )
 
         try:
             stream = self.client.models.generate_content_stream(
@@ -579,9 +727,7 @@ class GenerationService:
                 contents=contents,
                 config=types.GenerateContentConfig(
                     model_selection_config=self._model_selection_config(),
-                    system_instruction=self._build_generation_system_prompt(
-                        language, target_words, style_key, web, clarify_mode
-                    ),
+                    system_instruction=system_prompt,
                     temperature=self.settings.generation_temperature,
                     # AUTOMATIC — see the comment on generate_answer.
                     thinking_config=types.ThinkingConfig(thinking_budget=-1),
@@ -597,6 +743,7 @@ class GenerationService:
             last_usage_metadata = None
             last_candidates = None
             last_model_version = None
+            answer = ""
             for chunk in stream:
                 if chunk.usage_metadata is not None:
                     last_usage_metadata = chunk.usage_metadata
@@ -605,10 +752,12 @@ class GenerationService:
                 if chunk.model_version:
                     last_model_version = chunk.model_version
                 if chunk.text:
+                    answer += chunk.text
                     yield chunk.text
             self._remember_answer_metrics(last_candidates, last_usage_metadata)
             self._log_model_version("generate_answer_stream", last_model_version)
             self.last_usage = usage_from_response(last_usage_metadata)
+            self._note_prompt_overlap(answer, system_prompt)
         except Exception as exc:
             print(f"Lỗi generate answer stream: {exc}")
             yield self._pick_generation_error_answer(question)
