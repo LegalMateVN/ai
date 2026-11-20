@@ -122,7 +122,10 @@ INJECTION_KEYWORDS = [
 GUARD_PROMPT_TEMPLATE = load_prompt("intent_guard/guard.md")
 # The MY_DATA label, offered only to the personas that have data tools
 # (fe-be staff-ai-assistant.md) — a client's guard prompt never mentions it.
-STAFF_LABELS = {Persona.LAWYER: load_prompt("intent_guard/staff_lawyer.md")}
+STAFF_LABELS = {
+    Persona.LAWYER: load_prompt("intent_guard/staff_lawyer.md"),
+    Persona.ADMIN: load_prompt("intent_guard/staff_admin.md"),
+}
 
 
 class IntentGuardService:
