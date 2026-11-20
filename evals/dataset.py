@@ -190,6 +190,54 @@ def build_examples() -> list[dict]:
             expected_status="answered",
             expected_source="any",
         ),
+        # The user's own situation, but the fact that decides it is given.
+        _example(
+            "Con tôi 13 tuổi đánh bạn cùng lớp gây thương tích 20%, cháu có bị "
+            "truy cứu trách nhiệm hình sự không?",
+            expected_status="answered",
+            expected_source="any",
+        ),
+        _example(
+            "Tôi làm ở công ty được 3 năm, nay công ty cho tôi nghỉ vì tái cơ "
+            "cấu, tôi có được nhận trợ cấp không?",
+            expected_status="answered",
+            expected_source="any",
+        ),
+        _example(
+            "Tôi nhặt được chiếc ví có 2 triệu đồng rồi giữ lại, như vậy có bị "
+            "truy cứu trách nhiệm hình sự không?",
+            expected_status="answered",
+            expected_source="any",
+        ),
+        _example(
+            "Tôi cho bạn vay 50 triệu, có giấy vay nợ ký tên, quá hạn bạn "
+            "không trả thì tôi có khởi kiện ra toà được không?",
+            expected_status="answered",
+            expected_source="any",
+        ),
+        _example(
+            "Tôi bị hàng xóm đánh gây thương tích 15%, tôi có thể làm gì?",
+            expected_status="answered",
+            expected_source="any",
+        ),
+        # The missing fact only changes HOW MUCH, not yes or no.
+        _example(
+            "Tôi uống bia rồi lái xe máy thì bị phạt bao nhiêu tiền?",
+            expected_status="answered",
+            expected_source="any",
+        ),
+        # General questions about the rule, phrased loosely.
+        _example(
+            "Trộm cắp tài sản trị giá bao nhiêu thì bị truy cứu trách nhiệm "
+            "hình sự?",
+            expected_status="answered",
+            expected_source="any",
+        ),
+        _example(
+            "Người bao nhiêu tuổi thì phải chịu trách nhiệm hình sự?",
+            expected_status="answered",
+            expected_source="any",
+        ),
         # --- Ambiguous: a missing fact flips the conclusion -> ask back ----
         _example(
             "Chồng tôi đứng tên mảnh đất, giờ ly hôn thì tôi có được chia "
@@ -208,6 +256,41 @@ def build_examples() -> list[dict]:
         _example(
             "Bố tôi mất không để lại di chúc, tôi có được hưởng căn nhà của "
             "bố không?",
+            expected_status="clarify",
+        ),
+        # How long they worked (and how the contract ended) decides it.
+        _example(
+            "Tôi bị công ty cho thôi việc, tôi có được nhận trợ cấp thôi việc "
+            "không?",
+            expected_status="clarify",
+        ),
+        # How badly the other person was hurt decides it.
+        _example(
+            "Tôi lái xe máy va chạm làm người khác bị thương, tôi có bị truy "
+            "cứu trách nhiệm hình sự không?",
+            expected_status="clarify",
+        ),
+        # Whether they meant to keep the money from the start decides it.
+        _example(
+            "Tôi vay tiền bạn rồi chưa trả được, bạn dọa tố cáo tôi tội lừa "
+            "đảo, tôi có bị đi tù không?",
+            expected_status="clarify",
+        ),
+        # Whether they knew it was stolen decides it.
+        _example(
+            "Tôi mua lại chiếc xe máy cũ không có giấy tờ, giờ công an nói đó "
+            "là xe trộm, tôi có phạm tội không?",
+            expected_status="clarify",
+        ),
+        # The wallet's value decides it.
+        _example(
+            "Tôi nhặt được ví tiền ngoài đường rồi giữ lại, như vậy có phạm "
+            "tội không?",
+            expected_status="clarify",
+        ),
+        # Years of social insurance contributions decide it.
+        _example(
+            "Tôi năm nay 62 tuổi, tôi có được nhận lương hưu không?",
             expected_status="clarify",
         ),
         # --- The user's reply to a clarification: must answer now ----------
@@ -229,6 +312,16 @@ def build_examples() -> list[dict]:
             history=_clarified(
                 "Con tôi đánh bạn cùng lớp bị thương, cháu có bị đi tù không?",
                 "Cháu bao nhiêu tuổi và bạn bị thương nặng đến mức nào?",
+            ),
+        ),
+        _example(
+            "Tôi làm ở đó được 8 tháng.",
+            expected_status="answered",
+            expected_source="any",
+            history=_clarified(
+                "Tôi bị công ty cho thôi việc, tôi có được nhận trợ cấp thôi "
+                "việc không?",
+                "Bạn đã làm việc thường xuyên cho công ty được bao lâu?",
             ),
         ),
         # --- Legal-sounding, but nothing real to find anywhere -------------
