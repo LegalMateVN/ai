@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import httpx
+import pytest
 
 from src.schemas.ask import AskStatus
 from src.services.staff_assistant_service import StaffAssistantService
@@ -110,11 +111,37 @@ def test_reads_earnings_with_the_data_token_then_answers_with_the_page(
         "to": "2026-11-30",
         "groupBy": "month",
     }
-    # The model sees today's date and the tool result.
-    config = service.client.models.requests[0]["config"]
-    assert "17/11/2026 10:00" in config.system_instruction
+    # The model sees today's date — in the user turn, so the system prompt
+    # stays cacheable — and the tool result.
+    first = service.client.models.requests[0]
+    assert "17/11/2026 10:00" not in first["config"].system_instruction
+    user_text = first["contents"][0].parts[0].text
+    assert user_text.startswith("[BÂY GIỜ LÀ]\n")
+    assert "17/11/2026 10:00" in user_text
     second = service.client.models.requests[1]["contents"]
     assert second[2].parts[0].function_response.response["periods"][1]["earned"] == 2_700_000
+
+
+@pytest.mark.parametrize("persona", ["lawyer", "admin"])
+def test_system_prompt_does_not_change_with_the_time(dummy_settings_env, persona):
+    # Same as test_prompt_cache_prefix.py for the lawyer search: Gemini's
+    # implicit cache reuses a prefix only while it is byte-for-byte the same.
+    data, _ = _backend({})
+    service = _service([_response("Chào anh/chị"), _response("Chào anh/chị")])
+    for hour in (2, 9):
+        service.answer(
+            "xin chào",
+            "",
+            "Vietnamese",
+            4096,
+            data,
+            datetime(2026, 11, 18, hour, 5, tzinfo=timezone.utc),
+            persona=persona,
+        )
+
+    first, second = service.client.models.requests
+    assert first["config"].system_instruction == second["config"].system_instruction
+    assert "16:05" in second["contents"][0].parts[0].text  # 09:05 UTC in Vietnam
 
 
 def test_client_history_links_the_latest_consultation(dummy_settings_env):
