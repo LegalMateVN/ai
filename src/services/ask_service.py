@@ -86,12 +86,23 @@ GREETING_ANSWER = load_prompt("messages/greeting_answer.md")
 # A language file may hold several variants separated by a "---" line; the
 # keyword-blocked branch picks one at random so a repeated attempt doesn't
 # get the exact same sentence (it still never calls an LLM).
-SECURITY_ANSWER_VARIANTS: dict[str, list[str]] = {
-    lang: [part.strip() for part in text.split("\n---\n") if part.strip()]
-    for lang, text in load_prompt_dir("messages/security_answer_translations").items()
-}
+def _load_variants(relative_dir: str) -> dict[str, list[str]]:
+    return {
+        lang: [part.strip() for part in text.split("\n---\n") if part.strip()]
+        for lang, text in load_prompt_dir(relative_dir).items()
+    }
+
+
+SECURITY_ANSWER_VARIANTS = _load_variants("messages/security_answer_translations")
 SECURITY_ANSWER = SECURITY_ANSWER_VARIANTS["vi"][0]
-SECURITY_ANSWER_EN_VARIANTS = SECURITY_ANSWER_VARIANTS["en"]
+# The same pre-written replies for staff (fe-be staff-ai-assistant.md): a
+# lawyer or an admin isn't called "bạn" nor sent off to find a lawyer, and
+# is told what the assistant does for them. Vietnamese and English only;
+# any other language gets the English ones.
+STAFF_SECURITY_ANSWER_VARIANTS: dict[str, dict[str, list[str]]] = {
+    Persona.LAWYER.value: _load_variants("messages/security_answer_lawyer"),
+    Persona.ADMIN.value: _load_variants("messages/security_answer_admin"),
+}
 
 # Happens exactly when Gemini errors/runs out of quota (guard fails closed),
 # so we can't call Gemini again to translate this message (it would just
@@ -1497,7 +1508,10 @@ class AskService:
         # translations, then one of its variants at random so a repeated
         # attempt doesn't get the exact same sentence.
         detected = detect_language_offline(state.get("question", ""))
-        variants = SECURITY_ANSWER_VARIANTS.get(detected, SECURITY_ANSWER_EN_VARIANTS)
+        by_language = STAFF_SECURITY_ANSWER_VARIANTS.get(
+            state.get("persona") or Persona.CLIENT.value, SECURITY_ANSWER_VARIANTS
+        )
+        variants = by_language.get(detected, by_language["en"])
         return {
             "answer": random.choice(variants),
             "citations": [],
