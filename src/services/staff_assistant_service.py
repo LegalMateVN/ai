@@ -22,7 +22,14 @@ from src.services.staff_data_client import StaffDataClient
 LAWYER_SYSTEM_PROMPT = load_prompt("staff_assistant/lawyer_system.md")
 ADMIN_SYSTEM_PROMPT = load_prompt("staff_assistant/admin_system.md")
 
-USER_PROMPT_TEMPLATE = """[LỊCH SỬ HỘI THOẠI]
+# The current time goes in the user turn, not the system prompt, as in
+# LawyerAssistantService: the system prompt (and the tool declarations)
+# stay byte-for-byte the same across requests so Gemini's implicit cache
+# can reuse them.
+USER_PROMPT_TEMPLATE = """[BÂY GIỜ LÀ]
+{now}
+
+[LỊCH SỬ HỘI THOẠI]
 {history_text}
 
 [CÂU HỎI HIỆN TẠI]
@@ -284,10 +291,7 @@ class StaffAssistantService:
         links: list[AskLink] = []
         config = types.GenerateContentConfig(
             model_selection_config=self._model_selection_config(),
-            system_instruction=tool_set.system_prompt.format(
-                now=_vietnam_now_text(now or datetime.now(timezone.utc)),
-                language=language,
-            ),
+            system_instruction=tool_set.system_prompt.format(language=language),
             temperature=0.2,
             tools=[types.Tool(function_declarations=tool_set.declarations)],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
@@ -308,6 +312,7 @@ class StaffAssistantService:
                 parts=[
                     types.Part.from_text(
                         text=USER_PROMPT_TEMPLATE.format(
+                            now=_vietnam_now_text(now or datetime.now(timezone.utc)),
                             history_text=history_text.strip() or "(không có)",
                             question=question,
                         )
