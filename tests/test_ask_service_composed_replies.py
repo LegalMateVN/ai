@@ -15,7 +15,9 @@ def _service(monkeypatch, intent: AskIntent, *, is_greeting=False, language="Vie
     service = AskService()
     calls: list[dict] = []
 
-    def _fake_classify(question, history_text="", attachments=None, practice_areas=None):
+    def _fake_classify(
+        question, history_text="", attachments=None, practice_areas=None, persona=None
+    ):
         return IntentClassification(
             intent=intent,
             is_reformat_only=False,
@@ -26,10 +28,20 @@ def _service(monkeypatch, intent: AskIntent, *, is_greeting=False, language="Vie
             retrieval_query_vi=question,
         )
 
-    def _fake_compose(kind, question, history_text, language, repeat_count, fallback_text, practice_area_name=None):
+    def _fake_compose(
+        kind,
+        question,
+        history_text,
+        language,
+        repeat_count,
+        fallback_text,
+        practice_area_name=None,
+        persona="client",
+    ):
         calls.append(
             {
                 "kind": kind,
+                "persona": persona,
                 "history_text": history_text,
                 "language": language,
                 "repeat_count": repeat_count,

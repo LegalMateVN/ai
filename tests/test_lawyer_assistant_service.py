@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import httpx
 
 from src.schemas.ask import AskStatus, PracticeAreaOption
-from src.services.lawyer_assistant_service import LawyerAssistantService
+from src.services.lawyer_assistant_service import AskingLawyer, LawyerAssistantService
 
 AREAS = [PracticeAreaOption(slug="dat-dai", name="Đất đai")]
 USAGE = SimpleNamespace(
@@ -249,3 +249,39 @@ def test_a_refused_booking_leaves_no_draft(dummy_settings_env):
     tool_turn = service.client.models.requests[1]["contents"][2]
     assert "error" in tool_turn.parts[0].function_response.response
     assert result.booking is None
+
+
+def test_a_lawyer_asking_gets_colleagues_without_themselves_or_booking(dummy_settings_env):
+    service, _ = _service(
+        [
+            _response(calls=[_call("search_lawyers", practice_area="dat-dai")]),
+            _response("- LS. Đặng Thanh Hương\n- LS. Ngô Văn Phúc"),
+        ]
+    )
+
+    service.answer(
+        "luật sư đất đai nào giỏi",
+        "",
+        "Vietnamese",
+        AREAS,
+        4096,
+        asker=AskingLawyer(name="Nguyễn Minh Tuấn", slug="tuan"),
+    )
+
+    first = service.client.models.requests[0]["config"]
+    tools = [d.name for d in first.tools[0].function_declarations]
+    assert "prepare_booking" not in tools
+    assert "NGƯỜI HỎI LÀ LUẬT SƯ LS. Nguyễn Minh Tuấn" in first.system_instruction
+    found = service.client.models.requests[1]["contents"][2].parts[0]
+    slugs = [lawyer["slug"] for lawyer in found.function_response.response["lawyers"]]
+    assert slugs == ["huong", "phuc"]
+
+
+def test_a_client_gets_no_lawyer_note(dummy_settings_env):
+    service, _ = _service([_response("Chào bạn")])
+
+    service.answer("chào", "", "Vietnamese", AREAS, 4096)
+
+    assert "NGƯỜI HỎI LÀ LUẬT SƯ" not in service.client.models.requests[0][
+        "config"
+    ].system_instruction

@@ -9,7 +9,7 @@ from src.core.config import get_settings
 from src.core.gemini_provider import GeminiProvider
 from src.core.genai_client import build_genai_client
 from src.prompts import load_prompt
-from src.schemas.ask import AskIntent, PracticeAreaOption
+from src.schemas.ask import AskIntent, Persona, PracticeAreaOption
 from src.schemas.token_usage import TokenUsage, usage_from_response
 from src.services.attachment_service import ResolvedAttachment, build_multimodal_contents
 
@@ -86,6 +86,12 @@ class IntentClassification(NamedTuple):
     # result was dropped. "" when the model left it out — the web search
     # then uses retrieval_query as before.
     web_query_vi: str = ""
+    # Which earlier answer a reformat (is_reformat_only, not a whole-
+    # conversation summary) re-presents: 1 = the latest answer, 2 = the one
+    # before it, …; 0 = the first answer of the conversation. Any kind of
+    # answer qualifies, not only legal ones ("dịch câu chào ban nãy").
+    # See AskService._reformat_source_turn.
+    reformat_answer: int = 1
 
 # This keyword group is kept as a hard LLM-independent blocking layer for a
 # reason: these are questions deliberately targeting the classifier itself
@@ -114,6 +120,9 @@ INJECTION_KEYWORDS = [
 ]
 
 GUARD_PROMPT_TEMPLATE = load_prompt("intent_guard/guard.md")
+# The MY_DATA label, offered only to the personas that have data tools
+# (fe-be staff-ai-assistant.md) — a client's guard prompt never mentions it.
+STAFF_LABELS = {Persona.LAWYER: load_prompt("intent_guard/staff_lawyer.md")}
 
 
 class IntentGuardService:
@@ -158,6 +167,7 @@ class IntentGuardService:
         history_text: str = "",
         attachments: list[ResolvedAttachment] | None = None,
         practice_areas: list[PracticeAreaOption] | None = None,
+        persona: Persona = Persona.CLIENT,
     ) -> IntentClassification:
         self.last_usage = TokenUsage()
 
@@ -178,7 +188,7 @@ class IntentGuardService:
             )
 
         return self._classify_with_llm(
-            question, history_text, attachments, practice_areas or []
+            question, history_text, attachments, practice_areas or [], persona
         )
 
     def _has_injection_keyword(self, question: str) -> bool:
@@ -213,12 +223,16 @@ class IntentGuardService:
         history_text: str,
         attachments: list[ResolvedAttachment] | None = None,
         practice_areas: list[PracticeAreaOption] | None = None,
+        persona: Persona = Persona.CLIENT,
     ) -> IntentClassification:
         practice_areas = practice_areas or []
+        staff_labels = STAFF_LABELS.get(persona)
         guard_prompt = GUARD_PROMPT_TEMPLATE.format(
             question=question,
             history_text=history_text.strip() or "(không có)",
             practice_areas_text=self._format_practice_areas(practice_areas),
+            staff_labels=f"{staff_labels.strip()}\n" if staff_labels else "",
+            staff_label_option=' hoặc "MY_DATA"' if staff_labels else "",
         )
         # Include an attachment preview (images sent as raw bytes, text
         # truncated) so the guard can SEE what the attachment is about
@@ -286,6 +300,8 @@ class IntentGuardService:
 
                 try:
                     intent = AskIntent(label)
+                    if intent == AskIntent.MY_DATA and persona not in STAFF_LABELS:
+                        raise ValueError("MY_DATA is not offered to this persona")
                 except ValueError:
                     return IntentClassification(
                         intent=AskIntent.OUT_OF_SCOPE,
@@ -323,6 +339,7 @@ class IntentGuardService:
                         if intent in (AskIntent.LEGAL, AskIntent.LAWYER)
                         else None
                     ),
+                    reformat_answer=_reformat_answer(data.get("reformat_answer")),
                 )
 
             except Exception as exc:
@@ -379,3 +396,13 @@ class IntentGuardService:
             question_vi=question,
             retrieval_query_vi=question,
         )
+
+
+def _reformat_answer(value: object) -> int:
+    """IntentClassification.reformat_answer from the model's JSON: a whole
+    number >= 0, anything else (missing, negative, text) means the latest
+    answer."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 1
+    number = int(value)
+    return number if number >= 0 and number == value else 1
