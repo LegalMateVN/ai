@@ -20,6 +20,8 @@ from src.services.lawyer_directory_client import VIETNAM_TZ, LawyerDirectoryClie
 SYSTEM_PROMPT_TEMPLATE = load_prompt("lawyer_assistant/system.md")
 # Added when a lawyer asks about the platform's lawyers, see AskingLawyer.
 ASKER_LAWYER_PROMPT = load_prompt("lawyer_assistant/asker_lawyer.md")
+# Added when an admin asks: they look after the lawyers, they don't hire one.
+ASKER_ADMIN_PROMPT = load_prompt("lawyer_assistant/asker_admin.md")
 
 
 class AskingLawyer(NamedTuple):
@@ -222,6 +224,7 @@ class LawyerAssistantService:
         now: datetime | None = None,
         allow_booking: bool = True,
         asker: AskingLawyer | None = None,
+        persona: str = "client",
     ) -> LawyerAnswer:
         usage = TokenUsage()
         # slug -> name of every lawyer a tool returned this turn, to map the
@@ -236,7 +239,7 @@ class LawyerAssistantService:
             print(f"[lawyer_assistant] provinces unavailable: {exc}")
             provinces = []
 
-        if asker is not None:
+        if asker is not None or persona == "admin":
             allow_booking = False
         system_instruction = SYSTEM_PROMPT_TEMPLATE.format(
             now=_vietnam_now_text(now or datetime.now(timezone.utc)),
@@ -250,6 +253,8 @@ class LawyerAssistantService:
             system_instruction += "\n\n" + ASKER_LAWYER_PROMPT.format(
                 name=f"LS. {asker.name}" if asker.name else ""
             )
+        elif persona == "admin":
+            system_instruction += "\n\n" + ASKER_ADMIN_PROMPT
         config = types.GenerateContentConfig(
             model_selection_config=self._model_selection_config(),
             system_instruction=system_instruction,

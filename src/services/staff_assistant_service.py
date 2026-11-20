@@ -16,9 +16,11 @@ from src.services.generation_service import (
 )
 from src.services.language_detection import detect_language_offline
 from src.services.lawyer_assistant_service import _vietnam_now_text
+from src.services.staff_admin_tools import ADMIN_TOOLS, admin_tool_declarations
 from src.services.staff_data_client import StaffDataClient
 
 LAWYER_SYSTEM_PROMPT = load_prompt("staff_assistant/lawyer_system.md")
+ADMIN_SYSTEM_PROMPT = load_prompt("staff_assistant/admin_system.md")
 
 USER_PROMPT_TEMPLATE = """[LỊCH SỬ HỘI THOẠI]
 {history_text}
@@ -97,6 +99,15 @@ TOOLS: dict[str, dict[str, Any]] = {
         "page": ("Lịch rảnh", "Schedule", "/lawyer/schedule"),
     },
 }
+
+
+class ToolSet(NamedTuple):
+    """What one persona's assistant can read: its system prompt, its tools
+    (route, parameters, cards) and their declarations for Gemini."""
+
+    system_prompt: str
+    tools: dict[str, dict[str, Any]]
+    declarations: list[types.FunctionDeclaration]
 
 
 class StaffAnswer(NamedTuple):
@@ -219,10 +230,18 @@ def _tool_declarations() -> list[types.FunctionDeclaration]:
     ]
 
 
+def _tool_set(persona: str) -> ToolSet:
+    if persona == "admin":
+        return ToolSet(ADMIN_SYSTEM_PROMPT, ADMIN_TOOLS, admin_tool_declarations())
+    return ToolSet(LAWYER_SYSTEM_PROMPT, TOOLS, _tool_declarations())
+
+
 class StaffAssistantService:
     """Answers a lawyer's questions about their own work (schedule, clients,
-    earnings, reviews, wallet) with Gemini function calling over fe-be's
-    /assistant-data routes (fe-be staff-ai-assistant.md).
+    earnings, reviews, wallet), or an admin's about the whole platform
+    (finance, queues, top lawyers, one consultation or account), with Gemini
+    function calling over fe-be's /assistant-data routes (fe-be
+    staff-ai-assistant.md §5 and §11).
 
     Same shape as LawyerAssistantService: tool rounds are not streamed, the
     final text comes in one piece. The routes only ever return the data of
@@ -257,18 +276,20 @@ class StaffAssistantService:
         max_output_tokens: int,
         data: StaffDataClient,
         now: datetime | None = None,
+        persona: str = "lawyer",
     ) -> StaffAnswer:
+        tool_set = _tool_set(persona)
         usage = TokenUsage()
         # Pages of the tools that answered, in the order they were used.
         links: list[AskLink] = []
         config = types.GenerateContentConfig(
             model_selection_config=self._model_selection_config(),
-            system_instruction=LAWYER_SYSTEM_PROMPT.format(
+            system_instruction=tool_set.system_prompt.format(
                 now=_vietnam_now_text(now or datetime.now(timezone.utc)),
                 language=language,
             ),
             temperature=0.2,
-            tools=[types.Tool(function_declarations=_tool_declarations())],
+            tools=[types.Tool(function_declarations=tool_set.declarations)],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             max_output_tokens=max_output_tokens,
         )
@@ -326,7 +347,12 @@ class StaffAssistantService:
                             types.Part.from_function_response(
                                 name=call.name,
                                 response=self._run_tool(
-                                    call.name, call.args or {}, data, language, links
+                                    call.name,
+                                    call.args or {},
+                                    data,
+                                    language,
+                                    links,
+                                    tool_set.tools,
                                 ),
                             )
                             for call in calls
@@ -353,16 +379,23 @@ class StaffAssistantService:
         data: StaffDataClient,
         language: str,
         links: list[AskLink],
+        tools: dict[str, dict[str, Any]] = TOOLS,
     ) -> dict[str, Any]:
         print(f"[staff_assistant] tool={name} args={args}")
-        tool = TOOLS.get(name)
+        tool = tools.get(name)
         if tool is None:
             return {"error": f"Không có công cụ {name}."}
         params = {
             param: args.get(arg) for arg, param in tool["params"].items()
         }
         try:
-            result = data.get(tool["path"], params)
+            # A path built from the arguments (one consultation) refuses a
+            # malformed one before anything is sent.
+            path = tool["path"](args) if callable(tool["path"]) else tool["path"]
+        except ValueError as exc:
+            return {"error": str(exc)}
+        try:
+            result = data.get(path, params)
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
             if status == 400:
@@ -371,12 +404,14 @@ class StaffAssistantService:
                 return {"error": _backend_message(exc.response)}
             if status in (401, 403):
                 return {"error": "Phiên làm việc đã hết hạn, hãy hỏi lại."}
+            if status == 404:
+                return {"error": "Không tìm thấy."}
             return {"error": "Không đọc được dữ liệu, hãy thử lại sau."}
         except (httpx.HTTPError, KeyError, ValueError) as exc:
             print(f"[staff_assistant] tool {name} failed: {exc}")
             return {"error": "Không đọc được dữ liệu, hãy thử lại sau."}
 
-        self._add_links(name, tool, result, language, links)
+        self._add_links(name, tool, result, language, links, args)
         return result if isinstance(result, dict) else {"result": result}
 
     def _add_links(
@@ -386,8 +421,13 @@ class StaffAssistantService:
         result: Any,
         language: str,
         links: list[AskLink],
+        args: dict[str, Any] | None = None,
     ) -> None:
         english = language != "Vietnamese"
+        # The admin's tools say themselves which cards they add.
+        if "links" in tool:
+            self._keep_new(tool["links"](result, english, args or {}), links)
+            return
         found: list[AskLink] = []
         page = tool["page"]
         if page:
@@ -410,6 +450,10 @@ class StaffAssistantService:
                     href=result["link"],
                 )
             )
+        self._keep_new(found, links)
+
+    @staticmethod
+    def _keep_new(found: list[AskLink], links: list[AskLink]) -> None:
         for link in found:
             if all(existing.href != link.href for existing in links):
                 links.append(link)

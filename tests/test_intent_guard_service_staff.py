@@ -73,3 +73,14 @@ def test_a_client_never_sees_or_gets_my_data(dummy_settings_env):
     prompt = str(service.client.models.contents)
     assert "MY_DATA" not in prompt
     assert "{staff_labels}" not in prompt
+
+
+def test_an_admin_is_offered_the_admin_my_data_label(dummy_settings_env):
+    service = _guard_returning("MY_DATA")
+
+    result = service.classify("hôm nay cần xử lý gì", persona=Persona.ADMIN)
+
+    assert result.intent == AskIntent.MY_DATA
+    prompt = str(service.client.models.contents)
+    assert "MY_DATA (chỉ có vì NGƯỜI ĐANG HỎI LÀ QUẢN TRỊ VIÊN" in prompt
+    assert "MỘT LUẬT SƯ" not in prompt
