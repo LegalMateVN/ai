@@ -485,7 +485,12 @@ class AskService:
                 # exists — same placeholder idea as reading attachments.
                 yield {"type": "status", "text": "Đang tìm luật sư..."}
             if intent_route == "du_lieu_cua_toi":
-                yield {"type": "status", "text": "Đang xem dữ liệu của bạn..."}
+                yield {
+                    "type": "status",
+                    "text": "Đang xem số liệu nền tảng..."
+                    if state.get("persona") == Persona.ADMIN.value
+                    else "Đang xem dữ liệu của bạn...",
+                }
             plan = self._composed_reply_plan(state, intent_route)
             if plan is not None:
                 yield from self._stream_composed_reply(state, intent_route, *plan)
@@ -1392,8 +1397,10 @@ class AskService:
                 state.get("max_output_tokens", 2048),
                 # Only clients book; a lawyer asking about other lawyers
                 # gets the directory without the booking tool, as a
-                # colleague, and without themselves in it.
+                # colleague, and without themselves in it; an admin gets it
+                # without the booking tool, as the platform's operator.
                 asker=self._asking_lawyer(state),
+                persona=state.get("persona") or Persona.CLIENT.value,
             )
             return {
                 "answer": result.answer,
@@ -1410,7 +1417,7 @@ class AskService:
         lawyer, their name and slug from /assistant-data/lawyer/me (read
         with the question's data token) — empty when that fails, which
         still keeps the booking tool away and the colleague tone."""
-        if state.get("persona", Persona.CLIENT.value) == Persona.CLIENT.value:
+        if state.get("persona", Persona.CLIENT.value) != Persona.LAWYER.value:
             return None
         token = state.get("data_token")
         if token:
@@ -1423,13 +1430,15 @@ class AskService:
 
     def _staff_data_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "staff_data"):
-            self._log_node("staff_data", f"persona={state.get('persona')}")
+            persona = state.get("persona") or Persona.LAWYER.value
+            self._log_node("staff_data", f"persona={persona}")
             result = self.staff_assistant.answer(
                 state["question"],
                 state.get("history_text", ""),
                 state.get("language") or "Vietnamese",
                 state.get("max_output_tokens", 2048),
-                StaffDataClient(state["data_token"] or ""),
+                StaffDataClient(state["data_token"] or "", persona=persona),
+                persona=persona,
             )
             return {
                 "answer": result.answer,
@@ -1541,9 +1550,10 @@ class AskService:
             return "huong_dan"
 
         if intent_status == AskIntent.MY_DATA.value:
-            # Only a lawyer's question carries a data token; the guard is
-            # never offered MY_DATA for a client, but a client's question
-            # must not reach the data tools even if it said so.
+            # Only a lawyer's or an admin's question carries a data token;
+            # the guard is never offered MY_DATA for a client, but a
+            # client's question must not reach the data tools even if it
+            # said so.
             if state.get("persona") != Persona.CLIENT.value and state.get(
                 "data_token"
             ):

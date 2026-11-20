@@ -92,7 +92,7 @@ class):
 | `RERANK_ENABLED`, `COHERE_API_KEY`, `RERANK_MODEL`, `RERANK_CANDIDATE_POOL_SIZE`, `RERANK_TIMEOUT_SECONDS`, `RERANK_MIN_RELEVANCE_SCORE` | false / … | optional Cohere reranking pass over retrieved chunks; `COHERE_API_KEY` only required when enabled |
 | `TAVILY_API_KEY`, `WEB_SEARCH_ENABLED`, `WEB_SEARCH_OFFICIAL_DOMAINS`, `WEB_SEARCH_MIN_SCORE`, `WEB_SEARCH_CACHE_TTL_SECONDS` | empty / true / … | web search (Tavily) when the legal document store has nothing for a legal question; off while `TAVILY_API_KEY` is empty (see `ai-upgrade-plan.md`, part 3) |
 | `BACKEND_API_URL`, `BACKEND_API_TIMEOUT_SECONDS`, `LAWYER_ASSISTANT_MAX_TOOL_ROUNDS` | `http://localhost:3000` / 10 / 7 | `fe-be` backend whose **public** lawyer endpoints the lawyer assistant calls as tools (no auth header is ever sent); Docker overrides it to `http://legalai_backend:3000` |
-| `STAFF_ASSISTANT_MAX_TOOL_ROUNDS` | 5 | Gemini calls allowed for one lawyer question about their own data (`staff_data` node), the last one without tools; reads `/assistant-data/lawyer/*` on the same `BACKEND_API_URL` with the per-question data token |
+| `STAFF_ASSISTANT_MAX_TOOL_ROUNDS` | 5 | Gemini calls allowed for one lawyer or admin data question (`staff_data` node), the last one without tools; reads `/assistant-data/lawyer/*` or `/assistant-data/admin/*` on the same `BACKEND_API_URL` with the per-question data token |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET`, `MINIO_SECURE` | localhost:9000 / minioadmin / minioadmin123 / legal-documents / false | **same MinIO bucket `fe-be` uploads to** — this service reads document bytes by `object_key`, it's never sent file contents over HTTP |
 | `DEFAULT_GEMINI_MODEL` | `gemini-3.8-flash` | fallback only, same override pattern as `DEFAULT_GEMINI_PROVIDER` |
 | `GENERATION_TEMPERATURE` | 0.3 | main answer-generation call |
@@ -252,7 +252,7 @@ START -> intent_guard -> retrieve -> generate -> END
                        -> reformat -> END
                        -> lawyer_lookup -> END
                        -> platform_guide -> END
-                       -> staff_data -> END   (lawyers only)
+                       -> staff_data -> END   (lawyers and admins only)
                        -> safety_fallback / out_of_scope_fallback /
                           security_fallback / service_unavailable_fallback -> END
 retrieve -> fallback -> END   (no chunks found)
@@ -261,7 +261,8 @@ retrieve -> fallback -> END   (no chunks found)
 1. **`intent_guard`** — a keyword blocklist catches obvious prompt-injection
    attempts without calling the LLM; otherwise Gemini classifies the
    question (JSON mode) into `LEGAL` / `LAWYER` / `GUIDE` / `MY_DATA` (only
-   offered when the asker is a lawyer) / `UNSAFE` / `OUT_OF_SCOPE` /
+   offered when the asker is a lawyer or an admin, each with their own
+   description of it) / `UNSAFE` / `OUT_OF_SCOPE` /
    `PROMPT_INJECTION` / `SERVICE_UNAVAILABLE` (fails closed after repeated
    Gemini errors), and also returns whether it's reformat-only, a greeting,
    the detected language, and a Vietnamese translation of the question
@@ -326,6 +327,15 @@ retrieve -> fallback -> END   (no chunks found)
    lawyer's `LAWYER` question gets the directory tools without
    `prepare_booking`. A client never sees the `MY_DATA` label, and a
    question without a data token can't reach this node.
+   An **admin** (`persona: "admin"`) gets the same node with their own nine
+   tools over `GET /assistant-data/admin/*` (`staff_admin_tools.py`,
+   `prompts/staff_assistant/admin_system.md`): platform overview, finance
+   (the finance screen's figures plus money moved per period), the queues
+   to work through, top lawyers, supply and demand per practice area, one
+   consultation by slug (a pasted page address works), one account by email
+   or name, the document library and the AI question statistics. Each tool
+   says which admin pages its answer links to, so the cards never come from
+   the model.
 7. **`reformat`** handles "restate/shorten/translate the previous answer"
    without a new retrieval pass, reusing a real assistant answer from
    `history` — any kind (a greeting or a refusal too), the latest by
@@ -336,6 +346,10 @@ retrieve -> fallback -> END   (no chunks found)
    `lawyer_assistant/asker_lawyer.md` (themselves left out of the search,
    read from the backend's `/assistant-data/lawyer/me`) and
    `platform_guide/asker_lawyer.md` (only the lawyer part of the guide).
+   An admin gets the `audience_admin.md`, `lawyer_assistant/asker_admin.md`
+   (public lawyer info, no booking) and `platform_guide/asker_admin.md`
+   (the admin portal's how-to, which the shared guide doesn't have)
+   variants.
 
 ### Conversation memory
 
