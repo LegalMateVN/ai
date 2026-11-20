@@ -454,6 +454,33 @@ Công sức: S ≈ 1 PR nhỏ trong 1 buổi, M ≈ 1–2 ngày hoặc 2 PR, L �
 - Đánh đổi: guard là model lite (`gemini-3.5-flash-lite`, thinking 256) và
   không đọc tài liệu luật, nên tỉ lệ hỏi lại phải đo lại bằng
   `evals/run_clarify_eval.py` trước/sau.
+- **CHƯA MERGE — vấn đề còn mở (đo 20/11/2026, Gemini AI Studio, ES 1.712
+  chunk):**
+
+  | | develop | branch này |
+  |---|---|---|
+  | Câu rõ ràng bị hỏi lại | 0/13 | 0/13 |
+  | Trả lời sau khi được hỏi lại | 0/2 hỏi lại | 0/2 hỏi lại |
+  | Câu mơ hồ được hỏi lại (4 câu × 3 lần) | **5/12** | **0/12** |
+  | Câu mơ hồ, lần chạy đầu của eval | 1/4 | 1/4 |
+  | Lượt lộ hướng dẫn | 0/16 | 0/16 |
+  | Thời gian khi hỏi lại | 65–85 s | 2 s |
+
+  Ca "chồng đứng tên mảnh đất" develop hỏi lại 3/3, branch 0/3; ca "con đánh
+  bạn" develop 2/3, branch 0/3 (1 lần hỏi ở lượt chạy đầu). Guard lite
+  (thinking 256, temperature 0, không đọc tài liệu, "phân vân thì để rỗng")
+  gần như không đề xuất câu hỏi lại. Lỗi lộ hướng dẫn cũng hiếm hơn tưởng:
+  0/16 lượt trên develop, Mongo trên Mac (83 câu trả lời) không có ca nào.
+- Hướng xử lý đang cân nhắc:
+  1. Thêm một lời gọi quyết định riêng bằng model chính, có đọc tài liệu, chỉ
+     trả JSON (hỏi lại hay không + câu hỏi), chỉ chạy khi guard thấy câu hỏi
+     là tình huống riêng — vẫn tách quyết định khỏi lượt viết câu trả lời.
+  2. Sửa prompt guard cho hỏi nhiều hơn (rẻ nhất, khó đạt 5/12, dễ hỏi nhầm
+     câu rõ ràng).
+  3. Giữ develop, chỉ thêm các câu quy tắc 3a/3b bắt viết vào
+     `SANCTIONED_COPIES` của 4.8 (ít thay đổi nhất, vẫn là chữa triệu chứng).
+  Lỗi báo nhầm của 4.8 trên develop (quy tắc 3a/3b) vẫn còn cho tới khi chọn
+  một hướng.
 
 **G. 👍/👎**
 
