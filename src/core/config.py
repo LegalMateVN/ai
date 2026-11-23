@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -92,15 +93,25 @@ class Settings(BaseSettings):
     # always answer straight away.
     clarify_enabled: bool = True
     # The clarify decision (GenerationService.decide_clarify) is its own
-    # call to the answer model, run alongside the answer. Its thinking is
-    # automatic and counts against this cap; a truncated reply just means
-    # "answer now".
+    # call, returning JSON. Model: empty = intent_guard_model (the fast
+    # lite model), "answer" = the turn's answer model (what it used before
+    # ai-upgrade-plan.md F4), or any model name. Measured on Vertex (F4):
+    # the lite model with no thinking catches more ambiguous questions than
+    # the answer model thinking automatically, in ~1 s instead of ~8 s.
+    clarify_decision_model: str = ""
+    # 0 = no thinking; -1 = automatic. Thinking counts against the token
+    # cap below; a truncated reply just means "answer now".
+    clarify_decision_thinking_budget: int = 0
     clarify_decision_max_output_tokens: int = 4096
-    # How long the answer's opening may be held back waiting for the
-    # decision (from when both calls start). The answer model usually
-    # thinks longer than this before its first words, so the wait is
-    # normally hidden; past it the turn answers without a decision.
-    clarify_decision_timeout_seconds: float = 30.0
+    # "parallel": the answer call starts alongside the decision and its
+    # opening is held back until the decision is known (an "ask" drops it).
+    # "before": the decision runs first and the answer call starts only if
+    # it says answer — a clarified turn spends no answer tokens, an
+    # answered one waits for the decision first.
+    clarify_decision_mode: Literal["parallel", "before"] = "parallel"
+    # How long the turn waits for the decision (from when it starts); past
+    # it the turn answers without one.
+    clarify_decision_timeout_seconds: float = 5.0
     chat_history_pending_pairs: int = 1
     # intent_guard runs on every question, so it only gets the summary and
     # the last few pairs, each answer cut short.

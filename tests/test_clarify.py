@@ -1,11 +1,13 @@
 """Clarifying questions (ai-upgrade-plan.md Phần 4, F, F2 and F3).
 
 A separate call, GenerationService.decide_clarify, judges whether a missing
-fact would flip the legal conclusion (the answer model, reading the
-sources, replying in JSON). AskService runs it alongside the answer call
-and holds the answer's opening until it knows: "ask" sends the decision's
-one short question with status "clarify" and drops the answer before any
-of it is shown; otherwise the answer streams as usual. The turn right after
+fact would flip the legal conclusion (by default the lite model with no
+thinking, reading the sources, replying in JSON — F4). With
+clarify_decision_mode "parallel" AskService runs it alongside the answer
+call and holds the answer's opening until it knows: "ask" sends the
+decision's one short question with status "clarify" and drops the answer
+before any of it is shown; otherwise the answer streams as usual. With
+"before" the answer call only starts once the decision says answer. The turn right after
 a clarification must answer (never two in a row). The answer prompt itself
 says nothing about clarifying — the old (a)(b)(c) rules there made the
 model once weigh them out loud in the answer.
@@ -35,6 +37,9 @@ from src.services.intent_guard_service import IntentClassification
 _CITATION = Citation(index=1, text="Điều 1", content="Nội dung", score=1.0)
 _QUESTION = "Bạn ký hợp đồng lao động xác định thời hạn hay không?"
 _ASK = ClarifyDecision(question=_QUESTION, reason="loại hợp đồng đổi kết luận")
+# decide_clarify's JSON: one boolean per condition, all must hold to ask.
+_ALL_HOLD = {"sources_relevant": True, "own_case_missing_fact": True, "flips_yes_no": True}
+_NONE_HOLD = {"sources_relevant": True, "own_case_missing_fact": True, "flips_yes_no": False}
 
 
 def _service(
@@ -338,6 +343,74 @@ def test_clarify_can_be_switched_off(dummy_settings_env, monkeypatch):
     assert _text(events) == "Theo Điều 1…[[1]]"
 
 
+# --- clarify_decision_mode "before" -------------------------------------------
+
+
+@pytest.fixture
+def decide_before(monkeypatch):
+    from src.core.config import get_settings
+
+    monkeypatch.setenv("CLARIFY_DECISION_MODE", "before")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def test_before_mode_never_starts_the_answer_when_it_asks(
+    dummy_settings_env, monkeypatch, decide_before
+):
+    started: list[bool] = []
+    service, _, _ = _service(
+        monkeypatch, [lambda: started.append(True), "Theo Điều 1..."], decision=_ASK
+    )
+
+    events = list(service.ask_stream("Công ty cho tôi nghỉ việc có đúng không?", []))
+
+    assert started == []  # the answer stream was never read
+    assert _text(events) == _QUESTION
+    assert events[-1]["status"] == AskStatus.CLARIFY.value
+
+
+def test_before_mode_starts_the_answer_after_the_decision(
+    dummy_settings_env, monkeypatch, decide_before
+):
+    order: list[str] = []
+
+    def _decision(*args):
+        time.sleep(0.1)
+        order.append("decided")
+        return ClarifyDecision()
+
+    service, _, _ = _service(
+        monkeypatch,
+        [lambda: order.append("answer started"), "Theo Điều 1...[[1]]"],
+        decision=_decision,
+    )
+
+    events = list(service.ask_stream("Người lao động được nghỉ phép bao nhiêu ngày?", []))
+
+    assert order == ["decided", "answer started"]
+    assert _text(events) == "Theo Điều 1...[[1]]"
+    assert events[-1]["status"] == AskStatus.ANSWERED.value
+
+
+def test_before_mode_non_stream(dummy_settings_env, monkeypatch, decide_before):
+    asked = _ASK._replace(usage=TokenUsage(prompt_tokens=700))
+    service, calls, _ = _service(monkeypatch, ["Theo Điều 1..."], decision=asked)
+
+    response = service.ask("Công ty cho tôi nghỉ việc có đúng không?", [])
+
+    assert calls == []  # generate_answer never called
+    assert response.status == AskStatus.CLARIFY
+    assert response.answer == _QUESTION
+    assert response.token_usage.prompt_tokens >= 700
+
+    service, calls, _ = _service(monkeypatch, ["Theo Điều 1...[[1]]"])
+    response = service.ask("Người lao động được nghỉ phép bao nhiêu ngày?", [])
+    assert len(calls) == 1
+    assert response.status == AskStatus.ANSWERED
+
+
 # --- decide_clarify itself --------------------------------------------------
 
 
@@ -373,7 +446,7 @@ def _decide(reply, **kwargs) -> ClarifyDecision:
 @pytest.mark.real_clarify_decision
 def test_decide_clarify_returns_the_question(dummy_settings_env):
     decision = _decide(
-        {"reason": "tài sản riêng hay chung", "clarify": True, "question": f"  {_QUESTION} "}
+        {"reason": "tài sản riêng hay chung", **_ALL_HOLD, "question": f"  {_QUESTION} "}
     )
     assert decision.question == _QUESTION
     assert decision.reason == "tài sản riêng hay chung"
@@ -383,12 +456,16 @@ def test_decide_clarify_returns_the_question(dummy_settings_env):
 @pytest.mark.parametrize(
     "reply",
     [
-        {"reason": "đủ dữ kiện", "clarify": False, "question": ""},
+        {"reason": "đủ dữ kiện", **_NONE_HOLD, "question": ""},
         # "Ask" without a usable question.
-        {"reason": "r", "clarify": True, "question": ""},
-        {"reason": "r", "clarify": True, "question": "Theo Điều 1 thì bạn được chia."},
-        {"reason": "r", "clarify": True, "question": "Bạn có giấy tờ không? [[1]]"},
-        {"reason": "r", "clarify": True, "question": "Bạn " * 150 + "có không?"},
+        {"reason": "r", **_ALL_HOLD, "question": ""},
+        {"reason": "r", **_ALL_HOLD, "question": "Theo Điều 1 thì bạn được chia."},
+        {"reason": "r", **_ALL_HOLD, "question": "Bạn có giấy tờ không? [[1]]"},
+        {"reason": "r", **_ALL_HOLD, "question": "Bạn " * 150 + "có không?"},
+        # One condition doesn't hold (or is missing), whatever the question.
+        {"reason": "r", **_ALL_HOLD, "sources_relevant": False, "question": _QUESTION},
+        {"reason": "r", **_ALL_HOLD, "own_case_missing_fact": False, "question": _QUESTION},
+        {"reason": "r", "sources_relevant": True, "own_case_missing_fact": True, "question": _QUESTION},
         # A truncated or malformed reply.
         '{"reason": "tài sản riêng hay chung", "clarify": tr',
         "[]",
@@ -403,7 +480,7 @@ def test_decide_clarify_answers_now_unless_it_has_one_short_question(
 
 @pytest.mark.real_clarify_decision
 def test_decision_prompt_is_static_and_the_turn_goes_last(dummy_settings_env):
-    generator = _generator({"reason": "r", "clarify": False, "question": ""})
+    generator = _generator({"reason": "r", **_NONE_HOLD, "question": ""})
     generator.decide_clarify("Câu một?", "lịch sử A", "TÀI LIỆU 1", "Vietnamese")
     generator.decide_clarify("Câu hai?", "lịch sử B", "TÀI LIỆU 2", "English")
 
@@ -415,6 +492,50 @@ def test_decision_prompt_is_static_and_the_turn_goes_last(dummy_settings_env):
     turn = second["contents"]
     assert turn.index("lịch sử B") < turn.index("TÀI LIỆU 2") < turn.index("Câu hai?")
     assert "English" in turn
+
+
+@pytest.mark.real_clarify_decision
+def test_decision_uses_the_lite_model_without_thinking_by_default(dummy_settings_env):
+    generator = _generator({"reason": "r", **_NONE_HOLD, "question": ""})
+    generator.decide_clarify("Câu hỏi?", "", "TÀI LIỆU 1")
+
+    (request,) = generator.client.models.requests
+    assert request["model"] == generator.settings.intent_guard_model
+    assert request["model"] != generator.model
+    assert request["config"].thinking_config.thinking_budget == 0
+    assert request["config"].model_selection_config is None
+
+
+@pytest.mark.real_clarify_decision
+@pytest.mark.parametrize(
+    ("configured", "answer_model", "expected", "optimizer"),
+    [
+        ("answer", "gemini-answer", "gemini-answer", False),
+        ("answer", "model-optimizer-exp-04-09", "model-optimizer-exp-04-09", True),
+        ("gemini-other", "gemini-answer", "gemini-other", False),
+    ],
+)
+def test_decision_model_can_be_configured(
+    dummy_settings_env, monkeypatch, configured, answer_model, expected, optimizer
+):
+    from src.core.config import get_settings
+
+    monkeypatch.setenv("CLARIFY_DECISION_MODEL", configured)
+    monkeypatch.setenv("CLARIFY_DECISION_THINKING_BUDGET", "-1")
+    get_settings.cache_clear()
+    try:
+        generator = GenerationService(model=answer_model)
+        generator.client = type(
+            "_Client", (), {"models": _FakeModels({"reason": "", **_NONE_HOLD, "question": ""})}
+        )()
+        generator.decide_clarify("Câu hỏi?", "", "TÀI LIỆU 1")
+    finally:
+        get_settings.cache_clear()
+
+    (request,) = generator.client.models.requests
+    assert request["model"] == expected
+    assert request["config"].thinking_config.thinking_budget == -1
+    assert (request["config"].model_selection_config is not None) is optimizer
 
 
 # --- The answer prompt ------------------------------------------------------

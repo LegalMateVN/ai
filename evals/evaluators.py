@@ -181,11 +181,12 @@ def clarify_is_one_short_question(outputs: dict, reference_outputs: dict) -> dic
     return result
 
 
-def clarify_rates(rows: list[tuple[dict, dict]]) -> dict:
+def clarify_rates(rows: list[tuple[dict, dict]], split_held_out: bool = False) -> dict:
     """Clarify rate per group from (outputs, reference_outputs) pairs:
     "clear" (expected_clarify False, no history), "ambiguous" (expected
     True) and "after_clarify" (the reply to a clarification). Each value is
-    (clarified, total).
+    (clarified, total). split_held_out: report the held-out cases (see
+    evals/dataset.py) as their own groups, "held_out/<group>".
     """
     groups: dict[str, list[int]] = {}
     for outputs, reference in rows:
@@ -196,6 +197,8 @@ def clarify_rates(rows: list[tuple[dict, dict]]) -> dict:
             group = "after_clarify"
         else:
             group = "ambiguous" if expected else "clear"
+        if split_held_out and reference.get("held_out"):
+            group = f"held_out/{group}"
         counts = groups.setdefault(group, [0, 0])
         counts[0] += outputs.get("status") == "clarify"
         counts[1] += 1

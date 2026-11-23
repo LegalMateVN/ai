@@ -233,7 +233,7 @@ Elasticsearch trên Mac đang trống, nên mọi câu hỏi pháp lý sẽ rơi
 
 ## Phần 4. Góp ý nâng cấp thêm (bước 4, lập kế hoạch 17/11/2026)
 
-Đã làm: ✅ (bước 3) bỏ marker `[[n]]` khỏi history. ✅ 4.1 (A), ✅ 4.2 (H), ✅ 4.3 (E), ✅ 4.5 (G), ✅ 4.6 (F), ✅ 4.9 (F3).
+Đã làm: ✅ (bước 3) bỏ marker `[[n]]` khỏi history. ✅ 4.1 (A), ✅ 4.2 (H), ✅ 4.3 (E), ✅ 4.5 (G), ✅ 4.6 (F), ✅ 4.9 (F3), ✅ 4.10 (F4).
 
 ### Hiện trạng liên quan (đã đọc code trên develop)
 
@@ -551,6 +551,100 @@ mà kết luận ngược nhau" là phán đoán pháp lý — guard lite của 
   Thời gian hỏi lại trong eval (`ask()`, chờ cả câu trả lời viết xong) là
   29,5 s; qua stream câu hỏi được gửi ngay khi có quyết định.
 
+**F4. Lời gọi quyết định dùng model lite, không thinking (4.10, 23/11/2026)**
+
+Đo sáng 23/11 (chạy lại riêng lời gọi quyết định): model chính, thinking tự
+động hỏi đúng 18/30 câu mơ hồ, mất ~7,9 s, 3 lần JSON bị cắt; model lite
+(`gemini-3.5-flash-lite`) thinking 0 hỏi đúng 28/30, hỏi nhầm 2/63, ~1,2 s,
+không lỗi. 10 câu mơ hồ cũ đã dùng để chỉnh prompt nên lần này so trên một
+bộ mới.
+
+- Bộ eval giữ riêng (`held_out=True` trong `evals/dataset.py`, chưa từng
+  dùng để chỉnh prompt): 13 câu mơ hồ (lao động, bảo hiểm, đất đai, hôn
+  nhân, thừa kế, giao thông, tuổi chịu TNHS, thương tích, hợp đồng thuê,
+  tiêu dùng, 2 câu thuế, 1 câu tiếng Anh), 14 câu "trông giống" nhưng rõ
+  ràng (đã nêu sự kiện, chỉ đổi mức độ, "tôi có thể làm gì", câu hỏi chung,
+  1 câu tiếng Anh viết lại từ lượt 👎 duy nhất trong DB), 2 câu trả lời sau
+  câu hỏi lại. `run_clarify_eval.py` báo riêng nhóm `held_out/…`.
+- Cấu hình mới (`src/core/config.py`):
+  - `CLARIFY_DECISION_MODEL`: rỗng = `intent_guard_model` (lite, mặc định),
+    `answer` = model trả lời của lượt (như F3, giữ `model_selection_config`
+    khi là Model Optimizer), hoặc tên model bất kỳ.
+  - `CLARIFY_DECISION_THINKING_BUDGET`: mặc định 0 (Vertex nhận 0 với
+    model lite; -1 = tự động).
+  - `CLARIFY_DECISION_MODE`: `parallel` (như F3: câu trả lời chạy cùng lúc,
+    giữ lại chờ quyết định) hoặc `before` (quyết định trước, chỉ gọi model
+    trả lời khi quyết định là trả lời: lượt hỏi lại không tốn token trả lời).
+  - `CLARIFY_DECISION_TIMEOUT_SECONDS`: 30 → 5 s.
+- `run_clarify_eval.py` chạy qua `ask_stream`: đo thời gian tới chữ đầu
+  (câu trả lời hoặc câu hỏi lại), thời gian lời gọi quyết định, lỗi/quá
+  giờ, token của lượt; `--workers`, `--out` (JSONL). Dòng in nghiêng bắt
+  buộc của câu trả lời web không còn bị tính là "trùng prompt".
+- **So sánh (Vertex AI, mọi câu có `expected_clarify`, mỗi câu 3 lần; a, b,
+  c chạy cùng lúc, 2 lượt song song mỗi cấu hình; b2 chạy một mình, 6 lượt
+  song song):**
+
+  | | (a) develop: model chính, thinking -1, 30 s, parallel | (b) lite, thinking 0, parallel | (c) lite, thinking 0, before | **(b2) = (b) + sửa prompt** |
+  |---|---|---|---|---|
+  | Câu mơ hồ được hỏi lại, bộ cũ | 21/30 | 28/30 | 25/30 | 24/30 |
+  | Câu mơ hồ được hỏi lại, **bộ giữ riêng** | 17/39 (44%) | 28/39 (72%) | 32/39 (82%) | **27/39 (69%)** |
+  | Câu rõ ràng bị hỏi nhầm (cũ + giữ riêng) | 0/105 | 7/105 | 7/105 | **0/105** |
+  | Lượt sau câu hỏi lại bị hỏi lại | 0/15 | 0/15 | 0/15 | 0/15 |
+  | Chữ đầu, câu rõ ràng (trung vị) | 28,8 s | 28,3 s | 32,2 s | 29,5 s |
+  | Chữ đầu, câu hỏi lại (trung vị) | 26,2 s | 4,3 s | 4,3 s | 9,4 s ¹ |
+  | Lời gọi quyết định (trung vị / p90) | 7,0 / 15,8 s | 1,3 / 1,9 s | 1,3 / 1,7 s | 1,4 s |
+  | Lỗi JSON / quá giờ | 2 / 6 (30 s; 1 lần treo 595 s) | 0 / 5 (5 s) | 0 / 6 | 0 / 4 |
+  | Token cả lượt, câu rõ ràng / hỏi lại (trung vị) | 20.744 / 15.551 | 18.977 / 11.468 | 19.512 / 11.271 | 19.624 / 11.927 |
+  | Lộ hướng dẫn | 0 | 0 ² | 0 | 0 |
+
+  ¹ Lời gọi quyết định vẫn 1,4 s; phần trước nó (guard, tìm tài liệu, tìm
+  web) trung vị 8,0 s thay vì 2,8 s ở (b) vì b2 chạy 6 lượt cùng một cấu
+  hình cùng lúc. ² Một câu "không tìm thấy" của quy tắc 1, được phép chép.
+  Lượt hỏi lại ở chế độ `parallel` không tính token của lời gọi trả lời bị
+  bỏ giữa chừng (Gemini chỉ trả usage ở cuối stream), nên chi phí thật cao
+  hơn một chút so với bảng; ở `before` thì không có lời gọi đó.
+- Đọc lý do (`reason`) của (b)/(c): phần lớn câu hỏi nhầm là model lite
+  viết lý do "câu hỏi chung, trả lời ngay" nhưng cờ `clarify` lại là true
+  (vd "uống bia lái xe phạt bao nhiêu" 6/6 lần hỏi nồng độ cồn); ngoài ra
+  model hiểu điều kiện (b) chỉ dành cho câu hình sự ("không phải hỏi về tội
+  phạm nên không hỏi lại" ở câu thuế, đất đai), hỏi cả ngoại lệ hiếm ("ví 2
+  triệu có phải cổ vật/di vật không") và một lần viết tiếng Việt không dấu.
+  **Sửa một lần** (`clarify_decision.md` + schema): bỏ cờ `clarify`, thay
+  bằng 3 cờ riêng cho từng điều kiện (`sources_relevant`,
+  `own_case_missing_fact`, `flips_yes_no`), code chỉ hỏi khi cả 3 là true
+  (`CLARIFY_CONDITIONS`); ghi rõ áp dụng cho mọi lĩnh vực; thêm vào "KHÔNG
+  hỏi lại": câu "bao nhiêu / những gì / thế nào" và ngoại lệ hiếm; tiếng
+  Việt phải có dấu. Kết quả b2: hỏi nhầm 7 → 0/105, bộ giữ riêng giữ nguyên
+  (28 → 27/39), bộ cũ giảm nhẹ (28 → 24/30).
+- Không chạy (d) (lite, thinking 512): (b) không bỏ sót nhiều ở bộ giữ
+  riêng, và lỗi chính (lý do mâu thuẫn với cờ) đã sửa bằng schema.
+- **Chọn b2: lite, thinking 0, `parallel`, prompt đã sửa** — đó là mặc định
+  trong code. Theo thứ tự tiêu chí: độ đúng trên bộ giữ riêng 69% so với 44%
+  của develop và không hỏi nhầm câu nào; (c) `before` có cùng quyết định
+  (chênh 28 vs 32/39 giữa b và c chỉ là dao động, cùng một cấu hình quyết
+  định) nhưng mọi lượt trả lời phải chờ thêm ~1,3 s (p90 1,7 s, tối đa 11 s)
+  trước khi gọi model trả lời, trong khi ở `parallel` lời gọi trả lời bị bỏ
+  chỉ chạy ~1,4 s nên tốn ít. Câu hỏi lại tới tay người dùng sau ~4 s thay
+  vì ~26 s; chi phí lời gọi quyết định gần như không đáng kể (lite, không
+  thinking).
+- Vẫn còn bỏ sót: "bán quần áo online có phải nộp thuế" 0/3 (model coi là
+  câu hỏi chung, trả lời bằng ngưỡng doanh thu), "bố mất không di chúc" 0/3
+  (nguồn chỉ có BLHS, điều kiện (a) không đạt — đúng theo luật), "lái ô tô
+  gây chết người" 1/3. Khi nạp thêm luật (4.4) nên đo lại.
+- Câu hỏi lại chưa tốt (b2, 51 câu): 13 câu dài hơn 30 từ, chủ yếu do nửa
+  câu mở đầu "Để biết bạn có…"; một số hỏi gộp hai sự kiện. Lạc đề: "em trai
+  lấy trộm xe máy" hỏi giá trị xe và tiền án thay vì tuổi; "tai nạn trên
+  đường đi làm về" hỏi thêm tỷ lệ suy giảm khả năng lao động (không đổi
+  CÓ/KHÔNG); "đây có phải là duy nhất" thiếu chữ "căn nhà". Câu tiếng Anh
+  được hỏi lại bằng tiếng Anh. Không câu nào chèn `[[n]]` hay nhắc tới
+  nguồn/hướng dẫn.
+- Thử end-to-end qua backend (container AI tạm chạy src của nhánh): câu "chồng
+  đứng tên mảnh đất, ly hôn có được chia" → `clarify` (chữ đầu 8,9 s, qua
+  nhánh web: nguồn nội bộ chỉ có BLHS nên lần quyết định đầu là "không liên
+  quan", lần thứ hai trên kết quả web thì hỏi lại); trả lời "mua chung sau
+  khi cưới" → `answered`, 3 trích dẫn web; câu "bao nhiêu tuổi phải chịu
+  TNHS" → `answered`, 1 trích dẫn, không hỏi lại.
+
 **G. 👍/👎**
 
 - fe-be: bảng `ChatMessageFeedback` (messageId, userId, rating, lý do tuỳ chọn, requestId), API `POST /chats/messages/:id/feedback`, nút trên web và mobile, trang admin lọc 👎.
@@ -594,6 +688,7 @@ mà kết luận ngược nhau" là phán đoán pháp lý — guard lite của 
 | 4.7 | C (sắp lại prompt cho cache ngầm) | ai | Chỉ làm được sau khi 4.1 có số đo cache |
 | 4.8 | Chặn câu trả lời chép hướng dẫn (ai#28) | ai | Sửa nóng một ca lộ; thay bằng 4.9 |
 | 4.9 | F3: quyết định hỏi lại tách riêng, chạy song song | ai | Sửa nguyên nhân của 4.8, bỏ báo nhầm 3a/3b |
+| 4.10 | F4: quyết định hỏi lại bằng model lite, không thinking | ai | Hỏi lại nhanh hơn (~4 s thay vì ~26 s), đúng hơn trên bộ eval mới |
 
 **Đề xuất làm trước:** 4.1 (eval + đo đạc), rồi 4.2 (kiểm tra trước khi lên prod) và 4.3 (hiệu lực văn bản) trước khi bạn nạp thêm luật.
 
