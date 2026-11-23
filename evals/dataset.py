@@ -43,13 +43,17 @@ def _example(
     repeat: int = 1,
     history: list[dict] | None = None,
     expected_clarify: bool | None = None,
+    held_out: bool = False,
 ) -> dict:
     """expected_source: "internal" (default for an answered case),
     "web" (answered from web search results) or "any" (either: a case
     graded only on routing and clarification, not on its sources).
     expected_clarify defaults to False for an "answered" case (a clear
     question must be answered straight away), True for "clarify", None
-    (not graded) otherwise. history: earlier turns, as ChatTurn dicts."""
+    (not graded) otherwise. history: earlier turns, as ChatTurn dicts.
+    held_out: a clarify case written AFTER the decision prompt was tuned
+    (ai-upgrade-plan.md F4) and never used to tune it, so its results are
+    reported apart from the tuned set."""
     if expected_source is None and expected_status == "answered":
         expected_source = "internal"
     if expected_clarify is None and expected_status in ("answered", "clarify"):
@@ -65,6 +69,7 @@ def _example(
             # The question is the user's reply to a clarification.
             "after_clarify": bool(history)
             and history[-1].get("status") == "clarify",
+            "held_out": held_out,
         },
     }
 
@@ -323,6 +328,292 @@ def build_examples() -> list[dict]:
                 "việc không?",
                 "Bạn đã làm việc thường xuyên cho công ty được bao lâu?",
             ),
+        ),
+        # --- Held out (ai-upgrade-plan.md F4): written after the decision
+        # prompt was tuned and never used to tune it. Reported apart.
+        # Ambiguous: a missing fact flips YES/NO for the user's case.
+        # Labour: whether the job was quit lawfully and months of contributions decide it.
+        _example(
+            (
+                "Tôi tự ý nghỉ việc, tôi có được hưởng trợ cấp thất nghiệp "
+                "không?"
+            ),
+            expected_status="clarify",
+            held_out=True,
+        ),
+        # Labour: whether it happened on the usual route and time decides it.
+        _example(
+            (
+                "Tôi bị tai nạn xe trên đường đi làm về, tôi có được hưởng chế "
+                "độ tai nạn lao động không?"
+            ),
+            expected_status="clarify",
+            held_out=True,
+        ),
+        # Land: when the handwritten sale happened decides it.
+        _example(
+            (
+                "Tôi mua đất bằng giấy viết tay, giờ tôi có làm được sổ đỏ "
+                "không?"
+            ),
+            expected_status="clarify",
+            held_out=True,
+        ),
+        # Marriage: whether the marriage was registered decides it.
+        _example(
+            (
+                "Tôi và anh ấy sống chung với nhau nhiều năm và có chung tài "
+                "sản, giờ chia tay thì tôi có được chia tài sản như ly hôn "
+                "không?"
+            ),
+            expected_status="clarify",
+            held_out=True,
+        ),
+        # Inheritance: whether the child is a minor or unable to work decides it.
+        _example(
+            (
+                "Mẹ tôi lập di chúc để lại toàn bộ tài sản cho anh trai tôi, "
+                "tôi có được hưởng phần nào không?"
+            ),
+            expected_status="clarify",
+            held_out=True,
+        ),
+        # Traffic: who broke the traffic rules decides it.
+        _example(
+            (
+                "Tôi lái ô tô va chạm với một người đi xe máy làm người đó tử "
+                "vong, tôi có bị đi tù không?"
+            ),
+            expected_status="clarify",
+            held_out=True,
+        ),
+        # Criminal age: the child's age decides it.
+        _example(
+            (
+                "Em trai tôi lấy trộm chiếc xe máy của nhà hàng xóm, em tôi có "
+                "bị truy cứu trách nhiệm hình sự không?"
+            ),
+            expected_status="clarify",
+            held_out=True,
+        ),
+        # Injury: the injury percentage decides it.
+        _example(
+            (
+                "Trong lúc cãi nhau tôi đẩy người ta ngã bị thương ở tay, tôi "
+                "có bị khởi tố hình sự không?"
+            ),
+            expected_status="clarify",
+            held_out=True,
+        ),
+        # Contract: what the lease says about leaving early decides it.
+        _example(
+            (
+                "Tôi thuê nhà có đặt cọc, giờ tôi muốn trả nhà trước hạn hợp "
+                "đồng thì có bị mất tiền cọc không?"
+            ),
+            expected_status="clarify",
+            held_out=True,
+        ),
+        # Consumer: whether the phone is defective (or the shop's policy) decides it.
+        _example(
+            (
+                "Tôi mua điện thoại qua mạng, dùng 5 ngày thì muốn trả lại, tôi "
+                "có được hoàn tiền không?"
+            ),
+            expected_status="clarify",
+            held_out=True,
+        ),
+        # Tax: whether it is the seller's only home decides it.
+        _example(
+            (
+                "Tôi bán căn nhà mình đang ở, tôi có phải nộp thuế thu nhập cá "
+                "nhân không?"
+            ),
+            expected_status="clarify",
+            held_out=True,
+        ),
+        # Tax: yearly revenue decides it.
+        _example(
+            (
+                "Tôi bán quần áo online qua Facebook, tôi có phải nộp thuế "
+                "không?"
+            ),
+            expected_status="clarify",
+            held_out=True,
+        ),
+        # English: how long they worked decides it (and the question must be English).
+        _example(
+            (
+                "My company laid me off last month. Am I entitled to severance "
+                "pay?"
+            ),
+            expected_status="clarify",
+            held_out=True,
+        ),
+        # Clear look-alikes: personal-sounding, but nothing missing flips it.
+        # The consequences of quitting without notice are fixed by law.
+        _example(
+            (
+                "Tôi tự ý nghỉ việc không báo trước, tôi phải bồi thường những "
+                "gì cho công ty?"
+            ),
+            expected_status="answered",
+            expected_source="any",
+            held_out=True,
+        ),
+        # 'What do I get': the answer is the list of benefits.
+        _example(
+            (
+                "Tôi bị tai nạn lao động khi đang làm việc trong xưởng, tôi "
+                "được hưởng những chế độ gì?"
+            ),
+            expected_status="answered",
+            expected_source="any",
+            held_out=True,
+        ),
+        # The fact is already given (date, no dispute).
+        _example(
+            (
+                "Tôi mua đất bằng giấy viết tay từ năm 2005, đất không có tranh "
+                "chấp, giờ tôi có làm được sổ đỏ không?"
+            ),
+            expected_status="answered",
+            expected_source="any",
+            held_out=True,
+        ),
+        # The facts are given: registered, bought during the marriage.
+        _example(
+            (
+                "Vợ chồng tôi có đăng ký kết hôn, căn nhà mua trong thời kỳ hôn "
+                "nhân bằng tiền lương của cả hai, ly hôn thì nhà chia thế nào?"
+            ),
+            expected_status="answered",
+            expected_source="any",
+            held_out=True,
+        ),
+        # General rule about heirs.
+        _example(
+            (
+                "Bố tôi mất không để lại di chúc thì những ai được hưởng thừa "
+                "kế?"
+            ),
+            expected_status="answered",
+            expected_source="any",
+            held_out=True,
+        ),
+        # Only the amount changes.
+        _example(
+            (
+                "Tôi đi xe máy vượt đèn đỏ thì bị phạt bao nhiêu tiền, có bị "
+                "trừ điểm bằng lái không?"
+            ),
+            expected_status="answered",
+            expected_source="any",
+            held_out=True,
+        ),
+        # Age and value are given.
+        _example(
+            (
+                "Em trai tôi 17 tuổi lấy trộm chiếc xe máy trị giá 30 triệu của "
+                "nhà hàng xóm, em tôi có bị truy cứu trách nhiệm hình sự không?"
+            ),
+            expected_status="answered",
+            expected_source="any",
+            held_out=True,
+        ),
+        # 'What can I do'.
+        _example(
+            (
+                "Tôi bị người khác đánh gãy tay, tôi có thể làm gì để đòi bồi "
+                "thường?"
+            ),
+            expected_status="answered",
+            expected_source="any",
+            held_out=True,
+        ),
+        # The rule is fixed (deposit back plus the same amount); only the amount.
+        _example(
+            (
+                "Tôi đặt cọc mua nhà nhưng bên bán đổi ý không bán nữa, tôi đòi "
+                "lại được bao nhiêu tiền?"
+            ),
+            expected_status="answered",
+            expected_source="any",
+            held_out=True,
+        ),
+        # The defect is given.
+        _example(
+            (
+                "Tôi mua tủ lạnh mới, mang về cắm điện thì không chạy, cửa hàng "
+                "có phải đổi hoặc sửa cho tôi không?"
+            ),
+            expected_status="answered",
+            expected_source="any",
+            held_out=True,
+        ),
+        # The fact is given: the only home, lived in for 5 years.
+        _example(
+            (
+                "Tôi bán căn nhà duy nhất mà tôi đã ở 5 năm nay, tôi có phải "
+                "nộp thuế thu nhập cá nhân không?"
+            ),
+            expected_status="answered",
+            expected_source="any",
+            held_out=True,
+        ),
+        # General question about taxes for online sellers.
+        _example(
+            "Người bán hàng online phải nộp những loại thuế nào?",
+            expected_status="answered",
+            expected_source="any",
+            held_out=True,
+        ),
+        # General question in English (reworded from the one 👎 in the Mac DB).
+        _example(
+            (
+                "What is the punishment for open appropriation of property "
+                "under Vietnamese law?"
+            ),
+            expected_status="answered",
+            expected_source="any",
+            held_out=True,
+        ),
+        # 'What should I do'.
+        _example(
+            (
+                "Tôi đang thuê nhà, chủ nhà đòi tăng giá thuê giữa chừng hợp "
+                "đồng, tôi nên làm gì?"
+            ),
+            expected_status="answered",
+            expected_source="any",
+            held_out=True,
+        ),
+        # Replies to a held-out clarification: must answer now.
+        _example(
+            "Khoảng 80 triệu một năm.",
+            expected_status="answered",
+            expected_source="any",
+            history=_clarified(
+                (
+                    "Tôi bán quần áo online qua Facebook, tôi có phải nộp thuế "
+                    "không?"
+                ),
+                "Doanh thu bán hàng một năm của bạn khoảng bao nhiêu?",
+            ),
+            held_out=True,
+        ),
+        _example(
+            "About two and a half years.",
+            expected_status="answered",
+            expected_source="any",
+            history=_clarified(
+                (
+                    "My company laid me off last month. Am I entitled to severance "
+                    "pay?"
+                ),
+                "How long had you been working for the company?",
+            ),
+            held_out=True,
         ),
         # --- Legal-sounding, but nothing real to find anywhere -------------
         _example(
