@@ -127,3 +127,13 @@ def test_clarify_cases_are_graded_both_ways():
     for example in replies:
         assert example["outputs"]["expected_clarify"] is False
         assert example["inputs"]["history"][-1]["status"] == "clarify"
+
+
+def test_held_out_clarify_set_covers_both_sides():
+    # Kept apart from the cases the decision prompt was tuned on, so its
+    # results show whether the prompt generalises (ai-upgrade-plan.md F4).
+    held_out = [e["outputs"] for e in build_examples() if e["outputs"]["held_out"]]
+    ambiguous = [o for o in held_out if o["expected_clarify"] is True]
+    clear = [o for o in held_out if o["expected_clarify"] is False and not o["after_clarify"]]
+    assert len(ambiguous) >= 10 and len(clear) >= 10
+    assert any(o["after_clarify"] for o in held_out)
