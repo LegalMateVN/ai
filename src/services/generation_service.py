@@ -77,6 +77,12 @@ def _with_clarify_note(prompt: str, mode: str) -> str:
 # AskService alongside the answer call, see decide_clarify.
 CLARIFY_DECISION_PROMPT = load_prompt("generation/clarify_decision.md")
 CLARIFY_DECISION_INPUT_TEMPLATE = load_prompt("generation/clarify_decision_input.md")
+# One boolean per condition of clarify_decision.md, and the code asks only
+# when all three hold (CLARIFY_CONDITIONS). A single "clarify" flag was
+# often inconsistent with the model's own reasoning on the lite model (its
+# reason said "a general rule, answer now" and the flag said ask) — see
+# ai-upgrade-plan.md F4.
+CLARIFY_CONDITIONS = ("sources_relevant", "own_case_missing_fact", "flips_yes_no")
 CLARIFY_DECISION_SCHEMA = types.Schema(
     type=types.Type.OBJECT,
     properties={
@@ -84,11 +90,11 @@ CLARIFY_DECISION_SCHEMA = types.Schema(
         # reasoning has a field of its own instead of leaking into text the
         # user reads (the 4.8 incident).
         "reason": types.Schema(type=types.Type.STRING),
-        "clarify": types.Schema(type=types.Type.BOOLEAN),
+        **{name: types.Schema(type=types.Type.BOOLEAN) for name in CLARIFY_CONDITIONS},
         "question": types.Schema(type=types.Type.STRING),
     },
-    required=["reason", "clarify", "question"],
-    property_ordering=["reason", "clarify", "question"],
+    required=["reason", *CLARIFY_CONDITIONS, "question"],
+    property_ordering=["reason", *CLARIFY_CONDITIONS, "question"],
 )
 # A clarifying question longer than this is not the "one short question"
 # the prompt asks for (~30 words); it's treated as no decision.
@@ -105,9 +111,9 @@ class ClarifyDecision(NamedTuple):
 
 
 def _usable_clarify_question(data: dict) -> str:
-    """The question from a decision, or "" when it says answer now or the
-    question isn't one short question."""
-    if data.get("clarify") is not True:
+    """The question from a decision, or "" when a condition doesn't hold
+    or the question isn't one short question."""
+    if not all(data.get(name) is True for name in CLARIFY_CONDITIONS):
         return ""
     question = " ".join(str(data.get("question") or "").split())
     if (
@@ -528,7 +534,8 @@ class GenerationService:
         language: str = "Vietnamese",
     ) -> ClarifyDecision:
         """Whether to ask the user ONE clarifying question instead of
-        answering: the (a)(b)(c) conditions of clarify_decision.md, judged
+        answering: the (a)(b)(c) conditions of clarify_decision.md, each
+        answered on its own and all required (CLARIFY_CONDITIONS), judged
         with the sources (whether a missing fact flips the legal conclusion
         depends on them) in a call of its own, returning JSON. The model is
         clarify_decision_model (default the lite intent_guard_model, see
@@ -582,7 +589,8 @@ class GenerationService:
             elapsed_ms=(time.perf_counter() - started) * 1000,
         )
         print(
-            f"[clarify_decision] model={model} clarify={data.get('clarify')} "
+            f"[clarify_decision] model={model} "
+            f"conditions={[data.get(name) for name in CLARIFY_CONDITIONS]} "
             f"asked={bool(decision.question)} {decision.elapsed_ms:.0f}ms "
             f"reason={decision.reason[:200]!r}"
         )
