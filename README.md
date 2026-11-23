@@ -383,22 +383,32 @@ rewrite, the lawyer assistant, the platform guide) sees it as:
 
 When a missing fact would flip the legal conclusion for the user's own
 situation, the assistant asks ONE short question back (status `clarify`)
-instead of answering "it depends" (ai-upgrade-plan.md F3, step 4.9).
+instead of answering "it depends" (ai-upgrade-plan.md F3/F4, steps 4.9–4.10).
 
-- `GenerationService.decide_clarify` is a separate call to the answer model
-  (temperature 0, automatic thinking, JSON `{reason, clarify, question}`,
-  prompts `generation/clarify_decision.md` + `clarify_decision_input.md`).
-  It reads the same history and source blocks the answer will use. `reason`
-  is logged only, never shown.
-- It starts **alongside** the answer call (`AskService._start_clarify_decision`).
-  The answer is read on its own thread and held until the decision is known
+- `GenerationService.decide_clarify` is a separate call, by default to the
+  lite `INTENT_GUARD_MODEL` with no thinking (temperature 0, prompts
+  `generation/clarify_decision.md` + `clarify_decision_input.md`). It reads
+  the same history and source blocks the answer will use and returns JSON
+  `{reason, sources_relevant, own_case_missing_fact, flips_yes_no,
+  question}`: one boolean per condition, and the turn asks only when all
+  three are true. `reason` is logged only, never shown.
+- `CLARIFY_DECISION_MODE=parallel` (default): it starts **alongside** the
+  answer call (`AskService._start_clarify_decision`). The answer is read on
+  its own thread and held until the decision is known
   (`_hold_for_clarify_decision`): "ask" sends the question at once and drops
-  the answer before anything was shown; "answer" streams as usual.
+  the answer before anything was shown; "answer" streams as usual. `before`:
+  the decision runs first and the answer call only starts if it says answer.
+- `CLARIFY_DECISION_MODEL` (empty = lite; `answer` = the turn's answer
+  model; or any model name) and `CLARIFY_DECISION_THINKING_BUDGET` (0; -1 =
+  automatic) choose the decider. The lite model with no thinking was picked
+  on Vertex (ai-upgrade-plan.md F4): 69% of held-out ambiguous questions
+  asked vs 44% for the answer model, no clear question asked, decision
+  ~1.4 s vs ~7 s.
 - It only runs when clarifying is allowed (`CLARIFY_ENABLED`, and never two
   clarifications in a row), there are sources (documents or web results),
   the user didn't ask to search the web, and there are no attachments.
-- Any failure, a reply past `CLARIFY_DECISION_TIMEOUT_SECONDS` (30 s from
-  when both calls start) or a question that isn't one short question means
+- Any failure, a reply past `CLARIFY_DECISION_TIMEOUT_SECONDS` (5 s from
+  when the decision starts) or a question that isn't one short question means
   "answer now", with no fixed reply. `CLARIFY_DECISION_MAX_OUTPUT_TOKENS`
   caps its thinking + JSON.
 - The answer prompts (`system.md`, `system_web.md`) carry nothing about
@@ -410,7 +420,12 @@ instead of answering "it depends" (ai-upgrade-plan.md F3, step 4.9).
   from its prompts; node_metrics rows for `generate`/`generate_web` carry
   `prompt_overlap`, `clarify_decision_ms`, `answer_first_chunk_ms` and
   `clarified`.
-- Measure it with `poetry run python evals/run_clarify_eval.py [--repeat 3]`.
+- Measure it with `poetry run python evals/run_clarify_eval.py [--repeat 3]
+  [--workers 4] [--out rows.jsonl]`: clarify rate per group (the held-out
+  cases, never used to tune the prompt, reported apart), time to the first
+  chunk, decision time, errors/timeouts and turn tokens. The decision
+  settings above are read from the environment, so one run per
+  configuration compares them.
 
 ### Retrieval mechanics
 
