@@ -219,3 +219,18 @@ def test_clarify_matches_expected_and_rates():
         [(asked, ambiguous), (answered, ambiguous), (answered, clear), (answered, reply)]
     )
     assert rates == {"ambiguous": (1, 2), "clear": (0, 1), "after_clarify": (0, 1)}
+
+
+def test_clarify_rates_can_report_the_held_out_set_apart():
+    from evals.evaluators import clarify_rates
+
+    tuned = {"expected_clarify": True, "after_clarify": False}
+    held = {"expected_clarify": True, "after_clarify": False, "held_out": True}
+    asked = {"status": "clarify", "answer": "Bạn bao nhiêu tuổi?"}
+    rows = [(asked, tuned), (asked, held), ({"status": "answered"}, held)]
+
+    assert clarify_rates(rows) == {"ambiguous": (2, 3)}
+    assert clarify_rates(rows, split_held_out=True) == {
+        "ambiguous": (1, 1),
+        "held_out/ambiguous": (1, 2),
+    }
