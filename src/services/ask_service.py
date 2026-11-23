@@ -1143,6 +1143,15 @@ class AskService:
         node_name = "generate_web" if web else "generate"
         with self._timed_node(state, node_name) as metrics:
             self._log_node(node_name)
+            settled = None
+            if self.settings.clarify_decision_mode == "before":
+                # Decide first; the answer call only runs if it says answer.
+                settled = self._settle_clarify_decision(decision, decision_started)
+                decision = None
+                if settled is not None and settled.question:
+                    return self._clarified_reply(
+                        metrics, settled, state.get("token_usage", TokenUsage())
+                    )
             answer = self.generator.generate_answer(
                 self._question_for_answer(state, web),
                 state["history_text"],
@@ -1158,21 +1167,15 @@ class AskService:
             metrics.update(self._generation_metrics())
             usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
 
-            settled = self._settle_clarify_decision(decision, decision_started)
+            if decision is not None:
+                settled = self._settle_clarify_decision(decision, decision_started)
             if settled is not None:
-                metrics["clarify_decision_ms"] = round(settled.elapsed_ms)
-                usage = usage + settled.usage
                 if settled.question:
                     # The answer was written alongside but is dropped: the
                     # turn asks instead (ask() has no stream to cut short).
-                    metrics["clarified"] = True
-                    self._log_node("clarify")
-                    return {
-                        "answer": settled.question,
-                        "citations": [],
-                        "status": AskStatus.CLARIFY.value,
-                        "token_usage": usage,
-                    }
+                    return self._clarified_reply(metrics, settled, usage)
+                metrics["clarify_decision_ms"] = round(settled.elapsed_ms)
+                usage = usage + settled.usage
 
             # Even when retrieval found documents above the RRF threshold,
             # the model can still judge for itself that they don't actually
@@ -2098,6 +2101,21 @@ class AskService:
             state.get("language") or "Vietnamese",
         )
 
+    def _clarified_reply(
+        self, metrics: dict, settled: ClarifyDecision, usage: TokenUsage
+    ) -> dict:
+        """ask()'s result for a turn that asks settled.question instead of
+        answering; usage = the turn's usage before the decision."""
+        metrics["clarify_decision_ms"] = round(settled.elapsed_ms)
+        metrics["clarified"] = True
+        self._log_node("clarify")
+        return {
+            "answer": settled.question,
+            "citations": [],
+            "status": AskStatus.CLARIFY.value,
+            "token_usage": usage + settled.usage,
+        }
+
     def _settle_clarify_decision(
         self, decision: Future | None, started: float
     ) -> ClarifyDecision | None:
@@ -2130,12 +2148,32 @@ class AskService:
         sent at once, not after the answer model's first words (~20 s of
         thinking). Normally the decision arrives well before those, so an
         answered turn waits for nothing.
+
+        clarify_decision_mode "before": the decision is awaited first and
+        the answer stream (a generator, so its call hasn't started) is only
+        read when it says answer — a clarified turn never calls the answer
+        model.
         """
         if decision is None:
             yield from answer_stream
             return
 
         started = time.monotonic()
+        if self.settings.clarify_decision_mode == "before":
+            # The answer generator hasn't been advanced yet, so its Gemini
+            # call hasn't started: wait for the decision first, and only
+            # then start the answer — or never start it.
+            settled = self._settle_clarify_decision(decision, started)
+            outcome["decision"] = settled
+            if settled is not None and settled.question:
+                outcome["question"] = settled.question
+                close = getattr(answer_stream, "close", None)
+                if close is not None:
+                    close()
+                return
+            yield from answer_stream
+            return
+
         events: queue.Queue = queue.Queue()
         stop = threading.Event()
 
