@@ -288,6 +288,16 @@ SUMMARIZE_CONVERSATION_PROMPT_TEMPLATE = load_prompt(
 )
 
 
+def _model_selection_config_for(model: str) -> types.ModelSelectionConfig | None:
+    """See GenerationService._model_selection_config: required when `model`
+    is a Vertex AI Model Optimizer, None for every fixed model."""
+    if not model.startswith("model-optimizer"):
+        return None
+    return types.ModelSelectionConfig(
+        feature_selection_preference=types.FeatureSelectionPreference.BALANCED
+    )
+
+
 class GenerationService:
     def __init__(
         self,
@@ -389,11 +399,17 @@ class GenerationService:
         not on AI Studio — the FE only shows the "Automatic" option in the
         Vertex AI card's dropdown, not on AI Studio.
         """
-        if not self.model.startswith("model-optimizer"):
-            return None
-        return types.ModelSelectionConfig(
-            feature_selection_preference=types.FeatureSelectionPreference.BALANCED
-        )
+        return _model_selection_config_for(self.model)
+
+    def _clarify_decision_model(self) -> str:
+        """clarify_decision_model: empty = intent_guard_model, "answer" =
+        this instance's answer model (self.model), else that model name."""
+        configured = self.settings.clarify_decision_model.strip()
+        if not configured:
+            return self.settings.intent_guard_model
+        if configured == "answer":
+            return self.model
+        return configured
 
     def _pick_generation_error_answer(self, question: str) -> str:
         detected = detect_language_offline(question)
@@ -513,16 +529,17 @@ class GenerationService:
     ) -> ClarifyDecision:
         """Whether to ask the user ONE clarifying question instead of
         answering: the (a)(b)(c) conditions of clarify_decision.md, judged
-        by the answer model (it needs the sources: whether a missing fact
-        flips the legal conclusion is a legal judgement) in a call of its
-        own, returning JSON. AskService runs it alongside the answer call,
-        so on most turns it costs no time.
+        with the sources (whether a missing fact flips the legal conclusion
+        depends on them) in a call of its own, returning JSON. The model is
+        clarify_decision_model (default the lite intent_guard_model, see
+        _clarify_decision_model) with clarify_decision_thinking_budget.
+        AskService runs it alongside the answer or before it
+        (clarify_decision_mode).
 
         Thread-safe: may run on another thread while the answer streams, so
         it never touches self.last_* — its usage is returned instead. Any
         failure (network, truncated or malformed JSON, a question that
-        isn't one short question) means "answer now": the answer the user
-        gets is then the one the model was already writing.
+        isn't one short question) means "answer now".
         """
         started = time.perf_counter()
         prompt = CLARIFY_DECISION_INPUT_TEMPLATE.format(
@@ -531,21 +548,21 @@ class GenerationService:
             language=language or "Vietnamese",
             question=question,
         )
+        model = self._clarify_decision_model()
         usage = TokenUsage()
         try:
             response = self.client.models.generate_content(
-                model=self.model,
+                model=model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
-                    model_selection_config=self._model_selection_config(),
+                    model_selection_config=_model_selection_config_for(model),
                     system_instruction=CLARIFY_DECISION_PROMPT,
                     temperature=0,
                     response_mime_type="application/json",
                     response_schema=CLARIFY_DECISION_SCHEMA,
-                    # AUTOMATIC, like the answer: this IS the hard part of
-                    # the old answer prompt, and it runs while the answer
-                    # model thinks anyway.
-                    thinking_config=types.ThinkingConfig(thinking_budget=-1),
+                    thinking_config=types.ThinkingConfig(
+                        thinking_budget=self.settings.clarify_decision_thinking_budget
+                    ),
                     max_output_tokens=self.settings.clarify_decision_max_output_tokens,
                 ),
             )
@@ -565,7 +582,7 @@ class GenerationService:
             elapsed_ms=(time.perf_counter() - started) * 1000,
         )
         print(
-            f"[clarify_decision] clarify={data.get('clarify')} "
+            f"[clarify_decision] model={model} clarify={data.get('clarify')} "
             f"asked={bool(decision.question)} {decision.elapsed_ms:.0f}ms "
             f"reason={decision.reason[:200]!r}"
         )
