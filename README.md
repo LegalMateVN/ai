@@ -379,6 +379,39 @@ rewrite, the lawyer assistant, the platform guide) sees it as:
 - No summary (new or old session, or the background call failed): just the
   window; the next summary call catches up.
 
+### Clarifying questions
+
+When a missing fact would flip the legal conclusion for the user's own
+situation, the assistant asks ONE short question back (status `clarify`)
+instead of answering "it depends" (ai-upgrade-plan.md F3, step 4.9).
+
+- `GenerationService.decide_clarify` is a separate call to the answer model
+  (temperature 0, automatic thinking, JSON `{reason, clarify, question}`,
+  prompts `generation/clarify_decision.md` + `clarify_decision_input.md`).
+  It reads the same history and source blocks the answer will use. `reason`
+  is logged only, never shown.
+- It starts **alongside** the answer call (`AskService._start_clarify_decision`).
+  The answer is read on its own thread and held until the decision is known
+  (`_hold_for_clarify_decision`): "ask" sends the question at once and drops
+  the answer before anything was shown; "answer" streams as usual.
+- It only runs when clarifying is allowed (`CLARIFY_ENABLED`, and never two
+  clarifications in a row), there are sources (documents or web results),
+  the user didn't ask to search the web, and there are no attachments.
+- Any failure, a reply past `CLARIFY_DECISION_TIMEOUT_SECONDS` (30 s from
+  when both calls start) or a question that isn't one short question means
+  "answer now", with no fixed reply. `CLARIFY_DECISION_MAX_OUTPUT_TOKENS`
+  caps its thinking + JSON.
+- The answer prompts (`system.md`, `system_web.md`) carry nothing about
+  clarifying, so the system prompt is byte-identical in every mode and keeps
+  Gemini's implicit prefix cache (step 4.7). On the turn after a
+  clarification, "answer now and state your assumptions" goes into the user
+  turn (`clarify_answer_now.md`).
+- `prompt_overlap.py` logs (never acts on) the longest run an answer copies
+  from its prompts; node_metrics rows for `generate`/`generate_web` carry
+  `prompt_overlap`, `clarify_decision_ms`, `answer_first_chunk_ms` and
+  `clarified`.
+- Measure it with `poetry run python evals/run_clarify_eval.py [--repeat 3]`.
+
 ### Retrieval mechanics
 
 `ElasticsearchChunkStore.hybrid_search()` runs a KNN (cosine) vector search
