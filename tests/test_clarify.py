@@ -37,6 +37,9 @@ from src.services.intent_guard_service import IntentClassification
 _CITATION = Citation(index=1, text="Điều 1", content="Nội dung", score=1.0)
 _QUESTION = "Bạn ký hợp đồng lao động xác định thời hạn hay không?"
 _ASK = ClarifyDecision(question=_QUESTION, reason="loại hợp đồng đổi kết luận")
+# decide_clarify's JSON: one boolean per condition, all must hold to ask.
+_ALL_HOLD = {"sources_relevant": True, "own_case_missing_fact": True, "flips_yes_no": True}
+_NONE_HOLD = {"sources_relevant": True, "own_case_missing_fact": True, "flips_yes_no": False}
 
 
 def _service(
@@ -443,7 +446,7 @@ def _decide(reply, **kwargs) -> ClarifyDecision:
 @pytest.mark.real_clarify_decision
 def test_decide_clarify_returns_the_question(dummy_settings_env):
     decision = _decide(
-        {"reason": "tài sản riêng hay chung", "clarify": True, "question": f"  {_QUESTION} "}
+        {"reason": "tài sản riêng hay chung", **_ALL_HOLD, "question": f"  {_QUESTION} "}
     )
     assert decision.question == _QUESTION
     assert decision.reason == "tài sản riêng hay chung"
@@ -453,12 +456,16 @@ def test_decide_clarify_returns_the_question(dummy_settings_env):
 @pytest.mark.parametrize(
     "reply",
     [
-        {"reason": "đủ dữ kiện", "clarify": False, "question": ""},
+        {"reason": "đủ dữ kiện", **_NONE_HOLD, "question": ""},
         # "Ask" without a usable question.
-        {"reason": "r", "clarify": True, "question": ""},
-        {"reason": "r", "clarify": True, "question": "Theo Điều 1 thì bạn được chia."},
-        {"reason": "r", "clarify": True, "question": "Bạn có giấy tờ không? [[1]]"},
-        {"reason": "r", "clarify": True, "question": "Bạn " * 150 + "có không?"},
+        {"reason": "r", **_ALL_HOLD, "question": ""},
+        {"reason": "r", **_ALL_HOLD, "question": "Theo Điều 1 thì bạn được chia."},
+        {"reason": "r", **_ALL_HOLD, "question": "Bạn có giấy tờ không? [[1]]"},
+        {"reason": "r", **_ALL_HOLD, "question": "Bạn " * 150 + "có không?"},
+        # One condition doesn't hold (or is missing), whatever the question.
+        {"reason": "r", **_ALL_HOLD, "sources_relevant": False, "question": _QUESTION},
+        {"reason": "r", **_ALL_HOLD, "own_case_missing_fact": False, "question": _QUESTION},
+        {"reason": "r", "sources_relevant": True, "own_case_missing_fact": True, "question": _QUESTION},
         # A truncated or malformed reply.
         '{"reason": "tài sản riêng hay chung", "clarify": tr',
         "[]",
@@ -473,7 +480,7 @@ def test_decide_clarify_answers_now_unless_it_has_one_short_question(
 
 @pytest.mark.real_clarify_decision
 def test_decision_prompt_is_static_and_the_turn_goes_last(dummy_settings_env):
-    generator = _generator({"reason": "r", "clarify": False, "question": ""})
+    generator = _generator({"reason": "r", **_NONE_HOLD, "question": ""})
     generator.decide_clarify("Câu một?", "lịch sử A", "TÀI LIỆU 1", "Vietnamese")
     generator.decide_clarify("Câu hai?", "lịch sử B", "TÀI LIỆU 2", "English")
 
@@ -489,7 +496,7 @@ def test_decision_prompt_is_static_and_the_turn_goes_last(dummy_settings_env):
 
 @pytest.mark.real_clarify_decision
 def test_decision_uses_the_lite_model_without_thinking_by_default(dummy_settings_env):
-    generator = _generator({"reason": "r", "clarify": False, "question": ""})
+    generator = _generator({"reason": "r", **_NONE_HOLD, "question": ""})
     generator.decide_clarify("Câu hỏi?", "", "TÀI LIỆU 1")
 
     (request,) = generator.client.models.requests
@@ -519,7 +526,7 @@ def test_decision_model_can_be_configured(
     try:
         generator = GenerationService(model=answer_model)
         generator.client = type(
-            "_Client", (), {"models": _FakeModels({"reason": "", "clarify": False, "question": ""})}
+            "_Client", (), {"models": _FakeModels({"reason": "", **_NONE_HOLD, "question": ""})}
         )()
         generator.decide_clarify("Câu hỏi?", "", "TÀI LIỆU 1")
     finally:
