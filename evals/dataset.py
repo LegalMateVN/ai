@@ -451,11 +451,12 @@ def build_examples() -> list[dict]:
             held_out=True,
         ),
         # Clear look-alikes: personal-sounding, but nothing missing flips it.
-        # The consequences of quitting without notice are fixed by law.
+        # Quitting with no notice and no reason: the consequences are fixed.
         _example(
             (
-                "Tôi tự ý nghỉ việc không báo trước, tôi phải bồi thường những "
-                "gì cho công ty?"
+                "Tôi làm hợp đồng không xác định thời hạn, tự ý nghỉ ngang "
+                "không báo trước dù công ty không vi phạm gì, tôi phải bồi "
+                "thường những gì cho công ty?"
             ),
             expected_status="answered",
             expected_source="any",
