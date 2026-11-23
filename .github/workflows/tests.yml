@@ -18,6 +18,10 @@ jobs:
         run: pipx install poetry
       - name: Install dependencies
         run: poetry install --no-interaction --no-root
+      # pytest is in pyproject's dev group but not in poetry.lock yet, so
+      # `poetry install` (which installs from the lock) leaves it out.
+      - name: Install pytest
+        run: poetry run pip install "pytest>=9.1.1,<10.0.0"
       # tests/conftest.py sets dummy env vars: no .env, credentials or
       # running services are needed.
       - name: Unit tests
