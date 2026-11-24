@@ -119,7 +119,10 @@ def _run_turn(case: dict, instructions: str) -> dict:
             done = event
     elapsed = time.perf_counter() - started
     timeout_ms = get_settings().clarify_decision_timeout_seconds * 1000
-    decision = decisions[0] if decisions else None
+    # A turn may decide twice: on the document sources, then again on the
+    # web results when it falls back to the web (AskService). The last
+    # decision is the one that settled the turn.
+    decision = decisions[-1] if decisions else None
     usage = done.get("token_usage") or {}
     return {
         "question": inputs["question"],
@@ -136,7 +139,9 @@ def _run_turn(case: dict, instructions: str) -> dict:
         "decision_error": ""
         if decision is None
         else getattr(decision, "error", "" if decision.reason else "call"),
-        "decision_timeout": decision is not None and decision.elapsed_ms > timeout_ms,
+        "decision_timeout": any(d.elapsed_ms > timeout_ms for d in decisions),
+        "decisions": len(decisions),
+        "first_decision_reason": decisions[0].reason if len(decisions) > 1 else None,
         "decision_reason": "" if decision is None else decision.reason,
         "decision_sources": [] if decision is None else list(getattr(decision, "sources", ())),
         "question_facts": clarify_question_facts(answer)
