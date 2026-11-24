@@ -18,8 +18,8 @@ giao thông, hình sự...):
     lẽ thường, chỉ coi GIÁ TRỊ TÀI SẢN là đã biết khi giá trị thông thường
     của loại tài sản đó nằm xa hẳn một phía của ngưỡng trong [NGUỒN] (vd
     xe máy, ô tô so với ngưỡng 2 triệu đồng); đồ cũ, đồ rẻ, đồ có giá gần
-    ngưỡng hoặc dao động nhiều (vd điện thoại cũ, xe đạp, ví tiền, trang
-    sức, "xe cũ nát") thì giá trị là CHƯA biết. Không dùng lẽ thường để
+    ngưỡng hoặc dao động nhiều (vd điện thoại cũ, xe đạp, trang sức, "xe
+    cũ nát") thì giá trị là CHƯA biết. Không dùng lẽ thường để
     đoán các sự kiện khác (tuổi, có biết hay không, lỗi của ai...);
 (c) theo [NGUỒN], tuỳ sự kiện đó mà kết luận cho người dùng là CÓ hay KHÔNG
     (trái ngược nhau), nên trả lời ngay chỉ có thể là "còn tuỳ".

@@ -7,5 +7,8 @@
 [NGÔN NGỮ]
 {language}
 
+[NGÀY HIỆN TẠI]
+{today}
+
 [CÂU HỎI HIỆN TẠI]
 {question}

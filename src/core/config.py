@@ -100,9 +100,12 @@ class Settings(BaseSettings):
     # the answer model thinking automatically, in ~1 s instead of ~8 s.
     clarify_decision_model: str = ""
     # 0 = no thinking; -1 = automatic. Thinking counts against the token
-    # cap below; a truncated reply just means "answer now".
-    clarify_decision_thinking_budget: int = 0
-    clarify_decision_max_output_tokens: int = 4096
+    # cap below; a truncated reply just means "answer now". Automatic was
+    # picked in LegalMateVN/ai#36: with the multi-fact prompt, no thinking
+    # ignored the common-sense value rule (asked a motorbike's price) and
+    # once wrote Vietnamese without diacritics; ~6 s instead of ~1.5 s.
+    clarify_decision_thinking_budget: int = -1
+    clarify_decision_max_output_tokens: int = 16384
     # "parallel": the answer call starts alongside the decision and its
     # opening is held back until the decision is known (an "ask" drops it).
     # "before": the decision runs first and the answer call starts only if
@@ -111,7 +114,7 @@ class Settings(BaseSettings):
     clarify_decision_mode: Literal["parallel", "before"] = "parallel"
     # How long the turn waits for the decision (from when it starts); past
     # it the turn answers without one.
-    clarify_decision_timeout_seconds: float = 5.0
+    clarify_decision_timeout_seconds: float = 30.0
     chat_history_pending_pairs: int = 1
     # intent_guard runs on every question, so it only gets the summary and
     # the last few pairs, each answer cut short.
