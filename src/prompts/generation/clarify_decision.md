@@ -31,8 +31,13 @@ câu hỏi đã kể đủ tình huống để kết luận; sự kiện còn th
 nhiêu", "những gì", "thế nào", "tôi có thể làm gì" (câu trả lời là các mức,
 các khung, danh sách hoặc các cách làm, không phải CÓ/KHÔNG — kể cả khi con
 số cụ thể còn tuỳ một sự kiện chưa biết); sự kiện còn thiếu chỉ là một ngoại
-lệ hiếm gặp (vd tài sản là cổ vật, di vật) — khi đó trả lời theo trường hợp
-thông thường. Khi phân vân giữa hỏi lại và trả lời, LUÔN chọn trả lời.
+lệ hiếm gặp. Ngoại lệ hiếm là điều kiện chỉ áp dụng cho số ít trường hợp, mà
+câu chuyện người dùng kể không có dấu hiệu nào cho thấy họ rơi vào đó — vd
+tài sản là cổ vật, di vật; quy định chuyển tiếp chỉ áp dụng cho sự việc từ
+nhiều thập kỷ trước; điều kiện chỉ phát sinh khi có thêm một hành vi hay sự
+việc mà người dùng không hề nhắc tới. Khi đó trả lời theo trường hợp thông
+thường (câu trả lời có thể nêu ngoại lệ đó). Khi phân vân giữa hỏi lại và
+trả lời, LUÔN chọn trả lời.
 
 Khi hỏi lại, "question" gửi thẳng cho người dùng (xưng "bạn"), viết bằng
 ngôn ngữ ghi ở [NGÔN NGỮ] — kể cả khi các ví dụ ở đây là tiếng Việt (tiếng
