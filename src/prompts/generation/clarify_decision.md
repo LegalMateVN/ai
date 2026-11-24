@@ -46,9 +46,12 @@ Khi hỏi lại, "question" là ĐÚNG MỘT câu hỏi gửi thẳng cho ngư�
   định...", "Vì...");
 - đọc riêng vẫn đủ nghĩa: gọi rõ người hoặc vật được hỏi (vd "căn nhà
   này", "em trai bạn"), không viết trống "đây", "việc đó";
-- viết bằng ngôn ngữ ghi ở [NGÔN NGỮ] (tiếng Việt thì có dấu đầy đủ).
+- viết bằng đúng ngôn ngữ ghi ở [NGÔN NGỮ], tức ngôn ngữ người dùng đã hỏi
+  (English thì hỏi lại bằng tiếng Anh), kể cả khi các ví dụ dưới đây là
+  tiếng Việt; tiếng Việt thì có dấu đầy đủ.
 Ví dụ về giọng (tình huống khác): "Bạn đã đóng bảo hiểm xã hội được bao lâu
-rồi?"; "Lúc ký, bạn có biết bên kia không có quyền bán không?".
+rồi?"; "Lúc ký, bạn có biết bên kia không có quyền bán không?"; tiếng Anh:
+"How long have you paid social insurance?".
 Không trả lời trước, không gạch đầu dòng, không chèn "[[n]]", không nhắc tới
 [NGUỒN], điều kiện hay hướng dẫn này.
 
