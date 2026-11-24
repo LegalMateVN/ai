@@ -73,7 +73,7 @@ def _with_clarify_note(prompt: str, mode: str) -> str:
     return prompt
 
 
-# Decides whether to ask ONE clarifying question before answering — run by
+# Decides whether to ask a clarifying question before answering — run by
 # AskService alongside the answer call, see decide_clarify.
 CLARIFY_DECISION_PROMPT = load_prompt("generation/clarify_decision.md")
 CLARIFY_DECISION_INPUT_TEMPLATE = load_prompt("generation/clarify_decision_input.md")
@@ -96,9 +96,6 @@ CLARIFY_DECISION_SCHEMA = types.Schema(
     required=["reason", *CLARIFY_CONDITIONS, "question"],
     property_ordering=["reason", *CLARIFY_CONDITIONS, "question"],
 )
-# A clarifying question longer than this is not the "one short question"
-# the prompt asks for (~30 words); it's treated as no decision.
-CLARIFY_QUESTION_MAX_CHARS = 400
 
 
 class ClarifyDecision(NamedTuple):
@@ -108,17 +105,25 @@ class ClarifyDecision(NamedTuple):
     reason: str = ""
     usage: TokenUsage = TokenUsage()
     elapsed_ms: float = 0.0
+    # The sources the decision was judged from (citation labels: document,
+    # article / web page), for logs and evals.
+    sources: tuple[str, ...] = ()
+    # Why there is no decision: "" = there is one, "json" = the reply was
+    # not the JSON object asked for (truncated, malformed), "call" = the
+    # call itself failed.
+    error: str = ""
 
 
 def _usable_clarify_question(data: dict) -> str:
     """The question from a decision, or "" when a condition doesn't hold
-    or the question isn't one short question."""
+    or the question isn't a question. Its length is the model's call: it
+    asks as many things as the YES/NO conclusion needs
+    (clarify_decision.md), so there is no cap."""
     if not all(data.get(name) is True for name in CLARIFY_CONDITIONS):
         return ""
     question = " ".join(str(data.get("question") or "").split())
     if (
         not question
-        or len(question) > CLARIFY_QUESTION_MAX_CHARS
         or "[[" in question
         or not any(mark in question for mark in "?？؟")
     ):
@@ -532,8 +537,9 @@ class GenerationService:
         history_text: str,
         reference_text: str,
         language: str = "Vietnamese",
+        sources: tuple[str, ...] = (),
     ) -> ClarifyDecision:
-        """Whether to ask the user ONE clarifying question instead of
+        """Whether to ask the user a clarifying question instead of
         answering: the (a)(b)(c) conditions of clarify_decision.md, each
         answered on its own and all required (CLARIFY_CONDITIONS), judged
         with the sources (whether a missing fact flips the legal conclusion
@@ -546,7 +552,8 @@ class GenerationService:
         Thread-safe: may run on another thread while the answer streams, so
         it never touches self.last_* — its usage is returned instead. Any
         failure (network, truncated or malformed JSON, a question that
-        isn't one short question) means "answer now".
+        isn't a question) means "answer now". sources: the labels of the
+        sources in reference_text, only logged and returned.
         """
         started = time.perf_counter()
         prompt = CLARIFY_DECISION_INPUT_TEMPLATE.format(
@@ -557,6 +564,8 @@ class GenerationService:
         )
         model = self._clarify_decision_model()
         usage = TokenUsage()
+        sources = tuple(sources)
+        error = "call"
         try:
             response = self.client.models.generate_content(
                 model=model,
@@ -574,25 +583,33 @@ class GenerationService:
                 ),
             )
             usage = usage_from_response(response.usage_metadata)
+            error = "json"
             data = json.loads(response.text or "")
             if not isinstance(data, dict):
                 raise ValueError(f"not a JSON object: {response.text!r}")
         except Exception as exc:
-            print(f"[clarify_decision] no decision, answering: {exc}")
+            print(
+                f"[clarify_decision] no decision ({error}), answering: {exc} "
+                f"sources={list(sources)!r}"
+            )
             return ClarifyDecision(
-                usage=usage, elapsed_ms=(time.perf_counter() - started) * 1000
+                usage=usage,
+                elapsed_ms=(time.perf_counter() - started) * 1000,
+                sources=sources,
+                error=error,
             )
         decision = ClarifyDecision(
             question=_usable_clarify_question(data),
             reason=str(data.get("reason") or ""),
             usage=usage,
             elapsed_ms=(time.perf_counter() - started) * 1000,
+            sources=sources,
         )
         print(
             f"[clarify_decision] model={model} "
             f"conditions={[data.get(name) for name in CLARIFY_CONDITIONS]} "
             f"asked={bool(decision.question)} {decision.elapsed_ms:.0f}ms "
-            f"reason={decision.reason[:200]!r}"
+            f"sources={list(sources)!r} reason={decision.reason!r}"
         )
         return decision
 

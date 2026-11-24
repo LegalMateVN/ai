@@ -88,7 +88,7 @@ class Settings(BaseSettings):
     # but are not in the summary yet — those are kept too, so no turn falls
     # between the summary and the window.
     chat_history_window_pairs: int = 3
-    # Ask ONE short clarifying question (status "clarify") when a missing
+    # Ask a clarifying question (status "clarify") when a missing
     # fact would change the legal conclusion. Never twice in a row. False =
     # always answer straight away.
     clarify_enabled: bool = True

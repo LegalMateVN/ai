@@ -382,8 +382,9 @@ rewrite, the lawyer assistant, the platform guide) sees it as:
 ### Clarifying questions
 
 When a missing fact would flip the legal conclusion for the user's own
-situation, the assistant asks ONE short question back (status `clarify`)
-instead of answering "it depends" (ai-upgrade-plan.md F3/F4, steps 4.9–4.10).
+situation, the assistant asks back (status `clarify`) instead of answering
+"it depends". The decision model picks what to ask and how many things:
+every fact the YES/NO conclusion needs, with no cap on count or length (ai-upgrade-plan.md F3/F4, steps 4.9–4.10).
 
 - `GenerationService.decide_clarify` is a separate call, by default to the
   lite `INTENT_GUARD_MODEL` with no thinking (temperature 0, prompts
@@ -391,7 +392,8 @@ instead of answering "it depends" (ai-upgrade-plan.md F3/F4, steps 4.9–4.10).
   the same history and source blocks the answer will use and returns JSON
   `{reason, sources_relevant, own_case_missing_fact, flips_yes_no,
   question}`: one boolean per condition, and the turn asks only when all
-  three are true. `reason` is logged only, never shown.
+  three are true. `reason` is logged in full with the labels of the sources
+  it judged from, never shown.
 - `CLARIFY_DECISION_MODE=parallel` (default): it starts **alongside** the
   answer call (`AskService._start_clarify_decision`). The answer is read on
   its own thread and held until the decision is known
@@ -408,8 +410,8 @@ instead of answering "it depends" (ai-upgrade-plan.md F3/F4, steps 4.9–4.10).
   clarifications in a row), there are sources (documents or web results),
   the user didn't ask to search the web, and there are no attachments.
 - Any failure, a reply past `CLARIFY_DECISION_TIMEOUT_SECONDS` (5 s from
-  when the decision starts) or a question that isn't one short question means
-  "answer now", with no fixed reply. `CLARIFY_DECISION_MAX_OUTPUT_TOKENS`
+  when the decision starts) or a "question" with no "?" (or with "[[n]]")
+  means "answer now", with no fixed reply. `CLARIFY_DECISION_MAX_OUTPUT_TOKENS`
   caps its thinking + JSON.
 - The answer prompts (`system.md`, `system_web.md`) carry nothing about
   clarifying, so the system prompt is byte-identical in every mode and keeps
