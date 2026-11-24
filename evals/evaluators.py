@@ -181,6 +181,34 @@ def clarify_is_one_short_question(outputs: dict, reference_outputs: dict) -> dic
     return result
 
 
+# A clarifying question longer than this is printed for review — a warning,
+# not a failure: the prompt asks for "usually under 25 words" and allows
+# more when it spells out two options.
+CLARIFY_REVIEW_WORDS = 30
+
+
+def clarify_lengths(questions: list[str]) -> dict:
+    """Word counts of the clarifying questions asked: how many, median,
+    longest, and the ones over CLARIFY_REVIEW_WORDS (to read, not to fail).
+    """
+    counts = [len(q.split()) for q in questions]
+    ordered = sorted(counts)
+    middle = len(ordered) // 2
+    median = None
+    if ordered:
+        median = (
+            ordered[middle]
+            if len(ordered) % 2
+            else (ordered[middle - 1] + ordered[middle]) / 2
+        )
+    return {
+        "count": len(counts),
+        "median": median,
+        "max": max(counts, default=None),
+        "over_review": [q for q, n in zip(questions, counts) if n > CLARIFY_REVIEW_WORDS],
+    }
+
+
 def clarify_rates(rows: list[tuple[dict, dict]], split_held_out: bool = False) -> dict:
     """Clarify rate per group from (outputs, reference_outputs) pairs:
     "clear" (expected_clarify False, no history), "ambiguous" (expected

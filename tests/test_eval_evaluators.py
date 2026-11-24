@@ -221,6 +221,21 @@ def test_clarify_matches_expected_and_rates():
     assert rates == {"ambiguous": (1, 2), "clear": (0, 1), "after_clarify": (0, 1)}
 
 
+def test_clarify_lengths_flags_long_questions_for_review():
+    from evals.evaluators import CLARIFY_REVIEW_WORDS, clarify_lengths
+
+    long = " ".join(["từ"] * (CLARIFY_REVIEW_WORDS + 1)) + "?"
+    result = clarify_lengths(["Bạn bao nhiêu tuổi?", "Bạn ký hợp đồng loại nào?", long])
+    assert result["count"] == 3
+    assert result["median"] == 6
+    assert result["max"] == CLARIFY_REVIEW_WORDS + 1
+    assert result["over_review"] == [long]
+
+    assert clarify_lengths(["a b?", "a b c d?"])["median"] == 3
+    empty = clarify_lengths([])
+    assert empty == {"count": 0, "median": None, "max": None, "over_review": []}
+
+
 def test_clarify_rates_can_report_the_held_out_set_apart():
     from evals.evaluators import clarify_rates
 

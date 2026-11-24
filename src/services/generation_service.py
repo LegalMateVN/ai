@@ -97,7 +97,8 @@ CLARIFY_DECISION_SCHEMA = types.Schema(
     property_ordering=["reason", *CLARIFY_CONDITIONS, "question"],
 )
 # A clarifying question longer than this is not the "one short question"
-# the prompt asks for (~30 words); it's treated as no decision.
+# the prompt asks for (usually under 25 words); it's treated as no
+# decision. A safety net only, the length itself is up to the prompt.
 CLARIFY_QUESTION_MAX_CHARS = 400
 
 

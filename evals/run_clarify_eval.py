@@ -50,7 +50,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from evals.dataset import build_examples  # noqa: E402
 from evals.evaluators import (  # noqa: E402
+    CLARIFY_REVIEW_WORDS,
     clarify_is_one_short_question,
+    clarify_lengths,
     clarify_rates,
 )
 from src.core.config import get_settings  # noqa: E402
@@ -246,6 +248,17 @@ def main() -> None:
             f"{_fmt(_median([r.get('turn_tokens') for r in answered]), '.0f')} / "
             f"{_fmt(_median([r.get('turn_tokens') for r in asked]), '.0f')} |"
         )
+    lengths = clarify_lengths(
+        [" ".join(r["answer"].split()) for r in rows if r["status"] == "clarify"]
+    )
+    print(
+        f"clarifying questions: {lengths['count']}, words median "
+        f"{_fmt(lengths['median'])}, max {_fmt(lengths['max'], 'd')}, "
+        f"over {CLARIFY_REVIEW_WORDS} words (review, not a failure): "
+        f"{len(lengths['over_review'])}"
+    )
+    for question in lengths["over_review"]:
+        print(f"  ({len(question.split())} words) {question}")
     errors = sum(r["status"] == "error" for r in rows)
     notable = sum(r.get("overlap", 0) >= NOTABLE_RUN_CHARS for r in rows)
     print(f"turns that failed: {errors}/{len(rows)}")

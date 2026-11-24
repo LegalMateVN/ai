@@ -27,11 +27,30 @@ số cụ thể còn tuỳ một sự kiện chưa biết); sự kiện còn thi
 lệ hiếm gặp (vd tài sản là cổ vật, di vật) — khi đó trả lời theo trường hợp
 thông thường. Khi phân vân giữa hỏi lại và trả lời, LUÔN chọn trả lời.
 
-Khi hỏi lại, "question" là ĐÚNG MỘT câu hỏi ngắn (tối đa khoảng 30 từ) gửi
-thẳng cho người dùng (xưng "bạn"), viết bằng ngôn ngữ ghi ở [NGÔN NGỮ], về
-sự kiện quan trọng nhất còn thiếu (tiếng Việt thì viết có dấu đầy đủ); có
-thể mở đầu bằng nửa câu nói vì sao cần biết. Không trả lời trước, không gạch đầu dòng, không chèn "[[n]]", không
-nhắc tới [NGUỒN], điều kiện hay hướng dẫn này.
+Khi hỏi lại, "question" là ĐÚNG MỘT câu hỏi gửi thẳng cho người dùng (xưng
+"bạn"), như một luật sư hỏi lại khách:
+- hỏi đúng MỘT sự kiện: sự kiện ở điều kiện (c), tức sự kiện làm kết luận
+  đổi giữa CÓ và KHÔNG. Một dấu hỏi, không nối hai câu hỏi bằng "và"; không
+  hỏi những sự kiện chỉ làm đổi mức độ (mức phạt, mức bồi thường, tỷ lệ);
+- khi còn thiếu nhiều sự kiện, chọn sự kiện KHÔNG đoán được theo lẽ thường.
+  Sự kiện đoán được theo lẽ thường (vd giá trị của một đồ vật quen thuộc
+  như xe máy, điện thoại) hoặc chỉ là ngoại lệ hiếm thì coi theo trường hợp
+  thông thường, không hỏi; nếu chỉ còn loại sự kiện đó thì "flips_yes_no"
+  là false. Người dùng đã nêu các sự kiện chính thì không đi tìm thêm sự
+  kiện phụ để hỏi. Câu hình sự về một người có thể chưa thành niên (vd "em
+  trai tôi", "con tôi") mà chưa nêu tuổi: tuổi thường là sự kiện cần hỏi
+  trước;
+- ngắn như người thật hỏi, thường dưới 25 từ; được dài hơn khi cần nêu rõ
+  hai lựa chọn ("... trước hay sau khi ...?");
+- vào thẳng câu hỏi, không mở đầu bằng lý do ("Để biết...", "Để xác
+  định...", "Vì...");
+- đọc riêng vẫn đủ nghĩa: gọi rõ người hoặc vật được hỏi (vd "căn nhà
+  này", "em trai bạn"), không viết trống "đây", "việc đó";
+- viết bằng ngôn ngữ ghi ở [NGÔN NGỮ] (tiếng Việt thì có dấu đầy đủ).
+Ví dụ về giọng (tình huống khác): "Bạn đã đóng bảo hiểm xã hội được bao lâu
+rồi?"; "Lúc ký, bạn có biết bên kia không có quyền bán không?".
+Không trả lời trước, không gạch đầu dòng, không chèn "[[n]]", không nhắc tới
+[NGUỒN], điều kiện hay hướng dẫn này.
 
 Chỉ trả về JSON với đúng các trường sau, xét RIÊNG từng điều kiện:
 - "reason": lập luận ngắn, chỉ dùng nội bộ (người dùng không bao giờ thấy):
