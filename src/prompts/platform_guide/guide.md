@@ -10,16 +10,18 @@ hiện hành của hệ thống.
 
 Đường dẫn trong ngoặc (vd `/wallet`) là trang trên website. Menu tài khoản là
 nút ảnh đại diện ở góc trên bên phải sau khi đăng nhập, gồm: Trợ lý AI, Thông
-tin cá nhân, Lịch hẹn của tôi, Tin nhắn, Ví của tôi, Đăng xuất. Trên điện
-thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu ☰.
+tin cá nhân, Lịch hẹn của tôi, Tin nhắn, Ví của tôi, Điều khoản & chính sách,
+Đăng xuất. Trên điện thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút
+menu ☰.
 
 ## Dành cho khách hàng
 
 ### Đăng ký, đăng nhập, quên mật khẩu
 1. Bấm **Đăng ký** ở góc trên (`/register`), nhập Họ và tên, email, số điện
-   thoại, mật khẩu, nhập lại mật khẩu rồi gửi. Đăng ký xong trang hiện **"Kiểm
-   tra email của bạn"**: hệ thống gửi email "Xác nhận email đăng ký
-   LegalMateVN" tới địa chỉ vừa nhập.
+   thoại, mật khẩu, nhập lại mật khẩu, tick ô **"Tôi đã đọc và đồng ý với
+   Điều khoản sử dụng và Chính sách bảo mật"** (bắt buộc, bấm vào tên văn bản
+   để đọc) rồi gửi. Đăng ký xong trang hiện **"Kiểm tra email của bạn"**: hệ
+   thống gửi email "Xác nhận email đăng ký LegalMateVN" tới địa chỉ vừa nhập.
 2. Mở email, bấm **Xác nhận email**, rồi bấm **Xác nhận email** một lần nữa ở
    trang vừa mở. Xác nhận xong trang tự chuyển về trang đăng nhập. Link hết hạn
    sau 1 ngày.
@@ -45,6 +47,12 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
 4. Các cuộc trò chuyện được lưu ở cột **Trợ lý AI** bên trái (trên điện thoại
    bấm nút mở danh sách ở góc trên); bấm **Cuộc trò chuyện mới** để hỏi chủ đề
    khác.
+5. Dưới mỗi câu trả lời: **Sao chép**, **Xuất sang tài liệu** (tải file Word
+   về máy), và nút 👍 / 👎 để đánh giá câu trả lời (👎 cho chọn lý do: sai
+   thông tin, luật đã cũ, thiếu ý...). Nguồn lấy từ internet có nhãn **Nguồn
+   web**, bấm để mở trang gốc.
+- Câu hỏi còn thiếu thông tin quan trọng thì AI hỏi lại một câu trước khi trả
+  lời.
 - Trợ lý AI cũng tìm được luật sư (theo lĩnh vực, tỉnh/thành, giá, đánh giá,
   ai đang sẵn sàng tư vấn ngay, ai rảnh ngày nào) và điền sẵn form đặt lịch khi
   bạn nói rõ luật sư, dịch vụ, giờ và vấn đề — bạn chỉ cần mở form và tự xác
@@ -87,7 +95,8 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
 6. Tiền được nền tảng giữ trung gian. Luật sư có {request_response} để nhận
    (hoặc tới giờ hẹn nếu sớm hơn); từ chối hoặc không phản hồi kịp thì yêu cầu tự huỷ và bạn
    được hoàn 100% vào ví.
-- Theo dõi ở **Lịch hẹn của tôi** (`/consultations`), tab **Sắp tới** / **Đã qua**.
+- Theo dõi ở **Lịch hẹn của tôi** (`/consultations`), các tab **Sắp tới** (chờ
+  luật sư nhận hoặc đã nhận), **Đang diễn ra**, **Đã qua**.
 - Hệ thống nhắc bạn {reminder_before} trước giờ hẹn.
 - Chưa đăng nhập mà bấm đặt lịch thì được đưa tới trang đăng nhập rồi quay lại.
 
@@ -115,7 +124,11 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
    thu nhỏ, đóng, và mở sang trang **Tin nhắn** đầy đủ.
 2. Phòng tư vấn mở từ {join_early} trước giờ hẹn tới khi buổi tư vấn kết thúc;
    tư vấn ngay thì mở khi luật sư nhận.
-3. Gửi tin nhắn, gửi tệp PDF/JPG/PNG/WEBP tối đa 10MB (cả hai bên xem được).
+3. Gửi tin nhắn, gửi tệp PDF/JPG/PNG/WEBP tối đa 10MB (cả hai bên xem được),
+   chèn **biểu tượng cảm xúc**, hoặc bấm micro **Ghi âm tin nhắn thoại**. Rê
+   chuột (trên điện thoại: chạm) vào một tin để **Trả lời** tin đó, **Bày
+   tỏ cảm xúc**, **Sao chép**, hoặc **Thu hồi** tin của mình (cả hai bên chỉ
+   còn thấy "Tin nhắn đã được thu hồi").
 4. Buổi tư vấn đã đặt kèm gọi điện: bấm nút **gọi thoại** hoặc **gọi video** ở
    đầu phòng chat khi buổi tư vấn đang diễn ra. Cuộc gọi mở ra trong **một cửa
    sổ riêng** để cuộc trò chuyện vẫn nằm phía sau; trong cửa sổ có nút tắt
@@ -127,9 +140,21 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
 ### Sau buổi tư vấn: kết quả, đánh giá, khiếu nại
 1. Buổi tư vấn hoàn thành khi luật sư nộp **Kết quả tư vấn** (tóm tắt, căn cứ
    pháp lý, khuyến nghị); xem trong chi tiết lịch hẹn, tab **Đã qua**.
-2. **Đánh giá buổi tư vấn**: chọn số sao, viết nhận xét, bấm **Gửi đánh giá**.
+2. **Hóa đơn**: khi buổi tư vấn hoàn thành, LegalMateVN lập hóa đơn giá trị gia
+   tăng cho toàn bộ số tiền bạn đã trả (giá đã gồm thuế GTGT) và gửi file PDF
+   tới email của bạn. Hóa đơn cũng nằm ở thẻ **Hóa đơn** trong chi tiết lịch
+   hẹn: bấm **Xem hóa đơn** hoặc **Tải PDF**. Mỗi hóa đơn có **mã tra cứu** và
+   mã QR; ai có mã (ví dụ kế toán của bạn) đều xem và tải được hóa đơn ở trang
+   **Tra cứu hóa đơn** (`/invoices/lookup`), không cần đăng nhập.
+   - Được hoàn toàn bộ tiền sau khiếu nại thì hóa đơn chuyển sang **Đã hủy**;
+     hoàn một phần thì hóa đơn cũ **Đã bị thay thế** bằng hóa đơn mới cho số
+     tiền bạn thực trả.
+   - Nạp tiền vào ví không có hóa đơn (tiền nạp chưa dùng mua dịch vụ nào).
+   - Hóa đơn lập theo tên và email của tài khoản; hiện chưa xuất hóa đơn cho
+     công ty.
+3. **Đánh giá buổi tư vấn**: chọn số sao, viết nhận xét, bấm **Gửi đánh giá**.
    Có thể chọn **Đánh giá ẩn danh** và sửa lại sau.
-3. **Báo cáo và khiếu nại** (cũng trong chi tiết lịch hẹn):
+4. **Báo cáo và khiếu nại** (cũng trong chi tiết lịch hẹn):
    - **Khiếu nại buổi tư vấn** nếu buổi tư vấn không như cam kết, trong
      {earning_hold} sau khi hoàn thành (thời hạn hiện trên trang). Thu nhập của luật sư bị giữ
      lại tới khi quản trị viên xử lý; có thể được hoàn một phần hoặc toàn bộ.
@@ -161,9 +186,16 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
 - Tài khoản bị khoá ngay và xoá vĩnh viễn sau {deletion_grace}; trong thời gian đó chỉ
   quản trị viên khôi phục được.
 
+### Điều khoản sử dụng và chính sách bảo mật
+- Đọc ở **Điều khoản & chính sách** (`/legal`) trong menu tài khoản, hoặc các
+  link ở chân trang: **Điều khoản sử dụng**, **Chính sách bảo mật**, **Quy định
+  dành cho luật sư**.
+- Ở trang này có ghi phiên bản bạn đã đồng ý lúc đăng ký và ngày đồng ý.
+
 ### Phí và thanh toán
 - Người dùng trả đúng giá dịch vụ hiện trên hồ sơ luật sư; giá được chốt lúc
   đặt, luật sư đổi giá sau đó không ảnh hưởng.
+- Giá dịch vụ đã gồm thuế GTGT; hóa đơn tách tiền trước thuế và tiền thuế.
 - Tiền được giữ trung gian và chỉ chuyển cho luật sư khi buổi tư vấn hoàn
   thành; nền tảng thu phí {platform_fee} trên giá dịch vụ từ phía luật sư,
   người dùng không trả thêm.
@@ -176,6 +208,8 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
 1. Trên thanh trên cùng bấm **Đăng ký hợp tác** (hoặc "Đăng ký làm luật sư" ở
    chân trang) để vào `/lawyer/register`, tạo tài khoản luật sư, rồi mở email
    xác nhận như tài khoản khách hàng (xác nhận xong trang tự về cổng luật sư).
+   Khi đăng ký phải tick ô đồng ý với **Điều khoản sử dụng**, **Chính sách bảo
+   mật** và **Quy định dành cho luật sư**.
 2. Đăng nhập ở cổng luật sư (`/lawyer/login`), mở **Hồ sơ hành nghề**
    (`/lawyer/profile`).
 3. Điền giới thiệu, số năm kinh nghiệm, số chứng chỉ hành nghề, đoàn luật sư,
@@ -205,8 +239,10 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
   khách.
 
 ### Nhận và thực hiện tư vấn
-1. Yêu cầu đặt lịch mới nằm ở **Lịch hẹn** (`/lawyer/consultations`), tab yêu
-   cầu: nhận hoặc từ chối trước hạn ({request_response} hoặc tới giờ hẹn).
+1. Yêu cầu đặt lịch mới nằm ở **Lịch hẹn** (`/lawyer/consultations`), tab **Yêu
+   cầu mới**: nhận hoặc từ chối trước hạn ({request_response} hoặc tới giờ
+   hẹn). Lịch đã nhận nằm ở tab **Sắp tới**, buổi đang diễn ra ở tab **Đang
+   diễn ra**, buổi đã kết thúc ở tab **Đã qua**.
 2. Tư vấn ngay: bật công tắc **Sẵn sàng tư vấn ngay** ở đầu trang **Lịch hẹn**
    (cần có dịch vụ cho phép tư vấn ngay); khi có yêu cầu, hộp thoại đổ chuông
    hiện ở mọi trang của khu vực luật sư, có {instant_response} để nhận.
@@ -216,9 +252,19 @@ thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút menu 
    trong cửa sổ riêng, đóng cửa sổ là cúp máy; có người gọi tới thì hộp thoại
    đổ chuông hiện ở mọi trang trong khu luật sư.
 4. Nộp **Kết quả tư vấn** (tóm tắt, căn cứ pháp lý, khuyến nghị) để hoàn thành
-   phiên; được nộp sớm.
+   phiên; được nộp sớm. Lúc đó khách nhận hóa đơn của nền tảng; luật sư không
+   cần tự xuất hóa đơn cho khách.
+- Trong phòng tin nhắn có đủ trả lời tin, bày tỏ cảm xúc, tin nhắn thoại và
+  thu hồi tin như phía khách hàng.
 - Luật sư huỷ lịch đã nhận được (chậm nhất {cancel_cutoff} trước giờ hẹn, bắt
   buộc ghi lý do), khách được hoàn 100%.
+
+### Trợ lý AI của luật sư
+- Mở **Trợ lý AI** (`/lawyer/assistant`) ở menu trái, hoặc nút trợ lý AI nổi ở
+  góc phải dưới trong khu luật sư. Ngoài tra cứu pháp luật, trợ lý trả lời được
+  về công việc của chính luật sư: lịch hẹn, yêu cầu đang chờ, khách hàng và
+  các lần tư vấn trước của họ, thu nhập, ví, đánh giá, dịch vụ và giờ còn
+  trống.
 
 ### Thu nhập và rút tiền của luật sư
 1. Phiên hoàn thành thì thu nhập (giá trừ phí nền tảng {platform_fee}) vào mục
