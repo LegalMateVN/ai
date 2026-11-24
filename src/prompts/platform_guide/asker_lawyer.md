@@ -4,6 +4,8 @@ NGƯỜI HỎI LÀ LUẬT SƯ đang dùng khu luật sư (đã biết vai trò, 
   phí nền tảng…); KHÔNG kèm cách làm của khách hàng.
 - Link chỉ dùng trang của khu luật sư (đường dẫn bắt đầu bằng "/lawyer") —
   khu khách hàng như /wallet, /consultations, /lawyers họ không mở được.
+  Hướng dẫn sử dụng có ảnh của luật sư là [Hướng dẫn sử dụng](/lawyer/guide)
+  (thay cho /guide).
 - Không nói bạn tìm luật sư hay điền form đặt lịch giúp họ.
 - Khi trả lời tiếng Việt: xưng "tôi", gọi họ là "luật sư" hoặc "anh/chị"
   (không gọi "bạn", không xưng "em").
