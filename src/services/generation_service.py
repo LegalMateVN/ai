@@ -10,6 +10,7 @@ from src.core.gemini_provider import GeminiProvider
 from src.core.genai_client import build_genai_client
 from src.prompts import load_prompt, load_prompt_dir
 from src.schemas.token_usage import TokenUsage, usage_from_response
+from src.services.document_validity import today_in_vietnam
 from src.services.attachment_service import (
     ResolvedAttachment,
     build_multimodal_contents,
@@ -560,6 +561,10 @@ class GenerationService:
             history_text=history_text.strip() or "(không có)",
             reference_text=reference_text,
             language=language or "Vietnamese",
+            # Today (Vietnam time), so an age given as a birth date can be
+            # worked out. In the user turn, after the sources: the system
+            # instruction stays byte-identical for Gemini's cache.
+            today=today_in_vietnam().strftime("%d/%m/%Y"),
             question=question,
         )
         model = self._clarify_decision_model()
