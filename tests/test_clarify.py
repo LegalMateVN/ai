@@ -461,7 +461,6 @@ def test_decide_clarify_returns_the_question(dummy_settings_env):
         {"reason": "r", **_ALL_HOLD, "question": ""},
         {"reason": "r", **_ALL_HOLD, "question": "Theo Điều 1 thì bạn được chia."},
         {"reason": "r", **_ALL_HOLD, "question": "Bạn có giấy tờ không? [[1]]"},
-        {"reason": "r", **_ALL_HOLD, "question": "Bạn " * 150 + "có không?"},
         # One condition doesn't hold (or is missing), whatever the question.
         {"reason": "r", **_ALL_HOLD, "sources_relevant": False, "question": _QUESTION},
         {"reason": "r", **_ALL_HOLD, "own_case_missing_fact": False, "question": _QUESTION},
@@ -472,10 +471,63 @@ def test_decide_clarify_returns_the_question(dummy_settings_env):
         RuntimeError("network down"),
     ],
 )
-def test_decide_clarify_answers_now_unless_it_has_one_short_question(
+def test_decide_clarify_answers_now_unless_it_has_a_question(
     dummy_settings_env, reply
 ):
     assert _decide(reply).question == ""
+
+
+@pytest.mark.real_clarify_decision
+def test_a_long_question_with_several_facts_is_kept(dummy_settings_env):
+    # No length cap: the model asks as many things as the YES/NO answer
+    # needs (clarify_decision.md).
+    long_question = (
+        "Để biết em bạn có bị truy cứu trách nhiệm hình sự hay không, mình cần "
+        "biết thêm vài điều. "
+        + "Chiếc điện thoại đó còn mới hay đã cũ, và nếu bán lại thì được khoảng "
+        "bao nhiêu tiền? " * 4
+        + "Trước đây em bạn đã từng bị xử phạt hành chính về hành vi chiếm đoạt "
+        "tài sản hay bị kết án về tội này mà chưa được xoá án tích không?"
+    )
+    assert len(long_question) > 400
+    decision = _decide({"reason": "giá trị và tiền án", **_ALL_HOLD, "question": long_question})
+    assert decision.question == " ".join(long_question.split())
+    assert decision.error == ""
+
+
+@pytest.mark.real_clarify_decision
+def test_decision_reports_its_sources_and_errors(dummy_settings_env):
+    generator = _generator({"reason": "r", **_NONE_HOLD, "question": ""})
+    decision = generator.decide_clarify(
+        "Câu hỏi?", "", "TÀI LIỆU 1", sources=("Bộ luật Hình sự - Điều 173",)
+    )
+    assert decision.sources == ("Bộ luật Hình sự - Điều 173",)
+    assert decision.error == ""
+
+    assert _decide('{"reason": "r", "clar').error == "json"
+    assert _decide(RuntimeError("network down")).error == "call"
+
+
+def test_the_decision_gets_the_source_labels(monkeypatch):
+    from src.services import ask_service
+
+    seen = {}
+
+    def fake_submit(fn, *args):
+        seen["args"] = args
+        return None
+
+    monkeypatch.setattr(ask_service._CLARIFY_DECISIONS, "submit", fake_submit)
+    service = AskService()
+    monkeypatch.setattr(service, "_clarify_mode", lambda state: ClarifyMode.ALLOW)
+    service._start_clarify_decision(
+        {
+            "question": "Câu hỏi?",
+            "citations": [_CITATION, {"text": "Trang web (site.vn)"}],
+            "reference_text": "TÀI LIỆU 1",
+        }
+    )
+    assert seen["args"][-1] == ("Điều 1", "Trang web (site.vn)")
 
 
 @pytest.mark.real_clarify_decision
