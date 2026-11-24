@@ -40,6 +40,7 @@ Run:
     poetry run python evals/run_clarify_eval.py --limit 3    # 3 per group
     poetry run python evals/run_clarify_eval.py --repeat 3   # each case 3 times
     poetry run python evals/run_clarify_eval.py --workers 4 --out rows.jsonl
+    poetry run python evals/run_clarify_eval.py --only questions.txt  # a rerun
 """
 
 import argparse
@@ -178,6 +179,9 @@ def main() -> None:
     parser.add_argument("--repeat", type=int, default=1, help="runs per case")
     parser.add_argument("--workers", type=int, default=1, help="turns run at once")
     parser.add_argument("--out", help="write one JSON line per turn here")
+    parser.add_argument(
+        "--only", help="run only the questions in this file (one per line)"
+    )
     args = parser.parse_args()
     settings = get_settings()
     print(
@@ -198,6 +202,9 @@ def main() -> None:
         or e["outputs"].get("question_must_ask")
         or e["outputs"].get("question_must_not_ask")
     ]
+    if args.only:
+        wanted = set(Path(args.only).read_text(encoding="utf-8").splitlines())
+        cases = [case for case in cases if case["inputs"]["question"] in wanted]
     if args.limit:
         taken: dict[str, int] = {}
         picked = []
