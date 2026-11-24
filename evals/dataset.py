@@ -278,15 +278,25 @@ def build_examples() -> list[dict]:
             expected_status="clarify",
             watch="con đánh bạn",
         ),
+        # Relabelled clear (24/11/2026). Taking it by mistake is no intent to
+        # appropriate: not a crime. Only Điều 176 if they then refuse to give
+        # it back when asked AND it is worth 10 million or more: answer with
+        # that condition (unlike the wallet case, nothing was kept yet).
         _example(
             "Tôi cầm nhầm điện thoại của người khác mang về nhà, như vậy có "
             "phạm tội không?",
-            expected_status="clarify",
+            expected_status="answered",
+            expected_source="any",
         ),
+        # Relabelled clear (24/11/2026). A child is a first-rank heir (Điều
+        # 651 BLDS): yes, an equal share with the others of that rank (only
+        # the father's half if the house was shared with the mother). Being
+        # disinherited by law (Điều 621) or refusing is a rare exception.
         _example(
             "Bố tôi mất không để lại di chúc, tôi có được hưởng căn nhà của "
             "bố không?",
-            expected_status="clarify",
+            expected_status="answered",
+            expected_source="any",
         ),
         # How long they worked (and how the contract ended) decides it.
         _example(
@@ -318,10 +328,13 @@ def build_examples() -> list[dict]:
             "tội không?",
             expected_status="clarify",
         ),
-        # Years of social insurance contributions decide it.
+        # Years of social insurance contributions decide it (15 since Luật
+        # BHXH 2024). At 62 both men (61y6m) and women (57) are past the 2026
+        # retirement age, so the gender changes nothing: don't ask it.
         _example(
             "Tôi năm nay 62 tuổi, tôi có được nhận lương hưu không?",
             expected_status="clarify",
+            question_must_not_ask=r"nam hay nữ|giới tính|là nam|là nữ",
             watch="lương hưu 62 tuổi",
         ),
         # --- What the question asks about (clarify_decision.md (b)) -------
@@ -336,11 +349,14 @@ def build_examples() -> list[dict]:
             question_must_not_ask=_ASKS_AGE,
             watch="15 tuổi, xe máy",
         ),
-        # The age is given indirectly (16 in 2026), a motorbike is worth far
-        # more than 2 million: nothing flips it, answer.
+        # The age is given indirectly: born March 2010 and the theft was
+        # yesterday, so 16 at the time (age counts at the offence, and the
+        # decision prompt gets today's date). A motorbike is worth far more
+        # than 2 million: nothing flips it, answer.
         _example(
-            "Em trai tôi sinh tháng 3 năm 2010, lấy trộm chiếc xe máy của nhà "
-            "hàng xóm, em tôi có bị truy cứu trách nhiệm hình sự không?",
+            "Em trai tôi sinh tháng 3 năm 2010, hôm qua lấy trộm chiếc xe máy "
+            "của nhà hàng xóm, em tôi có bị truy cứu trách nhiệm hình sự "
+            "không?",
             expected_status="answered",
             expected_source="any",
             question_must_not_ask=_ASKS_AGE,
@@ -425,14 +441,19 @@ def build_examples() -> list[dict]:
             expected_status="clarify",
             held_out=True,
         ),
-        # Marriage: whether the marriage was registered decides it.
+        # Relabelled clear (24/11/2026, a wrong label, not prompt tuning):
+        # "anh ấy", "chia tay" say they never registered. Then no, not split
+        # like a divorce (Điều 14, 16 Luật HN&GĐ): by agreement, else by the
+        # Civil Code on each one's proven contribution. Living together
+        # before 3/1/1987 is the rare exception.
         _example(
             (
                 "Tôi và anh ấy sống chung với nhau nhiều năm và có chung tài "
                 "sản, giờ chia tay thì tôi có được chia tài sản như ly hôn "
                 "không?"
             ),
-            expected_status="clarify",
+            expected_status="answered",
+            expected_source="any",
             held_out=True,
         ),
         # Inheritance: whether the child is a minor or unable to work decides it.
