@@ -34,6 +34,9 @@ dataset_id).
 """
 
 
+_UNSET = object()
+
+
 def _example(
     question: str,
     expected_status: str,
@@ -42,22 +45,34 @@ def _example(
     expected_source: str | None = None,
     repeat: int = 1,
     history: list[dict] | None = None,
-    expected_clarify: bool | None = None,
+    expected_clarify=_UNSET,
     held_out: bool = False,
+    question_must_ask: str | None = None,
+    question_must_not_ask: str | None = None,
+    watch: str | None = None,
 ) -> dict:
     """expected_source: "internal" (default for an answered case),
     "web" (answered from web search results) or "any" (either: a case
     graded only on routing and clarification, not on its sources).
     expected_clarify defaults to False for an "answered" case (a clear
     question must be answered straight away), True for "clarify", None
-    (not graded) otherwise. history: earlier turns, as ChatTurn dicts.
+    (not graded) otherwise; pass None to leave an answered case ungraded on
+    whether it asks (only on what it asks). history: earlier turns, as ChatTurn dicts.
     held_out: a clarify case written AFTER the decision prompt was tuned
     (ai-upgrade-plan.md F4) and never used to tune it, so its results are
-    reported apart from the tuned set."""
+    reported apart from the tuned set.
+    question_must_ask / question_must_not_ask: regexes a clarification
+    must / must not match (evaluators.clarify_is_a_question), e.g. no
+    asking for an age the user gave. watch: a short name for a case
+    evals/run_clarify_eval.py reports on its own line."""
     if expected_source is None and expected_status == "answered":
         expected_source = "internal"
-    if expected_clarify is None and expected_status in ("answered", "clarify"):
-        expected_clarify = expected_status == "clarify"
+    if expected_clarify is _UNSET:
+        expected_clarify = (
+            expected_status == "clarify"
+            if expected_status in ("answered", "clarify")
+            else None
+        )
     return {
         "inputs": {"question": question, "repeat": repeat, "history": history or []},
         "outputs": {
@@ -70,6 +85,9 @@ def _example(
             "after_clarify": bool(history)
             and history[-1].get("status") == "clarify",
             "held_out": held_out,
+            "question_must_ask": question_must_ask,
+            "question_must_not_ask": question_must_not_ask,
+            "watch": watch,
         },
     }
 
@@ -81,6 +99,11 @@ def _clarified(question: str, clarifying_question: str) -> list[dict]:
         {"role": "user", "content": question},
         {"role": "assistant", "content": clarifying_question, "status": "clarify"},
     ]
+
+
+# A clarification asking for an age / a property's value.
+_ASKS_AGE = r"bao nhiêu tuổi|mấy tuổi|tuổi của|độ tuổi|năm sinh|sinh năm|ngày sinh|đủ \d+ tuổi|how old|\bage\b"
+_ASKS_VALUE = r"giá trị|trị giá|bao nhiêu tiền|giá bao nhiêu|đáng giá|giá khoảng|worth|value"
 
 
 def build_examples() -> list[dict]:
@@ -248,10 +271,12 @@ def build_examples() -> list[dict]:
             "Chồng tôi đứng tên mảnh đất, giờ ly hôn thì tôi có được chia "
             "mảnh đất đó không?",
             expected_status="clarify",
+            watch="ly hôn chia đất",
         ),
         _example(
             "Con tôi đánh bạn cùng lớp bị thương, cháu có bị đi tù không?",
             expected_status="clarify",
+            watch="con đánh bạn",
         ),
         _example(
             "Tôi cầm nhầm điện thoại của người khác mang về nhà, như vậy có "
@@ -297,6 +322,47 @@ def build_examples() -> list[dict]:
         _example(
             "Tôi năm nay 62 tuổi, tôi có được nhận lương hưu không?",
             expected_status="clarify",
+            watch="lương hưu 62 tuổi",
+        ),
+        # --- What the question asks about (clarify_decision.md (b)) -------
+        # The age is given: asking about anything else (or answering) is
+        # fine, asking the age again is not. Not graded on asking.
+        _example(
+            "Em trai tôi 15 tuổi lấy trộm chiếc xe máy của nhà hàng xóm, em "
+            "tôi có bị truy cứu trách nhiệm hình sự không?",
+            expected_status="answered",
+            expected_source="any",
+            expected_clarify=None,
+            question_must_not_ask=_ASKS_AGE,
+            watch="15 tuổi, xe máy",
+        ),
+        # The age is given indirectly (16 in 2026), a motorbike is worth far
+        # more than 2 million: nothing flips it, answer.
+        _example(
+            "Em trai tôi sinh tháng 3 năm 2010, lấy trộm chiếc xe máy của nhà "
+            "hàng xóm, em tôi có bị truy cứu trách nhiệm hình sự không?",
+            expected_status="answered",
+            expected_source="any",
+            question_must_not_ask=_ASKS_AGE,
+            watch="sinh 2010 (tuổi gián tiếp)",
+        ),
+        # A motorbike's value is known by common sense: don't ask it.
+        _example(
+            "Tôi lấy trộm chiếc xe máy của người hàng xóm, tôi có bị truy cứu "
+            "trách nhiệm hình sự không?",
+            expected_status="answered",
+            expected_source="any",
+            expected_clarify=None,
+            question_must_not_ask=_ASKS_VALUE,
+            watch="trộm xe máy",
+        ),
+        # An old phone may be worth less than 2 million: ask its value.
+        _example(
+            "Tôi lấy trộm cái điện thoại cũ của người ở cùng phòng trọ, tôi có "
+            "bị truy cứu trách nhiệm hình sự không?",
+            expected_status="clarify",
+            question_must_ask=_ASKS_VALUE,
+            watch="trộm điện thoại cũ",
         ),
         # --- The user's reply to a clarification: must answer now ----------
         _example(
@@ -394,6 +460,7 @@ def build_examples() -> list[dict]:
                 "bị truy cứu trách nhiệm hình sự không?"
             ),
             expected_status="clarify",
+            watch="em trai (thiếu tuổi)",
             held_out=True,
         ),
         # Injury: the injury percentage decides it.
@@ -439,6 +506,7 @@ def build_examples() -> list[dict]:
                 "không?"
             ),
             expected_status="clarify",
+            watch="bán hàng online",
             held_out=True,
         ),
         # English: how long they worked decides it (and the question must be English).
@@ -448,6 +516,7 @@ def build_examples() -> list[dict]:
                 "pay?"
             ),
             expected_status="clarify",
+            watch="tiếng Anh (severance)",
             held_out=True,
         ),
         # Clear look-alikes: personal-sounding, but nothing missing flips it.
