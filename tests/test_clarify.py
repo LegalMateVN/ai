@@ -544,17 +544,22 @@ def test_decision_prompt_is_static_and_the_turn_goes_last(dummy_settings_env):
     turn = second["contents"]
     assert turn.index("lịch sử B") < turn.index("TÀI LIỆU 2") < turn.index("Câu hai?")
     assert "English" in turn
+    # Today's date, in the user turn (the system instruction stays static).
+    assert "[NGÀY HIỆN TẠI]" in turn
+    assert "[NGÀY HIỆN TẠI]" not in CLARIFY_DECISION_PROMPT
+    assert turn.index("[NGÀY HIỆN TẠI]") < turn.index("Câu hai?")
 
 
 @pytest.mark.real_clarify_decision
-def test_decision_uses_the_lite_model_without_thinking_by_default(dummy_settings_env):
+def test_decision_uses_the_lite_model_thinking_automatically_by_default(dummy_settings_env):
     generator = _generator({"reason": "r", **_NONE_HOLD, "question": ""})
     generator.decide_clarify("Câu hỏi?", "", "TÀI LIỆU 1")
 
     (request,) = generator.client.models.requests
     assert request["model"] == generator.settings.intent_guard_model
     assert request["model"] != generator.model
-    assert request["config"].thinking_config.thinking_budget == 0
+    assert request["config"].thinking_config.thinking_budget == -1
+    assert request["config"].max_output_tokens == 16384
     assert request["config"].model_selection_config is None
 
 
@@ -658,3 +663,18 @@ def test_metrics_show_the_decision_and_the_answers_first_words(
     assert "answer_first_chunk_ms" in generate
     assert "prompt_overlap" in generate
     assert "clarified" not in generate
+
+
+@pytest.mark.real_clarify_decision
+def test_decision_input_has_todays_date_in_vietnam(dummy_settings_env, monkeypatch):
+    import datetime
+
+    from src.services import generation_service
+
+    monkeypatch.setattr(
+        generation_service, "today_in_vietnam", lambda: datetime.date(2026, 11, 24)
+    )
+    generator = _generator({"reason": "r", **_NONE_HOLD, "question": ""})
+    generator.decide_clarify("Em tôi sinh tháng 3 năm 2010…", "", "TÀI LIỆU 1")
+    (request,) = generator.client.models.requests
+    assert "[NGÀY HIỆN TẠI]\n24/11/2026" in request["contents"]
