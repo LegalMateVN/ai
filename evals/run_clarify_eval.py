@@ -309,7 +309,8 @@ def main() -> None:
             f"| {name} | {asked}/{len(in_case)} | "
             f"{sum(bool(c) for c in checked)}/{len(checked)} | {text.replace('|', '/')} |"
         )
-    errors = sum(r["status"] == "error" for r in rows)
+    # service_unavailable: the guard failed closed (credentials, quota...).
+    errors = sum(r["status"] in ("error", "service_unavailable") for r in rows)
     notable = sum(r.get("overlap", 0) >= NOTABLE_RUN_CHARS for r in rows)
     print(f"turns that failed: {errors}/{len(rows)}")
     print(f"answers sharing >= {NOTABLE_RUN_CHARS} chars with the prompts: {notable}/{len(rows)}")
