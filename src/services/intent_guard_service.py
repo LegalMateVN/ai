@@ -86,6 +86,14 @@ class IntentClassification(NamedTuple):
     # result was dropped. "" when the model left it out — the web search
     # then uses retrieval_query as before.
     web_query_vi: str = ""
+    # A short query for a GENERAL condition the conclusion for the user's
+    # own case turns on, usually in the general part of the law rather
+    # than the article on the act itself (age of criminal responsibility,
+    # civil capacity, retirement age, limitation period). The main query
+    # follows the act, so these articles never made the top results (e.g.
+    # Điều 12 for "em trai lấy trộm xe máy"). AskService._conditions_hits
+    # searches it as well. "" when there is none or it isn't LEGAL.
+    conditions_query_vi: str = ""
     # Which earlier answer a reformat (is_reformat_only, not a whole-
     # conversation summary) re-presents: 1 = the latest answer, 2 = the one
     # before it, …; 0 = the first answer of the conversation. Any kind of
@@ -332,6 +340,11 @@ class IntentGuardService:
                     ),
                     web_query_vi=(
                         str(data.get("web_query_vi") or "").strip()
+                        if intent == AskIntent.LEGAL
+                        else ""
+                    ),
+                    conditions_query_vi=(
+                        str(data.get("conditions_query_vi") or "").strip()
                         if intent == AskIntent.LEGAL
                         else ""
                     ),
