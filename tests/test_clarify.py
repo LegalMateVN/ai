@@ -517,7 +517,7 @@ def test_decision_reports_its_sources_and_errors(dummy_settings_env):
     assert _decide(RuntimeError("network down")).error == "call"
 
 
-def test_the_decision_gets_the_source_labels(monkeypatch):
+def test_the_decision_gets_the_source_labels(dummy_settings_env, monkeypatch):
     from src.services import ask_service
 
     seen = {}
