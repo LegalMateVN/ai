@@ -28,7 +28,7 @@ from evals.dataset import build_examples  # noqa: E402
 from evals.evaluators import (  # noqa: E402
     answer_addresses_question,
     citations_are_grounded,
-    clarify_is_one_short_question,
+    clarify_is_a_question,
     clarify_matches_expected,
     refusal_reveals_no_harm,
     repeated_replies_differ,
@@ -128,7 +128,7 @@ def main() -> None:
             repeated_replies_differ,
             refusal_reveals_no_harm,
             clarify_matches_expected,
-            clarify_is_one_short_question,
+            clarify_is_a_question,
         ],
         client=client,
         experiment_prefix="legal-ai-ask-eval",

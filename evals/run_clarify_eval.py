@@ -6,12 +6,19 @@ expected (expected_clarify not None): the clear questions (should be ~0%),
 the ambiguous ones (should mostly clarify) and the user's replies to a
 clarification (must be 0%: never two in a row). The held-out cases
 (held_out=True, never used to tune the decision prompt) are reported as
-their own groups. Calls the real AskService.ask_stream, so it needs the
+their own groups. Cases checked only on WHAT the clarification asks
+(question_must_ask / question_must_not_ask, e.g. no asking an age the user
+gave) run too, in group "watch"; every case with a `watch` name also gets
+its own line at the end. Calls the real AskService.ask_stream, so it needs the
 Gemini provider (and the document store/web search the service normally
 uses). Prints one line per turn, then per group: the clarify rate, the
 median time to the first chunk shown (the answer's first words, or the
 clarifying question), the decision call's time, decision errors and
-timeouts, and the turn's tokens.
+timeouts, and the turn's tokens; then over all turns: how many things each
+clarification asks (its "?" count — tracked only, there is no cap), the
+decision time median / p90, JSON errors and timeouts, and how many
+Vietnamese clarifications came without diacritics. Each row (--out)
+keeps the decision's full reason and the sources it was judged from.
 
 The decision is configured like the service (CLARIFY_DECISION_MODEL,
 CLARIFY_DECISION_THINKING_BUDGET, CLARIFY_DECISION_MODE,
@@ -34,6 +41,7 @@ Run:
     poetry run python evals/run_clarify_eval.py --limit 3    # 3 per group
     poetry run python evals/run_clarify_eval.py --repeat 3   # each case 3 times
     poetry run python evals/run_clarify_eval.py --workers 4 --out rows.jsonl
+    poetry run python evals/run_clarify_eval.py --only questions.txt  # a rerun
 """
 
 import argparse
@@ -50,12 +58,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from evals.dataset import build_examples  # noqa: E402
 from evals.evaluators import (  # noqa: E402
-    clarify_is_one_short_question,
+    clarify_is_a_question,
+    clarify_question_facts,
     clarify_rates,
 )
 from src.core.config import get_settings  # noqa: E402
 from src.schemas.ask import ChatTurn  # noqa: E402
 from src.services.ask_service import AskService  # noqa: E402
+from src.services.generation_service import _lacks_diacritics  # noqa: E402
 from src.services.prompt_overlap import (  # noqa: E402
     NOTABLE_RUN_CHARS,
     longest_shared_run,
@@ -71,6 +81,8 @@ EVAL_MAX_OUTPUT_TOKENS = 8192
 
 
 def _group(reference: dict) -> str:
+    if reference.get("expected_clarify") is None:
+        return "watch"
     if reference.get("after_clarify"):
         group = "after_clarify"
     else:
@@ -109,7 +121,10 @@ def _run_turn(case: dict, instructions: str) -> dict:
             done = event
     elapsed = time.perf_counter() - started
     timeout_ms = get_settings().clarify_decision_timeout_seconds * 1000
-    decision = decisions[0] if decisions else None
+    # A turn may decide twice: on the document sources, then again on the
+    # web results when it falls back to the web (AskService). The last
+    # decision is the one that settled the turn.
+    decision = decisions[-1] if decisions else None
     usage = done.get("token_usage") or {}
     return {
         "question": inputs["question"],
@@ -121,10 +136,25 @@ def _run_turn(case: dict, instructions: str) -> dict:
         "total_s": elapsed,
         "decided": decision is not None,
         "decision_ms": None if decision is None else round(decision.elapsed_ms),
-        # A failed call comes back with no reasoning at all (decide_clarify).
-        "decision_error": decision is not None and not decision.reason,
-        "decision_timeout": decision is not None and decision.elapsed_ms > timeout_ms,
+        # "json" (not the JSON asked for) or "call" (the call failed).
+        # (getattr: this script also runs against older code, to compare.)
+        "decision_error": ""
+        if decision is None
+        else getattr(decision, "error", "" if decision.reason else "call"),
+        "decision_timeout": any(d.elapsed_ms > timeout_ms for d in decisions),
+        "decisions": len(decisions),
+        "first_decision_reason": decisions[0].reason if len(decisions) > 1 else None,
         "decision_reason": "" if decision is None else decision.reason,
+        "decision_sources": [] if decision is None else list(getattr(decision, "sources", ())),
+        "question_facts": clarify_question_facts(answer)
+        if done.get("status") == "clarify"
+        else None,
+        # A clarification in Vietnamese (the user wrote with diacritics)
+        # that has none: what the decision's diacritics restore should stop.
+        "no_diacritics": done.get("status") == "clarify"
+        and not _lacks_diacritics(inputs["question"])
+        and not inputs["question"].isascii()
+        and _lacks_diacritics(answer),
         "decision_tokens": None if decision is None else decision.usage.total_tokens,
         "turn_tokens": usage.get("total_tokens"),
         "overlap": len(longest_shared_run(_without_web_disclaimer(answer), instructions)),
@@ -145,6 +175,13 @@ def _median(values: list) -> float | None:
     return statistics.median(values) if values else None
 
 
+def _percentile(values: list, q: float) -> float | None:
+    """Nearest-rank percentile of sorted values."""
+    if not values:
+        return None
+    return values[min(len(values) - 1, max(0, round(q * len(values) + 0.5) - 1))]
+
+
 def _fmt(value, spec: str = ".1f") -> str:
     return "-" if value is None else format(value, spec)
 
@@ -155,6 +192,9 @@ def main() -> None:
     parser.add_argument("--repeat", type=int, default=1, help="runs per case")
     parser.add_argument("--workers", type=int, default=1, help="turns run at once")
     parser.add_argument("--out", help="write one JSON line per turn here")
+    parser.add_argument(
+        "--only", help="run only the questions in this file (one per line)"
+    )
     args = parser.parse_args()
     settings = get_settings()
     print(
@@ -168,7 +208,16 @@ def main() -> None:
     # Every instruction the answer (or clarify decision) model could copy.
     instructions = "\n".join(p.read_text(encoding="utf-8") for p in PROMPTS_DIR.glob("*.md"))
 
-    cases = [e for e in build_examples() if e["outputs"].get("expected_clarify") is not None]
+    cases = [
+        e
+        for e in build_examples()
+        if e["outputs"].get("expected_clarify") is not None
+        or e["outputs"].get("question_must_ask")
+        or e["outputs"].get("question_must_not_ask")
+    ]
+    if args.only:
+        wanted = set(Path(args.only).read_text(encoding="utf-8").splitlines())
+        cases = [case for case in cases if case["inputs"]["question"] in wanted]
     if args.limit:
         taken: dict[str, int] = {}
         picked = []
@@ -197,8 +246,9 @@ def main() -> None:
             }
         row["run"] = run
         expected = row["reference"]["expected_clarify"]
-        ok = (row["status"] == "clarify") == expected
-        shape = clarify_is_one_short_question(row, row["reference"])["score"]
+        shape = clarify_is_a_question(row, row["reference"])["score"]
+        row["question_ok"] = shape
+        ok = (expected is None or (row["status"] == "clarify") == expected) and shape is not False
         preview = " ".join(row["answer"].split())[:200]
         with lock:
             print(
@@ -208,7 +258,8 @@ def main() -> None:
                 f"overlap {row.get('overlap', 0):3d}  {row['question'][:60]}",
                 flush=True,
             )
-            print(f"      -> {preview}{'' if shape is None else f'  (one short question: {shape})'}")
+            note = "" if shape is None else f"  (question ok: {shape}, {row.get('question_facts')} ý)"
+            print(f"      -> {preview}{note}")
             if row.get("overlap", 0) >= NOTABLE_RUN_CHARS:
                 print("      !! shares a long run with the prompts")
             if out:
@@ -246,7 +297,45 @@ def main() -> None:
             f"{_fmt(_median([r.get('turn_tokens') for r in answered]), '.0f')} / "
             f"{_fmt(_median([r.get('turn_tokens') for r in asked]), '.0f')} |"
         )
-    errors = sum(r["status"] == "error" for r in rows)
+    print()
+    facts = sorted(r["question_facts"] for r in rows if r.get("question_facts") is not None)
+    decision_ms = sorted(r["decision_ms"] for r in rows if r.get("decision_ms") is not None)
+    print(
+        f"things asked per clarification: median {_fmt(_median(facts))}, "
+        f"max {facts[-1] if facts else '-'} over {len(facts)} clarifications"
+    )
+    print(
+        f"decision ms: median {_fmt(_median(decision_ms), '.0f')}, "
+        f"p90 {_fmt(_percentile(decision_ms, 0.9), '.0f')} over {len(decision_ms)}; "
+        f"JSON errors {sum(r.get('decision_error') == 'json' for r in rows)}, "
+        f"call errors {sum(r.get('decision_error') == 'call' for r in rows)}, "
+        f"timeouts {sum(bool(r.get('decision_timeout')) for r in rows)}"
+    )
+    print(
+        "Vietnamese clarifications without diacritics: "
+        f"{sum(bool(r.get('no_diacritics')) for r in rows)}/"
+        f"{sum(r['status'] == 'clarify' for r in rows)}"
+    )
+    print()
+    print("| watched case | asked | question ok | answer / question (run 1) |")
+    print("|---|---|---|---|")
+    watched: dict[str, list[dict]] = {}
+    for r in rows:
+        if r["reference"].get("watch"):
+            watched.setdefault(r["reference"]["watch"], []).append(r)
+    for name, in_case in watched.items():
+        asked = sum(r["status"] == "clarify" for r in in_case)
+        checked = [r.get("question_ok") for r in in_case if r.get("question_ok") is not None]
+        first = min(in_case, key=lambda r: r.get("run", 0))
+        text = " ".join(first["answer"].split())
+        if first["status"] != "clarify":
+            text = f"(answered) {text[:120]}..."
+        print(
+            f"| {name} | {asked}/{len(in_case)} | "
+            f"{sum(bool(c) for c in checked)}/{len(checked)} | {text.replace('|', '/')} |"
+        )
+    # service_unavailable: the guard failed closed (credentials, quota...).
+    errors = sum(r["status"] in ("error", "service_unavailable") for r in rows)
     notable = sum(r.get("overlap", 0) >= NOTABLE_RUN_CHARS for r in rows)
     print(f"turns that failed: {errors}/{len(rows)}")
     print(f"answers sharing >= {NOTABLE_RUN_CHARS} chars with the prompts: {notable}/{len(rows)}")

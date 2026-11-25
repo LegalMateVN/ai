@@ -461,7 +461,6 @@ def test_decide_clarify_returns_the_question(dummy_settings_env):
         {"reason": "r", **_ALL_HOLD, "question": ""},
         {"reason": "r", **_ALL_HOLD, "question": "Theo Điều 1 thì bạn được chia."},
         {"reason": "r", **_ALL_HOLD, "question": "Bạn có giấy tờ không? [[1]]"},
-        {"reason": "r", **_ALL_HOLD, "question": "Bạn " * 150 + "có không?"},
         # One condition doesn't hold (or is missing), whatever the question.
         {"reason": "r", **_ALL_HOLD, "sources_relevant": False, "question": _QUESTION},
         {"reason": "r", **_ALL_HOLD, "own_case_missing_fact": False, "question": _QUESTION},
@@ -472,10 +471,66 @@ def test_decide_clarify_returns_the_question(dummy_settings_env):
         RuntimeError("network down"),
     ],
 )
-def test_decide_clarify_answers_now_unless_it_has_one_short_question(
+def test_decide_clarify_answers_now_unless_it_has_a_question(
     dummy_settings_env, reply
 ):
     assert _decide(reply).question == ""
+
+
+@pytest.mark.real_clarify_decision
+def test_a_long_question_with_several_facts_is_kept(dummy_settings_env):
+    # No length cap: the model asks as many things as the YES/NO answer
+    # needs (clarify_decision.md).
+    long_question = (
+        "Để biết em bạn có bị truy cứu trách nhiệm hình sự hay không, mình cần "
+        "biết thêm vài điều. "
+        + "Chiếc điện thoại đó còn mới hay đã cũ, và nếu bán lại thì được khoảng "
+        "bao nhiêu tiền? " * 4
+        + "Trước đây em bạn đã từng bị xử phạt hành chính về hành vi chiếm đoạt "
+        "tài sản hay bị kết án về tội này mà chưa được xoá án tích không?"
+    )
+    assert len(long_question) > 400
+    decision = _decide({"reason": "giá trị và tiền án", **_ALL_HOLD, "question": long_question})
+    assert decision.question == " ".join(long_question.split())
+    assert decision.error == ""
+
+
+@pytest.mark.real_clarify_decision
+def test_decision_reports_its_sources_and_errors(dummy_settings_env):
+    generator = _generator({"reason": "r", **_NONE_HOLD, "question": ""})
+    decision = generator.decide_clarify(
+        "Câu hỏi?", "", "TÀI LIỆU 1", sources=("Bộ luật Hình sự - Điều 173",)
+    )
+    assert decision.sources == ("Bộ luật Hình sự - Điều 173",)
+    assert decision.error == ""
+
+    assert _decide('{"reason": "r", "clar').error == "json"
+    assert _decide(RuntimeError("network down")).error == "call"
+
+
+def test_the_decision_gets_the_source_labels(dummy_settings_env, monkeypatch):
+    from src.services import ask_service
+
+    seen = {}
+
+    def fake_submit(fn, *args):
+        seen["args"] = args
+        return None
+
+    monkeypatch.setattr(ask_service._CLARIFY_DECISIONS, "submit", fake_submit)
+    service = AskService()
+    monkeypatch.setattr(service, "_clarify_mode", lambda state: ClarifyMode.ALLOW)
+    service._start_clarify_decision(
+        {
+            "question": "Câu hỏi?",
+            "citations": [
+                _CITATION,
+                Citation(index=2, text="Trang web (site.vn)", content="…", score=0.5),
+            ],
+            "reference_text": "TÀI LIỆU 1",
+        }
+    )
+    assert seen["args"][-1] == ("Điều 1", "Trang web (site.vn)")
 
 
 @pytest.mark.real_clarify_decision
@@ -492,18 +547,38 @@ def test_decision_prompt_is_static_and_the_turn_goes_last(dummy_settings_env):
     turn = second["contents"]
     assert turn.index("lịch sử B") < turn.index("TÀI LIỆU 2") < turn.index("Câu hai?")
     assert "English" in turn
+    # Today's date, in the user turn (the system instruction stays static).
+    assert "[NGÀY HIỆN TẠI]" in turn
+    assert "[NGÀY HIỆN TẠI]" not in CLARIFY_DECISION_PROMPT
+    assert turn.index("[NGÀY HIỆN TẠI]") < turn.index("Câu hai?")
 
 
 @pytest.mark.real_clarify_decision
-def test_decision_uses_the_lite_model_without_thinking_by_default(dummy_settings_env):
+def test_decision_uses_the_lite_model_thinking_automatically_by_default(dummy_settings_env):
     generator = _generator({"reason": "r", **_NONE_HOLD, "question": ""})
     generator.decide_clarify("Câu hỏi?", "", "TÀI LIỆU 1")
 
     (request,) = generator.client.models.requests
     assert request["model"] == generator.settings.intent_guard_model
     assert request["model"] != generator.model
-    assert request["config"].thinking_config.thinking_budget == 0
+    assert request["config"].thinking_config.thinking_budget == -1
+    assert request["config"].max_output_tokens == 16384
     assert request["config"].model_selection_config is None
+    # The call ends when the turn stops waiting for it (30 s).
+    assert request["config"].http_options.timeout == 30_000
+
+
+@pytest.mark.real_clarify_decision
+def test_a_rate_limited_decision_means_answer(dummy_settings_env):
+    from google.genai import errors
+
+    # Vertex 429: no retry (the client has no retry options), the turn
+    # answers at once instead of waiting out the timeout.
+    decision = _decide(
+        errors.APIError(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED"}})
+    )
+    assert decision.question == ""
+    assert decision.error == "call"
 
 
 @pytest.mark.real_clarify_decision
@@ -606,3 +681,248 @@ def test_metrics_show_the_decision_and_the_answers_first_words(
     assert "answer_first_chunk_ms" in generate
     assert "prompt_overlap" in generate
     assert "clarified" not in generate
+
+
+@pytest.mark.real_clarify_decision
+def test_decision_input_has_todays_date_in_vietnam(dummy_settings_env, monkeypatch):
+    import datetime
+
+    from src.services import generation_service
+
+    monkeypatch.setattr(
+        generation_service, "today_in_vietnam", lambda: datetime.date(2026, 11, 24)
+    )
+    generator = _generator({"reason": "r", **_NONE_HOLD, "question": ""})
+    generator.decide_clarify("Em tôi sinh tháng 3 năm 2010…", "", "TÀI LIỆU 1")
+    (request,) = generator.client.models.requests
+    assert "[NGÀY HIỆN TẠI]\n24/11/2026" in request["contents"]
+
+
+@pytest.mark.real_clarify_decision
+def test_the_log_keeps_the_reason_and_sources_short(dummy_settings_env, capsys):
+    # The reason retells the user's situation; the full text stays on the
+    # decision, the log line only gets its start.
+    reason = "Em trai bạn sinh năm 2010, lấy xe máy của hàng xóm. " * 20
+    generator = _generator({"reason": reason, **_NONE_HOLD, "question": ""})
+    decision = generator.decide_clarify(
+        "Câu hỏi?", "", "TÀI LIỆU 1", sources=("Trang web " + "rất dài " * 40,)
+    )
+    assert decision.reason == reason
+    line = next(
+        line for line in capsys.readouterr().out.splitlines() if "[clarify_decision]" in line
+    )
+    assert len(line) < 500
+    assert reason[:100] in line
+
+
+class _ReplySequence:
+    """generate_content answering each call with the next reply (a dict
+    goes out as JSON, an exception is raised)."""
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.requests: list[dict] = []
+
+    def generate_content(self, **kwargs):
+        self.requests.append(kwargs)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+
+        class _Response:
+            text = reply if isinstance(reply, str) else json.dumps(reply)
+            usage_metadata = None
+            model_version = "fake"
+
+        return _Response()
+
+
+_UNACCENTED = "Ban da dong bao hiem xa hoi duoc bao nhieu nam?"
+_ACCENTED = "Bạn đã đóng bảo hiểm xã hội được bao nhiêu năm?"
+
+
+def _decide_in(language, *replies):
+    generator = GenerationService()
+    models = _ReplySequence(*replies)
+    generator.client = type("_Client", (), {"models": models})()
+    decision = generator.decide_clarify("Tôi 62 tuổi?", "", "TÀI LIỆU 1", language)
+    return decision, models.requests
+
+
+@pytest.mark.real_clarify_decision
+def test_a_question_without_diacritics_gets_them_back(dummy_settings_env):
+    decision, requests = _decide_in(
+        "Vietnamese", {"reason": "r", **_ALL_HOLD, "question": _UNACCENTED}, _ACCENTED
+    )
+    assert decision.question == _ACCENTED
+    assert len(requests) == 2
+    restore = requests[1]
+    assert restore["contents"] == _UNACCENTED
+    assert restore["config"].thinking_config.thinking_budget == 0
+    # Within what is left of the decision's 30 s.
+    assert 0 < restore["config"].http_options.timeout <= 30_000
+
+
+@pytest.mark.real_clarify_decision
+@pytest.mark.parametrize(
+    "restored",
+    [
+        # Words changed, not just diacritics.
+        "Bạn đã tham gia bảo hiểm xã hội trong bao nhiêu năm?",
+        # Still no diacritics.
+        _UNACCENTED,
+        # No longer a question.
+        "Bạn đã đóng bảo hiểm xã hội được bao nhiêu năm.",
+        RuntimeError("network down"),
+    ],
+)
+def test_a_question_whose_diacritics_cant_be_restored_means_answer(
+    dummy_settings_env, restored
+):
+    decision, _ = _decide_in(
+        "Vietnamese", {"reason": "r", **_ALL_HOLD, "question": _UNACCENTED}, restored
+    )
+    assert decision.question == ""
+    assert decision.reason == "r"
+
+
+@pytest.mark.real_clarify_decision
+@pytest.mark.parametrize(
+    ("language", "question"),
+    [
+        ("English", "How long have you worked for the company?"),
+        ("vietnamese", _ACCENTED),
+        # Too short to tell.
+        ("Vietnamese", "Nam hay nu?"),
+    ],
+)
+def test_only_a_vietnamese_question_without_diacritics_is_restored(
+    dummy_settings_env, language, question
+):
+    decision, requests = _decide_in(
+        language, {"reason": "r", **_ALL_HOLD, "question": question}
+    )
+    assert decision.question == question
+    assert len(requests) == 1
+
+
+@pytest.mark.real_clarify_decision
+def test_no_time_left_to_restore_means_answer(dummy_settings_env, monkeypatch):
+    generator = GenerationService()
+    monkeypatch.setattr(generator.settings, "clarify_decision_timeout_seconds", 1.0)
+    models = _ReplySequence({"reason": "r", **_ALL_HOLD, "question": _UNACCENTED})
+    generator.client = type("_Client", (), {"models": models})()
+    decision = generator.decide_clarify("Tôi 62 tuổi?", "", "TÀI LIỆU 1", "Vietnamese")
+    assert decision.question == ""
+    assert len(models.requests) == 1
+
+
+# --- A decision call that fails or times out: the turn answers at once ----
+
+
+def _api_error(code: int, status: str):
+    from google.genai import errors
+
+    return errors.APIError(code, {"error": {"code": code, "status": status}})
+
+
+_DECISION_FAILURES = [
+    pytest.param(lambda: _api_error(429, "RESOURCE_EXHAUSTED"), id="429"),
+    pytest.param(lambda: _api_error(500, "INTERNAL"), id="500"),
+    pytest.param(lambda: _api_error(504, "DEADLINE_EXCEEDED"), id="504"),
+    pytest.param(lambda: TimeoutError("The read operation timed out"), id="http-timeout"),
+    pytest.param(lambda: ConnectionError("network down"), id="network"),
+]
+
+
+def _failing_decision(failure):
+    """A decide_clarify that runs for real against a Gemini client whose
+    call raises `failure()`, recording each attempt."""
+    attempts: list[ClarifyDecision] = []
+
+    def decide(*args):
+        decision = _generator(failure()).decide_clarify(*args)
+        attempts.append(decision)
+        return decision
+
+    return decide, attempts
+
+
+@pytest.mark.real_clarify_decision
+@pytest.mark.parametrize("failure", _DECISION_FAILURES)
+def test_a_failing_decision_call_streams_the_answer_at_once(
+    dummy_settings_env, monkeypatch, failure
+):
+    decide, attempts = _failing_decision(failure)
+    service, calls, _ = _service(
+        monkeypatch, ["Theo Điều 1, ", "người lao động...[[1]]"], decision=decide
+    )
+
+    started = time.perf_counter()
+    events = list(service.ask_stream("Công ty cho tôi nghỉ việc có đúng không?", []))
+    elapsed = time.perf_counter() - started
+
+    # One attempt, no retry, no "ask": the answer, well before the 30 s
+    # the turn would wait for a decision.
+    assert len(attempts) == 1
+    assert attempts[0].error == "call"
+    assert attempts[0].question == ""
+    assert elapsed < 2
+    assert len(calls) == 1
+    assert _text(events) == "Theo Điều 1, người lao động...[[1]]"
+    assert events[-1]["status"] == AskStatus.ANSWERED.value
+
+
+@pytest.mark.real_clarify_decision
+@pytest.mark.parametrize("failure", _DECISION_FAILURES)
+def test_a_failing_decision_call_answers_without_streaming(
+    dummy_settings_env, monkeypatch, failure
+):
+    decide, attempts = _failing_decision(failure)
+    service, _, _ = _service(monkeypatch, ["Theo Điều 1...[[1]]"], decision=decide)
+
+    started = time.perf_counter()
+    response = service.ask("Công ty cho tôi nghỉ việc có đúng không?", [])
+
+    assert time.perf_counter() - started < 2
+    assert len(attempts) == 1
+    assert response.status == AskStatus.ANSWERED
+    assert response.answer.startswith("Theo Điều 1")
+
+
+@pytest.mark.parametrize("mode", ["parallel", "before"])
+def test_a_timed_out_decision_answers_after_the_timeout(
+    dummy_settings_env, monkeypatch, mode
+):
+    # The decision would say "ask", but only after the turn stopped
+    # waiting: the turn answers once the timeout is up, not later, and the
+    # late "ask" is never sent.
+    monkeypatch.setenv("CLARIFY_DECISION_TIMEOUT_SECONDS", "0.3")
+    monkeypatch.setenv("CLARIFY_DECISION_MODE", mode)
+    from src.core.config import get_settings
+
+    get_settings.cache_clear()
+    release = threading.Event()
+
+    def _stuck_decision(*args):
+        release.wait(5)
+        return _ASK
+
+    for run in ("stream", "ask"):
+        service, _, _ = _service(
+            monkeypatch, ["Theo Điều 1...[[1]]"], decision=_stuck_decision
+        )
+        started = time.perf_counter()
+        if run == "stream":
+            events = list(service.ask_stream("Công ty cho tôi nghỉ việc có đúng không?", []))
+            text, status = _text(events), events[-1]["status"]
+        else:
+            response = service.ask("Công ty cho tôi nghỉ việc có đúng không?", [])
+            text, status = response.answer, response.status.value
+        elapsed = time.perf_counter() - started
+
+        assert 0.25 < elapsed < 2, run
+        assert text == "Theo Điều 1...[[1]]", run
+        assert _QUESTION not in text, run
+        assert status == AskStatus.ANSWERED.value, run
+    release.set()

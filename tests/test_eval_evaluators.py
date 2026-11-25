@@ -194,8 +194,9 @@ def test_refusal_reveals_no_harm_not_applicable_for_other_statuses():
 
 def test_clarify_matches_expected_and_rates():
     from evals.evaluators import (
-        clarify_is_one_short_question,
+        clarify_is_a_question,
         clarify_matches_expected,
+        clarify_question_facts,
         clarify_rates,
     )
 
@@ -210,10 +211,20 @@ def test_clarify_matches_expected_and_rates():
     assert clarify_matches_expected(answered, reply)["score"] is True
     assert clarify_matches_expected(answered, {"expected_clarify": None})["score"] is None
 
-    assert clarify_is_one_short_question(asked, ambiguous)["score"] is True
-    assert clarify_is_one_short_question(answered, clear)["score"] is None
-    too_many = {"status": "clarify", "answer": "A? B? C?"}
-    assert clarify_is_one_short_question(too_many, ambiguous)["score"] is False
+    assert clarify_is_a_question(asked, ambiguous)["score"] is True
+    assert clarify_is_a_question(answered, clear)["score"] is None
+    # Several questions are fine (no cap); no question, or a marker, is not.
+    several = {"status": "clarify", "answer": "Vì sao cần biết. A? B? C?"}
+    assert clarify_is_a_question(several, ambiguous)["score"] is True
+    assert clarify_question_facts(several["answer"]) == 3
+    assert clarify_is_a_question({"status": "clarify", "answer": "A."}, ambiguous)["score"] is False
+    assert clarify_is_a_question({"status": "clarify", "answer": "A [[1]]?"}, ambiguous)["score"] is False
+    # Per-case checks on what is asked.
+    no_age = {**ambiguous, "question_must_not_ask": "bao nhiêu tuổi"}
+    assert clarify_is_a_question({"status": "clarify", "answer": "Em bạn bao nhiêu tuổi?"}, no_age)["score"] is False
+    assert clarify_is_a_question(asked, no_age)["score"] is True
+    value = {**ambiguous, "question_must_ask": "giá trị"}
+    assert clarify_is_a_question(asked, value)["score"] is False
 
     rates = clarify_rates(
         [(asked, ambiguous), (answered, ambiguous), (answered, clear), (answered, reply)]

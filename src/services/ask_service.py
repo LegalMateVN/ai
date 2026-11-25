@@ -163,6 +163,13 @@ _CLARIFY_DECISIONS = ThreadPoolExecutor(
 )
 
 
+def _citation_label(citation: Citation) -> str:
+    """A source's label for the clarify decision's log: Citation.text,
+    the document and article (_build_reference) or the web page and site
+    (_build_web_reference). state["citations"] only ever holds Citation."""
+    return citation.text
+
+
 class RAGState(TypedDict, total=False):
     # Internal id used to tie together metrics rows (see
     # NodeMetricsRecorder) belonging to the same question-answer turn —
@@ -2099,6 +2106,7 @@ class AskService:
             state.get("history_text", ""),
             state["reference_text"],
             state.get("language") or "Vietnamese",
+            tuple(_citation_label(c) for c in state["citations"]),
         )
 
     def _clarified_reply(
