@@ -49,8 +49,28 @@ def no_real_clarify_decision(monkeypatch, request):
     )
 
 
+@pytest.fixture(autouse=True)
+def no_real_conditions_query(monkeypatch, request):
+    """AskService starts the conditions search (a lite Gemini call) on
+    every turn, in the background — with a fake key it would go to the
+    network. Default: no query, instantly. Tests of the call itself opt
+    out with @pytest.mark.real_conditions_query."""
+    if request.node.get_closest_marker("real_conditions_query"):
+        return
+    from src.schemas.token_usage import TokenUsage
+    from src.services.conditions_query_service import ConditionsQueryService
+
+    monkeypatch.setattr(
+        ConditionsQueryService, "write", lambda self, *a, **k: ("", TokenUsage())
+    )
+
+
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "real_clarify_decision: keep GenerationService.decide_clarify unstubbed",
+    )
+    config.addinivalue_line(
+        "markers",
+        "real_conditions_query: keep ConditionsQueryService.write unstubbed",
     )
