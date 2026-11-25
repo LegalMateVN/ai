@@ -163,12 +163,11 @@ _CLARIFY_DECISIONS = ThreadPoolExecutor(
 )
 
 
-def _citation_label(citation) -> str:
-    """A source's label for the clarify decision's log (Citation.text:
-    document and article, or web page and site)."""
-    if isinstance(citation, dict):
-        return str(citation.get("text") or citation.get("document_title") or "")
-    return str(getattr(citation, "text", "") or getattr(citation, "document_title", "") or "")
+def _citation_label(citation: Citation) -> str:
+    """A source's label for the clarify decision's log: Citation.text,
+    the document and article (_build_reference) or the web page and site
+    (_build_web_reference). state["citations"] only ever holds Citation."""
+    return citation.text
 
 
 class RAGState(TypedDict, total=False):
