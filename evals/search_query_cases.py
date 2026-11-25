@@ -13,6 +13,10 @@ the query (lowercase substring match):
   switch, or personal details a condensed query should drop.
 - verbatim: the query must equal the question (it already stands alone).
 - max_words: a condensed query must be at most this long.
+- conditions_include / conditions_empty: the guard's conditions query
+  (IntentClassification.conditions_query_vi, a general condition the
+  user's own case turns on) must match these groups, or must be empty
+  (a general question, nothing of the kind).
 
 Run against real Gemini with evals/run_search_query_eval.py.
 """
@@ -37,6 +41,8 @@ def _case(
     verbatim=False,
     summary=None,
     max_words=None,
+    conditions_include=(),
+    conditions_empty=False,
 ):
     return {
         "name": name,
@@ -47,6 +53,8 @@ def _case(
         "must_exclude": list(must_exclude),
         "verbatim": verbatim,
         "max_words": max_words,
+        "conditions_include": [list(group) for group in conditions_include],
+        "conditions_empty": conditions_empty,
     }
 
 
@@ -201,13 +209,67 @@ def build_cases() -> list[dict]:
             must_exclude=["employer", "salary", "passport"],
             max_words=30,
         ),
+        # --- The general condition a case turns on (conditions_query_vi) ---
+        _case(
+            "điều kiện chung: tuổi chịu TNHS (người thân)",
+            [],
+            "Con trai tôi lấy xe đạp của bạn cùng lớp mang về nhà, cháu có bị "
+            "truy cứu trách nhiệm hình sự không?",
+            conditions_include=[("tuổi",), ("hình sự",)],
+        ),
+        _case(
+            "điều kiện chung: tuổi chịu TNHS (đã nêu tuổi)",
+            [],
+            "Cháu tôi 15 tuổi đánh nhau làm bạn bị thương, cháu có bị đi tù không?",
+            conditions_include=[("tuổi",)],
+        ),
+        _case(
+            "điều kiện chung: tuổi nghỉ hưu",
+            [],
+            "Mẹ tôi năm nay 58 tuổi, đã đóng bảo hiểm xã hội 22 năm, mẹ tôi có "
+            "được nhận lương hưu không?",
+            conditions_include=[("tuổi",), ("hưu",)],
+        ),
+        _case(
+            "điều kiện chung: năng lực hành vi",
+            [],
+            "Ông tôi bị lẫn nặng, ông ký hợp đồng bán đất cho hàng xóm thì hợp "
+            "đồng đó có hiệu lực không?",
+            conditions_include=[("năng lực",)],
+        ),
+        _case(
+            "điều kiện chung: câu hỏi chung thì để trống",
+            [],
+            "Người bao nhiêu tuổi thì phải chịu trách nhiệm hình sự?",
+            conditions_empty=True,
+        ),
+        _case(
+            "điều kiện chung: mức phạt thì để trống",
+            [],
+            "Vượt đèn đỏ khi đi xe máy bị phạt bao nhiêu tiền?",
+            conditions_empty=True,
+        ),
+        _case(
+            "điều kiện chung: thủ tục thì để trống",
+            [],
+            "Thủ tục ly hôn đơn phương gồm những bước nào?",
+            conditions_empty=True,
+        ),
     ]
 
 
-def check(case: dict, query: str) -> list[str]:
-    """Problems with `query` for this case (empty = pass)."""
+def check(case: dict, query: str, conditions_query: str | None = None) -> list[str]:
+    """Problems with `query` (and the conditions query, when the case
+    checks it) for this case (empty = pass)."""
     q = query.lower()
     problems = []
+    if conditions_query is not None:
+        c = conditions_query.lower().strip()
+        if case.get("conditions_empty") and c:
+            problems.append(f"điều kiện chung phải để trống, có '{conditions_query}'")
+        for group in case.get("conditions_include") or []:
+            if not any(word in c for word in group):
+                problems.append(f"điều kiện chung thiếu một trong {group}")
     if case["verbatim"] and query.strip() != case["question"].strip():
         problems.append("phải giữ nguyên câu hỏi")
     if case["max_words"] and len(query.split()) > case["max_words"]:

@@ -90,7 +90,13 @@ def test_search_query_cases_and_checker():
     assert cases
     for case in cases:
         assert case["question"].strip()
-        assert case["must_include"] or case["verbatim"]
+        # Each case checks something: the main query, or the conditions one.
+        assert (
+            case["must_include"]
+            or case["verbatim"]
+            or case["conditions_include"]
+            or case["conditions_empty"]
+        )
 
     by_name = {case["name"]: case for case in cases}
     fined = by_name["lược chủ đề: bị phạt"]
@@ -140,3 +146,19 @@ def test_held_out_clarify_set_covers_both_sides():
     clear = [o for o in held_out if o["expected_clarify"] is False and not o["after_clarify"]]
     assert len(missing) >= 10 and len(clear) >= 10
     assert any(o["after_clarify"] for o in held_out)
+
+
+def test_search_query_cases_check_the_conditions_query():
+    from evals.search_query_cases import build_cases, check
+
+    cases = {c["name"]: c for c in build_cases()}
+    age = cases["điều kiện chung: tuổi chịu TNHS (người thân)"]
+    general = cases["điều kiện chung: câu hỏi chung thì để trống"]
+    query = age["question"]
+    assert check(age, query, "tuổi chịu trách nhiệm hình sự") == []
+    assert check(age, query, "")  # missing
+    assert check(age, query, "trộm cắp tài sản")  # not the condition
+    assert check(general, general["question"], "") == []
+    assert check(general, general["question"], "tuổi chịu trách nhiệm hình sự")
+    # Older callers that don't pass it check the query only.
+    assert check(general, general["question"]) == check(general, general["question"], None)
