@@ -3,8 +3,10 @@ no LangSmith needed (the full eval in run_eval.py needs LANGSMITH_API_KEY).
 
 Runs the evals/dataset.py cases that say whether a clarification is
 expected (expected_clarify not None): the clear questions (should be ~0%),
-the ambiguous ones (should mostly clarify) and the user's replies to a
-clarification (must be 0%: never two in a row). The held-out cases
+the ones missing a fact that flips the conclusion (group "missing_fact":
+asked back, or answered leading with a conclusion and naming the cases —
+LegalMateVN/ai#37) and the user's replies to a clarification (must be 0%:
+never two in a row). The held-out cases
 (held_out=True, never used to tune the decision prompt) are reported as
 their own groups. Cases checked only on WHAT the clarification asks
 (question_must_ask / question_must_not_ask, e.g. no asking an age the user
@@ -60,7 +62,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from evals.dataset import build_examples  # noqa: E402
 from evals.evaluators import (  # noqa: E402
+    MISSING_FACT,
     answer_by_cases_shape,
+    clarify_matches_expected,
     clarify_is_a_question,
     clarify_question_facts,
     clarify_rates,
@@ -88,6 +92,8 @@ def _group(reference: dict) -> str:
         return "watch"
     if reference.get("after_clarify"):
         group = "after_clarify"
+    elif reference["expected_clarify"] == MISSING_FACT:
+        group = "missing_fact"
     else:
         group = "ambiguous" if reference["expected_clarify"] else "clear"
     return f"held_out/{group}" if reference.get("held_out") else group
@@ -255,10 +261,10 @@ def main() -> None:
                 "answer": repr(exc),
             }
         row["run"] = run
-        expected = row["reference"]["expected_clarify"]
         shape = clarify_is_a_question(row, row["reference"])["score"]
         row["question_ok"] = shape
-        ok = (expected is None or (row["status"] == "clarify") == expected) and shape is not False
+        # A MISSING_FACT case: asked, or answered by cases.
+        ok = clarify_matches_expected(row, row["reference"])["score"] is not False and shape is not False
         preview = " ".join(row["answer"].split())[:200]
         with lock:
             print(
@@ -322,6 +328,7 @@ def main() -> None:
         f"timeouts {sum(bool(r.get('decision_timeout')) for r in rows)}"
     )
     for label, groups in (
+        ("missing fact", ("missing_fact", "held_out/missing_fact")),
         ("ambiguous", ("ambiguous", "held_out/ambiguous")),
         ("clear", ("clear", "held_out/clear")),
     ):
