@@ -166,7 +166,7 @@ class AskIntent(StrEnum):
 
 class AskStatus(StrEnum):
     ANSWERED = "answered"
-    # The model asked ONE short question back instead of answering, because
+    # The model asked back (one or more questions) instead of answering, because
     # a missing fact would change the legal conclusion (see
     # GenerationService ClarifyMode). The next turn is the user's reply and
     # must be answered — never two clarifications in a row.

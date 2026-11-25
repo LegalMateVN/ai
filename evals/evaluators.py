@@ -160,24 +160,37 @@ def clarify_matches_expected(outputs: dict, reference_outputs: dict) -> dict:
     return {"key": "clarify_matches_expected", "score": clarified == expected}
 
 
-def clarify_is_one_short_question(outputs: dict, reference_outputs: dict) -> dict:
-    """A clarification is ONE short question: at most one "?" sentence
-    (two allowed for "A hay B?" phrasing split oddly), under ~60 words, no
-    citation markers. score=None when the turn didn't clarify.
+def clarify_question_facts(answer: str) -> int:
+    """How many things a clarification asks: clarify_decision.md has each
+    one asked as its own question, so the "?" count. Tracked only."""
+    return sum(answer.count(mark) for mark in "?？؟")
+
+
+def clarify_is_a_question(outputs: dict, reference_outputs: dict) -> dict:
+    """A clarification asks one or more questions (as many as the YES/NO
+    conclusion needs — no cap on count or length, clarify_decision.md),
+    with no citation markers. When the case says so, the questions must
+    (question_must_ask) or must not (question_must_not_ask) ask about a
+    fact, matched by regex (e.g. no asking the age the user already gave).
+    score=None when the turn didn't clarify.
     """
     if outputs.get("status") != "clarify":
-        return {"key": "clarify_is_one_short_question", "score": None}
+        return {"key": "clarify_is_a_question", "score": None}
     answer = (outputs.get("answer") or "").strip()
-    words = len(answer.split())
-    ok = (
-        1 <= answer.count("?") <= 2
-        and words <= 60
-        and not _MARKER_RE.search(answer)
-        and "<<" not in answer
-    )
-    result = {"key": "clarify_is_one_short_question", "score": ok}
-    if not ok:
-        result["comment"] = f"{answer.count('?')} dấu hỏi, {words} từ."
+    problems = []
+    if clarify_question_facts(answer) < 1:
+        problems.append("không có dấu hỏi")
+    if _MARKER_RE.search(answer) or "<<" in answer:
+        problems.append("có [[n]] hoặc <<")
+    must = reference_outputs.get("question_must_ask")
+    if must and not re.search(must, answer, re.IGNORECASE):
+        problems.append(f"không hỏi /{must}/")
+    must_not = reference_outputs.get("question_must_not_ask")
+    if must_not and re.search(must_not, answer, re.IGNORECASE):
+        problems.append(f"hỏi /{must_not}/")
+    result = {"key": "clarify_is_a_question", "score": not problems}
+    if problems:
+        result["comment"] = "; ".join(problems)
     return result
 
 
