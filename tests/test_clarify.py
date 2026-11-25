@@ -39,8 +39,13 @@ _CITATION = Citation(index=1, text="Điều 1", content="Nội dung", score=1.0)
 _QUESTION = "Bạn ký hợp đồng lao động xác định thời hạn hay không?"
 _ASK = ClarifyDecision(question=_QUESTION, reason="loại hợp đồng đổi kết luận")
 # decide_clarify's JSON: one boolean per condition, all must hold to ask.
-_ALL_HOLD = {"sources_relevant": True, "own_case_missing_fact": True, "flips_yes_no": True}
-_NONE_HOLD = {"sources_relevant": True, "own_case_missing_fact": True, "flips_yes_no": False}
+_ALL_HOLD = {
+    "sources_relevant": True,
+    "own_case_missing_fact": True,
+    "flips_yes_no": True,
+    "cases_too_many": True,
+}
+_NONE_HOLD = {**_ALL_HOLD, "flips_yes_no": False}
 
 
 def _service(
@@ -465,6 +470,9 @@ def test_decide_clarify_returns_the_question(dummy_settings_env):
         # One condition doesn't hold (or is missing), whatever the question.
         {"reason": "r", **_ALL_HOLD, "sources_relevant": False, "question": _QUESTION},
         {"reason": "r", **_ALL_HOLD, "own_case_missing_fact": False, "question": _QUESTION},
+        # One missing fact with a few cases: the answer covers them.
+        {"reason": "r", **_ALL_HOLD, "cases_too_many": False, "question": _QUESTION},
+        {"reason": "r", **_ALL_HOLD, "cases_too_many": None, "question": _QUESTION},
         {"reason": "r", "sources_relevant": True, "own_case_missing_fact": True, "question": _QUESTION},
         # A truncated or malformed reply.
         '{"reason": "tài sản riêng hay chung", "clarify": tr',
@@ -932,3 +940,13 @@ def test_a_timed_out_decision_answers_after_the_timeout(
         assert _QUESTION not in text, run
         assert status == AskStatus.ANSWERED.value, run
     release.set()
+
+
+def test_the_decision_also_judges_whether_cases_would_do():
+    from src.services.generation_service import CLARIFY_DECISION_SCHEMA
+
+    # (d) is asked like the others, before the question is written.
+    assert "cases_too_many" in CLARIFY_DECISION_SCHEMA.required
+    order = CLARIFY_DECISION_SCHEMA.property_ordering
+    assert order.index("flips_yes_no") < order.index("cases_too_many") < order.index("question")
+    assert '"cases_too_many"' in CLARIFY_DECISION_PROMPT
