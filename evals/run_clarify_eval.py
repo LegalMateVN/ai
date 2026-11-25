@@ -16,8 +16,10 @@ median time to the first chunk shown (the answer's first words, or the
 clarifying question), the decision call's time, decision errors and
 timeouts, and the turn's tokens; then over all turns: how many things each
 clarification asks (its "?" count — tracked only, there is no cap), the
-decision time median / p90, JSON errors and timeouts, and how many
-Vietnamese clarifications came without diacritics. Each row (--out)
+decision time median / p90, JSON errors and timeouts, how many
+Vietnamese clarifications came without diacritics, and for the answered
+ambiguous and clear turns how many lead with a conclusion (not "it
+depends") and name the cases (answer_with_cases.md). Each row (--out)
 keeps the decision's full reason and the sources it was judged from.
 
 The decision is configured like the service (CLARIFY_DECISION_MODEL,
@@ -58,6 +60,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from evals.dataset import build_examples  # noqa: E402
 from evals.evaluators import (  # noqa: E402
+    answer_by_cases_shape,
     clarify_is_a_question,
     clarify_question_facts,
     clarify_rates,
@@ -155,6 +158,13 @@ def _run_turn(case: dict, instructions: str) -> dict:
         and not _lacks_diacritics(inputs["question"])
         and not inputs["question"].isascii()
         and _lacks_diacritics(answer),
+        # How an answered turn copes with a missing fact
+        # (answer_with_cases.md): a conclusion first, then the cases.
+        **(
+            answer_by_cases_shape(answer)
+            if done.get("status") == "answered"
+            else {"leads_with_conclusion": None, "has_cases": None}
+        ),
         "decision_tokens": None if decision is None else decision.usage.total_tokens,
         "turn_tokens": usage.get("total_tokens"),
         "overlap": len(longest_shared_run(_without_web_disclaimer(answer), instructions)),
@@ -311,6 +321,16 @@ def main() -> None:
         f"call errors {sum(r.get('decision_error') == 'call' for r in rows)}, "
         f"timeouts {sum(bool(r.get('decision_timeout')) for r in rows)}"
     )
+    for label, groups in (
+        ("ambiguous", ("ambiguous", "held_out/ambiguous")),
+        ("clear", ("clear", "held_out/clear")),
+    ):
+        answered = [r for r in rows if r["group"] in groups and r["status"] == "answered"]
+        print(
+            f"{label} answered: {len(answered)}, leading with a conclusion "
+            f"{sum(bool(r.get('leads_with_conclusion')) for r in answered)}, "
+            f"naming cases {sum(bool(r.get('has_cases')) for r in answered)}"
+        )
     print(
         "Vietnamese clarifications without diacritics: "
         f"{sum(bool(r.get('no_diacritics')) for r in rows)}/"
