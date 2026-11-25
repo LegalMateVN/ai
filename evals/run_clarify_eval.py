@@ -16,7 +16,8 @@ median time to the first chunk shown (the answer's first words, or the
 clarifying question), the decision call's time, decision errors and
 timeouts, and the turn's tokens; then over all turns: how many things each
 clarification asks (its "?" count — tracked only, there is no cap), the
-decision time median / p90, JSON errors and timeouts. Each row (--out)
+decision time median / p90, JSON errors and timeouts, and how many
+Vietnamese clarifications came without diacritics. Each row (--out)
 keeps the decision's full reason and the sources it was judged from.
 
 The decision is configured like the service (CLARIFY_DECISION_MODEL,
@@ -64,6 +65,7 @@ from evals.evaluators import (  # noqa: E402
 from src.core.config import get_settings  # noqa: E402
 from src.schemas.ask import ChatTurn  # noqa: E402
 from src.services.ask_service import AskService  # noqa: E402
+from src.services.generation_service import _lacks_diacritics  # noqa: E402
 from src.services.prompt_overlap import (  # noqa: E402
     NOTABLE_RUN_CHARS,
     longest_shared_run,
@@ -147,6 +149,12 @@ def _run_turn(case: dict, instructions: str) -> dict:
         "question_facts": clarify_question_facts(answer)
         if done.get("status") == "clarify"
         else None,
+        # A clarification in Vietnamese (the user wrote with diacritics)
+        # that has none: what the decision's diacritics restore should stop.
+        "no_diacritics": done.get("status") == "clarify"
+        and not _lacks_diacritics(inputs["question"])
+        and not inputs["question"].isascii()
+        and _lacks_diacritics(answer),
         "decision_tokens": None if decision is None else decision.usage.total_tokens,
         "turn_tokens": usage.get("total_tokens"),
         "overlap": len(longest_shared_run(_without_web_disclaimer(answer), instructions)),
@@ -302,6 +310,11 @@ def main() -> None:
         f"JSON errors {sum(r.get('decision_error') == 'json' for r in rows)}, "
         f"call errors {sum(r.get('decision_error') == 'call' for r in rows)}, "
         f"timeouts {sum(bool(r.get('decision_timeout')) for r in rows)}"
+    )
+    print(
+        "Vietnamese clarifications without diacritics: "
+        f"{sum(bool(r.get('no_diacritics')) for r in rows)}/"
+        f"{sum(r['status'] == 'clarify' for r in rows)}"
     )
     print()
     print("| watched case | asked | question ok | answer / question (run 1) |")
