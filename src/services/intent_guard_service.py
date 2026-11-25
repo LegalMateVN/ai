@@ -89,7 +89,7 @@ class IntentClassification(NamedTuple):
     # A short query for a GENERAL condition the conclusion for the user's
     # own case turns on, usually in the general part of the law rather
     # than the article on the act itself (age of criminal responsibility,
-    # civil capacity, retirement age, limitation period). The main query
+    # civil capacity, retirement age). The main query
     # follows the act, so these articles never made the top results (e.g.
     # Điều 12 for "em trai lấy trộm xe máy"). AskService._conditions_hits
     # searches it as well. "" when there is none or it isn't LEGAL.
