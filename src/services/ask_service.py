@@ -2379,13 +2379,19 @@ class AskService:
     def _conditions_hits(
         self, query: str, hits: list[tuple[dict, float]]
     ) -> tuple[list[tuple[dict, float]], TokenUsage]:
-        """Up to retrieval_conditions_top_k articles for the guard's
-        conditions query (a general condition the user's case turns on,
-        IntentClassification.conditions_query_vi) that are not already
-        among `hits`, best first — added after the main results so the
-        decision and the answer see e.g. the age of criminal
-        responsibility next to the article on the act. Its own embed
-        (usage returned) and search; any failure only means no extra
+        """The articles for the guard's conditions query (a general
+        condition the user's case turns on,
+        IntentClassification.conditions_query_vi) — added after the main
+        results so the decision and the answer see e.g. the age of
+        criminal responsibility next to the article on the act.
+
+        Only the retrieval_conditions_top_k closest articles are looked at
+        (by vector: knn_search, whose score says how close a chunk is,
+        unlike RRF), each kept only if it is close enough
+        (retrieval_conditions_min_similarity — the corpus may not have the
+        condition at all) and not already among `hits` (the main search
+        found it: nothing to add, rather than the next, weaker one). Its
+        own embed (usage returned); any failure only means no extra
         articles."""
         query = (query or "").strip()
         limit = self.settings.retrieval_conditions_top_k
@@ -2395,31 +2401,28 @@ class AskService:
         try:
             vector = self.embedder.embed_text(query)
             usage = self.embedder.last_usage
-            found = self.es_store.hybrid_search(
-                vector,
-                query,
-                pool_size=max(
-                    self.settings.retrieval_candidate_pool_size,
-                    self.settings.retrieval_top_k,
-                ),
-            )
+            # A few more than `limit`: clauses of one article come apart.
+            found = self.es_store.knn_search(vector, k=limit * 3)
         except Exception as exc:
             print(f"[retrieve] conditions search failed, skipped: {exc}")
             return [], usage
-        found = apply_validity_weights(found, self.settings.retrieval_expired_score_factor)
         seen = {_article_key(source) for source, _ in hits}
-        extra: list[tuple[dict, float]] = []
+        closest: list[tuple[dict, float]] = []
         for source, score in found:
-            key = _article_key(source)
-            if key in seen:
-                continue
-            seen.add(key)
-            extra.append((source, score))
-            if len(extra) >= limit:
+            if _article_key(source) not in {_article_key(s) for s, _ in closest}:
+                closest.append((source, score))
+            if len(closest) >= limit:
                 break
+        extra = [
+            (source, score)
+            for source, score in closest
+            if score >= self.settings.retrieval_conditions_min_similarity
+            and _article_key(source) not in seen
+        ]
         print(
-            f"[retrieve] conditions query={query[:80]!r} added="
-            f"{[_article_key(source)[1] for source, _ in extra]}"
+            f"[retrieve] conditions query={query[:80]!r} closest="
+            f"{[(_article_key(s)[1], round(sc, 3)) for s, sc in closest]} "
+            f"added={[_article_key(s)[1] for s, _ in extra]}"
         )
         return extra, usage
 
