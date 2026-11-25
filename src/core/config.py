@@ -234,9 +234,9 @@ class Settings(BaseSettings):
     # document can give its place to an in-force one ranked just below.
     # With no expired document the top retrieval_top_k is unchanged.
     retrieval_candidate_pool_size: int = 10
-    # At most this many extra articles from the guard's conditions query
-    # (IntentClassification.conditions_query_vi: a general condition such
-    # as the age of criminal responsibility), added after the
+    # At most this many extra articles from the conditions query
+    # (ConditionsQueryService: a condition about the person, such as the
+    # age of criminal responsibility), added after the
     # retrieval_top_k main ones; articles already there are skipped.
     # The query names one condition, so 1: for "tuổi chịu trách nhiệm hình
     # sự" the 1st hit is Điều 12, the 2nd Điều 52 (aggravating
@@ -245,12 +245,20 @@ class Settings(BaseSettings):
     # A conditions hit is added only if its vector similarity (ES knn
     # score, (1 + cosine) / 2) is at least this: the corpus may simply not
     # have the condition, and its closest article is then off topic. On
-    # the Mac corpus (Penal Code only, gemini embeddings): Điều 12 for
-    # "độ tuổi chịu trách nhiệm hình sự" 0.918, Điều 21 for "năng lực
-    # trách nhiệm hình sự" 0.896; off topic 0.855 at most ("năng lực hành
-    # vi dân sự" -> Điều 21, "tuổi nghỉ hưu" -> Điều 51 0.811). Recheck
-    # after a new embedding model.
-    retrieval_conditions_min_similarity: float = 0.875
+    # the Mac corpus (Penal Code only, gemini embeddings): Điều 12 for the
+    # age queries the lite call writes 0.907-0.918; off topic up to 0.892
+    # ("năng lực hành vi dân sự của người mắc bệnh tâm thần" -> Điều 21,
+    # criminal capacity; "tuổi nghỉ hưu" -> Điều 51, 0.811). 0.90 also
+    # drops Điều 21 for criminal capacity itself (0.896). Retune once the
+    # Civil Code or labour laws are in the corpus, or after a new
+    # embedding model.
+    retrieval_conditions_min_similarity: float = 0.90
+    # The conditions query call (ConditionsQueryService, lite model): no
+    # thinking (Vertex accepts 0 on the lite model), and how long a turn
+    # waits for the whole background search at most before going on
+    # without it — it normally finishes during the intent guard.
+    conditions_query_thinking_budget: int = 0
+    conditions_query_timeout_seconds: float = 4.0
 
     # Disabled by default (opt-in) — turn on with RERANK_ENABLED=true once
     # COHERE_API_KEY is set and quality/latency testing is done.
