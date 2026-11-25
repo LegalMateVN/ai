@@ -523,7 +523,10 @@ def test_the_decision_gets_the_source_labels(monkeypatch):
     service._start_clarify_decision(
         {
             "question": "Câu hỏi?",
-            "citations": [_CITATION, {"text": "Trang web (site.vn)"}],
+            "citations": [
+                _CITATION,
+                Citation(index=2, text="Trang web (site.vn)", content="…", score=0.5),
+            ],
             "reference_text": "TÀI LIỆU 1",
         }
     )
