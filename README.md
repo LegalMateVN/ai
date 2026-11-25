@@ -393,8 +393,9 @@ every fact the YES/NO conclusion needs, with no cap on count or length (ai-upgra
   `{reason, sources_relevant, own_case_missing_fact, flips_yes_no,
   question}`: one boolean per condition, and the turn asks only when all
   three are true. Today's date (Vietnam time) goes into the input, so a
-  birth date gives an age. `reason` is logged in full with the labels of the sources
-  it judged from, never shown.
+  birth date gives an age. `reason` is never shown; the log line has its
+  first 200 characters (it retells the user's situation) and the labels of
+  the sources it judged from. The full reason is on `ClarifyDecision`.
 - `CLARIFY_DECISION_MODE=parallel` (default): it starts **alongside** the
   answer call (`AskService._start_clarify_decision`). The answer is read on
   its own thread and held until the decision is known
@@ -411,10 +412,17 @@ every fact the YES/NO conclusion needs, with no cap on count or length (ai-upgra
 - It only runs when clarifying is allowed (`CLARIFY_ENABLED`, and never two
   clarifications in a row), there are sources (documents or web results),
   the user didn't ask to search the web, and there are no attachments.
-- Any failure, a reply past `CLARIFY_DECISION_TIMEOUT_SECONDS` (30 s from
-  when the decision starts) or a "question" with no "?" (or with "[[n]]")
-  means "answer now", with no fixed reply. `CLARIFY_DECISION_MAX_OUTPUT_TOKENS`
-  (16384) caps its thinking + JSON.
+- Any failure (a Vertex 429 included: no retry), a reply past
+  `CLARIFY_DECISION_TIMEOUT_SECONDS` (30 s from when the decision starts;
+  the Gemini call itself is cut at the same time, so it frees its thread)
+  or a "question" with no "?" (or with "[[n]]") means "answer now", with no
+  fixed reply. `CLARIFY_DECISION_MAX_OUTPUT_TOKENS` (16384) caps its
+  thinking + JSON.
+- A Vietnamese question of 4+ words with no diacritic at all (the model
+  does this now and then) gets them back from one more call, no thinking
+  (`generation/restore_diacritics.md`, ~1 s, within the same 30 s). The
+  result is used only if it is the same text with diacritics added;
+  otherwise the turn answers.
 - The answer prompts (`system.md`, `system_web.md`) carry nothing about
   clarifying, so the system prompt is byte-identical in every mode and keeps
   Gemini's implicit prefix cache (step 4.7). On the turn after a
@@ -427,7 +435,8 @@ every fact the YES/NO conclusion needs, with no cap on count or length (ai-upgra
 - Measure it with `poetry run python evals/run_clarify_eval.py [--repeat 3]
   [--workers 4] [--out rows.jsonl]`: clarify rate per group (the held-out
   cases, never used to tune the prompt, reported apart), time to the first
-  chunk, decision time, errors/timeouts and turn tokens. The decision
+  chunk, decision time, errors/timeouts, turn tokens and Vietnamese
+  clarifications without diacritics. The decision
   settings above are read from the environment, so one run per
   configuration compares them.
 
