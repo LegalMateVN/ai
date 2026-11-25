@@ -234,6 +234,14 @@ class Settings(BaseSettings):
     # document can give its place to an in-force one ranked just below.
     # With no expired document the top retrieval_top_k is unchanged.
     retrieval_candidate_pool_size: int = 10
+    # At most this many extra articles from the guard's conditions query
+    # (IntentClassification.conditions_query_vi: a general condition such
+    # as the age of criminal responsibility), added after the
+    # retrieval_top_k main ones; articles already there are skipped.
+    # The query names one condition, so 1: for "tuổi chịu trách nhiệm hình
+    # sự" the 1st hit is Điều 12, the 2nd Điều 52 (aggravating
+    # circumstances, only matching the words). 0 = off.
+    retrieval_conditions_top_k: int = 1
 
     # Disabled by default (opt-in) — turn on with RERANK_ENABLED=true once
     # COHERE_API_KEY is set and quality/latency testing is done.

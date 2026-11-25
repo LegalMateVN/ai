@@ -163,6 +163,17 @@ _CLARIFY_DECISIONS = ThreadPoolExecutor(
 )
 
 
+def _article_key(source: dict) -> tuple:
+    """Which article a search hit belongs to (a clause- or point-level
+    chunk counts as its article): (document, article) when the metadata
+    has them, else the chunk itself."""
+    metadata = source.get("metadata") or {}
+    article = metadata.get("parent_id") or metadata.get("article")
+    if article:
+        return (metadata.get("document_id"), str(article))
+    return ("chunk", source.get("chunk_id") or source.get("content", "")[:200])
+
+
 def _citation_label(citation: Citation) -> str:
     """A source's label for the clarify decision's log: Citation.text,
     the document and article (_build_reference) or the web page and site
@@ -248,6 +259,8 @@ class RAGState(TypedDict, total=False):
     # See IntentClassification.wants_web_search / web_query_vi.
     wants_web_search: bool
     web_query_vi: str
+    # See IntentClassification.conditions_query_vi / _conditions_hits.
+    conditions_query_vi: str
     # Who asks and, for a lawyer, the data token their own data is read
     # with (AskRequest.persona / data_token), and the pages a staff_data
     # answer links to — see StaffAssistantService.
@@ -993,6 +1006,7 @@ class AskService:
                 "retrieval_query_vi": classification.retrieval_query_vi,
                 "wants_web_search": classification.wants_web_search,
                 "web_query_vi": classification.web_query_vi,
+                "conditions_query_vi": classification.conditions_query_vi,
                 "practice_area": classification.practice_area,
                 "token_usage": usage,
             }
@@ -1115,6 +1129,18 @@ class AskService:
                 f"rerank={rerank_elapsed_ms:.0f}ms (enabled={rerank_enabled})"
             )
 
+            conditions_started = time.perf_counter()
+            extra_hits, conditions_usage = self._conditions_hits(
+                state.get("conditions_query_vi", ""), hits
+            )
+            if state.get("conditions_query_vi"):
+                self.metrics.record(
+                    request_id,
+                    "retrieve.conditions",
+                    (time.perf_counter() - conditions_started) * 1000,
+                )
+            hits = hits + extra_hits
+
             expand_started = time.perf_counter()
             hits = self._expand_hits_to_full_articles(hits)
             self.metrics.record(
@@ -1129,7 +1155,7 @@ class AskService:
             # needed) is now already counted in self.guard.last_usage in
             # _intent_guard_node (folded into a single Gemini call, see
             # _resolve_retrieval_query).
-            usage = state.get("token_usage", TokenUsage()) + embed_usage
+            usage = state.get("token_usage", TokenUsage()) + embed_usage + conditions_usage
 
             return {
                 "retrieval_query": retrieval_query,
@@ -2349,6 +2375,53 @@ class AskService:
             return citations
 
         return used
+
+    def _conditions_hits(
+        self, query: str, hits: list[tuple[dict, float]]
+    ) -> tuple[list[tuple[dict, float]], TokenUsage]:
+        """Up to retrieval_conditions_top_k articles for the guard's
+        conditions query (a general condition the user's case turns on,
+        IntentClassification.conditions_query_vi) that are not already
+        among `hits`, best first — added after the main results so the
+        decision and the answer see e.g. the age of criminal
+        responsibility next to the article on the act. Its own embed
+        (usage returned) and search; any failure only means no extra
+        articles."""
+        query = (query or "").strip()
+        limit = self.settings.retrieval_conditions_top_k
+        if not query or limit <= 0:
+            return [], TokenUsage()
+        usage = TokenUsage()
+        try:
+            vector = self.embedder.embed_text(query)
+            usage = self.embedder.last_usage
+            found = self.es_store.hybrid_search(
+                vector,
+                query,
+                pool_size=max(
+                    self.settings.retrieval_candidate_pool_size,
+                    self.settings.retrieval_top_k,
+                ),
+            )
+        except Exception as exc:
+            print(f"[retrieve] conditions search failed, skipped: {exc}")
+            return [], usage
+        found = apply_validity_weights(found, self.settings.retrieval_expired_score_factor)
+        seen = {_article_key(source) for source, _ in hits}
+        extra: list[tuple[dict, float]] = []
+        for source, score in found:
+            key = _article_key(source)
+            if key in seen:
+                continue
+            seen.add(key)
+            extra.append((source, score))
+            if len(extra) >= limit:
+                break
+        print(
+            f"[retrieve] conditions query={query[:80]!r} added="
+            f"{[_article_key(source)[1] for source, _ in extra]}"
+        )
+        return extra, usage
 
     def _expand_hits_to_full_articles(
         self,
