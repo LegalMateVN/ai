@@ -7,6 +7,7 @@ not mistakenly set either of those two fields.
 """
 
 from evals.dataset import build_examples
+from evals.evaluators import MISSING_FACT
 
 VALID_STATUSES = {
     "answered",
@@ -113,16 +114,18 @@ def test_search_query_cases_and_checker():
 
 def test_clarify_cases_are_graded_both_ways():
     examples = build_examples()
-    ambiguous = [e for e in examples if e["outputs"]["expected_clarify"] is True]
+    # Missing a fact that flips the conclusion: asked back or answered by
+    # cases (MISSING_FACT, ai#37).
+    missing = [e for e in examples if e["outputs"]["expected_clarify"] == MISSING_FACT]
     clear = [
         e
         for e in examples
         if e["outputs"]["expected_clarify"] is False and not e["outputs"]["after_clarify"]
     ]
     replies = [e for e in examples if e["outputs"]["after_clarify"]]
-    assert ambiguous and clear and replies
-    for example in ambiguous:
-        assert example["outputs"]["expected_status"] == "clarify"
+    assert missing and clear and replies
+    for example in missing:
+        assert example["outputs"]["expected_status"] in ("clarify", "answered")
     # A reply to a clarification must be answered, never clarified again.
     for example in replies:
         assert example["outputs"]["expected_clarify"] is False
@@ -133,7 +136,7 @@ def test_held_out_clarify_set_covers_both_sides():
     # Kept apart from the cases the decision prompt was tuned on, so its
     # results show whether the prompt generalises (ai-upgrade-plan.md F4).
     held_out = [e["outputs"] for e in build_examples() if e["outputs"]["held_out"]]
-    ambiguous = [o for o in held_out if o["expected_clarify"] is True]
+    missing = [o for o in held_out if o["expected_clarify"] == MISSING_FACT]
     clear = [o for o in held_out if o["expected_clarify"] is False and not o["after_clarify"]]
-    assert len(ambiguous) >= 10 and len(clear) >= 10
+    assert len(missing) >= 10 and len(clear) >= 10
     assert any(o["after_clarify"] for o in held_out)

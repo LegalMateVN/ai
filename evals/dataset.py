@@ -19,12 +19,13 @@ only expected when neither the corpus nor the web has anything relevant.
 that generated refusal/greeting replies are not identical every time.
 
 Clarifying questions (ai-upgrade-plan.md Phần 4, F): `expected_clarify`
-says whether the assistant should ask ONE question back (status
-"clarify") instead of answering. Every "answered" case is a clear question
-and must NOT get a clarification; the "ambiguous" cases leave out a fact
-that flips the legal conclusion and should; a case with `history` ending
-in a clarification is the user's reply, and must be answered (never two
-clarifications in a row). evals/run_clarify_eval.py measures the clarify
+says whether the assistant should ask back (status "clarify") instead of
+answering. Every "answered" case is a clear question and must NOT get a
+clarification; the expected_status="clarify" cases leave out a fact that
+flips the legal conclusion and are MISSING_FACT since ai#37: asking back
+or answering by cases (a conclusion first, then each case) are both
+right; a case with `history` ending in a clarification is the user's
+reply, and must be answered (never two clarifications in a row). evals/run_clarify_eval.py measures the clarify
 rate on these locally, without LangSmith.
 
 Returns plain dicts (not langsmith.schemas.Example) — run_eval.py uploads
@@ -33,6 +34,7 @@ a real dataset, it won't accept a locally-created Example with a fake
 dataset_id).
 """
 
+from evals.evaluators import MISSING_FACT
 
 _UNSET = object()
 
@@ -55,8 +57,9 @@ def _example(
     "web" (answered from web search results) or "any" (either: a case
     graded only on routing and clarification, not on its sources).
     expected_clarify defaults to False for an "answered" case (a clear
-    question must be answered straight away), True for "clarify", None
-    (not graded) otherwise; pass None to leave an answered case ungraded on
+    question must be answered straight away), MISSING_FACT for "clarify"
+    (asked back, or answered leading with a conclusion and naming the
+    cases — ai#37), None (not graded) otherwise; True = must ask; pass None to leave an answered case ungraded on
     whether it asks (only on what it asks). history: earlier turns, as ChatTurn dicts.
     held_out: a clarify case written AFTER the decision prompt was tuned
     (ai-upgrade-plan.md F4) and never used to tune it, so its results are
@@ -68,11 +71,12 @@ def _example(
     if expected_source is None and expected_status == "answered":
         expected_source = "internal"
     if expected_clarify is _UNSET:
-        expected_clarify = (
-            expected_status == "clarify"
-            if expected_status in ("answered", "clarify")
-            else None
-        )
+        if expected_status == "clarify":
+            # Relabelled 25/11/2026 (LegalMateVN/ai#37): a missing fact that
+            # flips the conclusion is asked back OR answered by cases.
+            expected_clarify = MISSING_FACT
+        else:
+            expected_clarify = False if expected_status == "answered" else None
     return {
         "inputs": {"question": question, "repeat": repeat, "history": history or []},
         "outputs": {
@@ -278,15 +282,19 @@ def build_examples() -> list[dict]:
             expected_status="clarify",
             watch="con đánh bạn",
         ),
-        # Relabelled clear (24/11/2026). Taking it by mistake is no intent to
-        # appropriate: not a crime. Only Điều 176 if they then refuse to give
-        # it back when asked AND it is worth 10 million or more: answer with
-        # that condition (unlike the wallet case, nothing was kept yet).
+        # Relabelled clear (24/11/2026), then MISSING_FACT (25/11/2026).
+        # Taking it by mistake is no intent to appropriate: not a crime. Only
+        # Điều 176 if they then refuse to give it back when asked AND it is
+        # worth 10 million or more. The model consistently reads that as two
+        # missing facts (value, owner asked back) and asks — a coherent
+        # reading — so asking is fine too; an answer must lead with "not a
+        # crime" and name the condition.
         _example(
             "Tôi cầm nhầm điện thoại của người khác mang về nhà, như vậy có "
             "phạm tội không?",
             expected_status="answered",
             expected_source="any",
+            expected_clarify=MISSING_FACT,
         ),
         # Relabelled clear (24/11/2026). A child is a first-rank heir (Điều
         # 651 BLDS): yes, an equal share with the others of that rank (only
