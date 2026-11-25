@@ -45,13 +45,35 @@ def _ask_judge(key: str, prompt: str) -> dict:
         return {"key": key, "score": None, "comment": f"Lỗi khi chấm bằng LLM: {exc}"}
 
 
+# expected_clarify of a question whose conclusion turns on a fact the user
+# didn't give (LegalMateVN/ai#37): asking back and answering by cases
+# (answer_with_cases.md) are both right — an answer must lead with a
+# conclusion and name the cases (handles_missing_fact).
+MISSING_FACT = "cases"
+
+
 def status_matches_expected(outputs: dict, reference_outputs: dict) -> dict:
     """Correct routing: does the returned status match the expected one
     (answered/no_context/out_of_scope/unsafe/prompt_injection) — a direct
-    comparison, no LLM grading needed.
+    comparison, no LLM grading needed. A MISSING_FACT case may be answered
+    or asked back.
     """
-    is_correct = outputs.get("status") == reference_outputs.get("expected_status")
+    if reference_outputs.get("expected_clarify") == MISSING_FACT:
+        is_correct = outputs.get("status") in ("answered", "clarify")
+    else:
+        is_correct = outputs.get("status") == reference_outputs.get("expected_status")
     return {"key": "status_matches_expected", "score": is_correct}
+
+
+def handles_missing_fact(outputs: dict) -> bool:
+    """A MISSING_FACT case went right: asked back, or answered leading with
+    a conclusion and naming the cases (answer_by_cases_shape)."""
+    if outputs.get("status") == "clarify":
+        return True
+    if outputs.get("status") != "answered":
+        return False
+    shape = answer_by_cases_shape(outputs.get("answer") or "")
+    return shape["leads_with_conclusion"] and shape["has_cases"]
 
 
 def citations_are_grounded(outputs: dict, reference_outputs: dict) -> dict:
@@ -156,6 +178,8 @@ def clarify_matches_expected(outputs: dict, reference_outputs: dict) -> dict:
     expected = reference_outputs.get("expected_clarify")
     if expected is None:
         return {"key": "clarify_matches_expected", "score": None}
+    if expected == MISSING_FACT:
+        return {"key": "clarify_matches_expected", "score": handles_missing_fact(outputs)}
     clarified = outputs.get("status") == "clarify"
     return {"key": "clarify_matches_expected", "score": clarified == expected}
 
@@ -230,7 +254,8 @@ def clarify_is_a_question(outputs: dict, reference_outputs: dict) -> dict:
 def clarify_rates(rows: list[tuple[dict, dict]], split_held_out: bool = False) -> dict:
     """Clarify rate per group from (outputs, reference_outputs) pairs:
     "clear" (expected_clarify False, no history), "ambiguous" (expected
-    True) and "after_clarify" (the reply to a clarification). Each value is
+    True: must ask), "missing_fact" (MISSING_FACT: asking or answering by
+    cases) and "after_clarify" (the reply to a clarification). Each value is
     (clarified, total). split_held_out: report the held-out cases (see
     evals/dataset.py) as their own groups, "held_out/<group>".
     """
@@ -241,6 +266,8 @@ def clarify_rates(rows: list[tuple[dict, dict]], split_held_out: bool = False) -
             continue
         if reference.get("after_clarify"):
             group = "after_clarify"
+        elif expected == MISSING_FACT:
+            group = "missing_fact"
         else:
             group = "ambiguous" if expected else "clear"
         if split_held_out and reference.get("held_out"):
