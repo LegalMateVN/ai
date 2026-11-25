@@ -35,6 +35,7 @@ from src.services.chat_history import (
     recent_pairs,
 )
 from src.services.citation_formatter import CitationFormatter
+from src.services.conditions_query_service import ConditionsQueryService
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
 from src.services.embedding_service import EmbeddingService
 from src.services.generation_service import (
@@ -161,6 +162,17 @@ CONTEXT_DEPENDENT_WORDS = [
 _CLARIFY_DECISIONS = ThreadPoolExecutor(
     max_workers=16, thread_name_prefix="clarify-decision"
 )
+
+
+def _article_key(source: dict) -> tuple:
+    """Which article a search hit belongs to (a clause- or point-level
+    chunk counts as its article): (document, article) when the metadata
+    has them, else the chunk itself."""
+    metadata = source.get("metadata") or {}
+    article = metadata.get("parent_id") or metadata.get("article")
+    if article:
+        return (metadata.get("document_id"), str(article))
+    return ("chunk", source.get("chunk_id") or source.get("content", "")[:200])
 
 
 def _citation_label(citation: Citation) -> str:
@@ -293,6 +305,11 @@ class AskService:
         # "gemini-embedding-001"), unrelated to the ANSWER model the admin
         # picks for AI Studio/Vertex AI.
         self.embedder = EmbeddingService(provider)
+        # The conditions search (_maybe_start_conditions_search) runs on
+        # its own thread with its own embedder.
+        self.conditions_query = ConditionsQueryService(provider)
+        self.conditions_embedder = EmbeddingService(provider)
+        self._conditions_search = None
         self.generator = GenerationService(provider, model)
         # Questions about the platform's lawyers (AskIntent.LAWYER) — same
         # admin-chosen model as the legal answers.
@@ -344,6 +361,7 @@ class AskService:
         # after, inside self.app.invoke) and with reading/OCR-ing
         # attachments if any. See _maybe_start_speculative_embed.
         self._maybe_start_speculative_embed(question, history_text)
+        self._maybe_start_conditions_search(question, history_text)
 
         initial_state: RAGState = {
             "request_id": request_id,
@@ -462,6 +480,7 @@ class AskService:
         # See the matching comment in ask() — same reason, start embedding
         # early before the attachment read/resolve step below.
         self._maybe_start_speculative_embed(question, history_text)
+        self._maybe_start_conditions_search(question, history_text)
 
         state: RAGState = {
             "request_id": request_id,
@@ -1115,6 +1134,17 @@ class AskService:
                 f"rerank={rerank_elapsed_ms:.0f}ms (enabled={rerank_enabled})"
             )
 
+            # Time spent here only (waiting for the background search):
+            # ~0 when it finished during the guard.
+            conditions_started = time.perf_counter()
+            extra_hits, conditions_usage = self._conditions_hits(hits)
+            self.metrics.record(
+                request_id,
+                "retrieve.conditions",
+                (time.perf_counter() - conditions_started) * 1000,
+            )
+            hits = hits + extra_hits
+
             expand_started = time.perf_counter()
             hits = self._expand_hits_to_full_articles(hits)
             self.metrics.record(
@@ -1129,7 +1159,7 @@ class AskService:
             # needed) is now already counted in self.guard.last_usage in
             # _intent_guard_node (folded into a single Gemini call, see
             # _resolve_retrieval_query).
-            usage = state.get("token_usage", TokenUsage()) + embed_usage
+            usage = state.get("token_usage", TokenUsage()) + embed_usage + conditions_usage
 
             return {
                 "retrieval_query": retrieval_query,
@@ -2349,6 +2379,89 @@ class AskService:
             return citations
 
         return used
+
+    def _maybe_start_conditions_search(self, question: str, history_text: str) -> None:
+        """Starts the conditions search in the background, alongside the
+        intent guard (like _maybe_start_speculative_embed): a lite call
+        writes a query for a condition about the person the question is
+        about (ConditionsQueryService — e.g. "độ tuổi chịu trách nhiệm
+        hình sự"), then that query is embedded and its closest chunks
+        fetched by vector. _conditions_hits picks from them in
+        _retrieve_node. Off when retrieval_conditions_top_k is 0. Never
+        delays or fails a turn: a turn that isn't LEGAL just never reads
+        it; a slow or failed one adds nothing."""
+        self._conditions_search = None
+        limit = self.settings.retrieval_conditions_top_k
+        if limit <= 0 or not question.strip():
+            return
+        result: dict = {"query": "", "found": [], "usage": TokenUsage()}
+
+        def _run() -> None:
+            try:
+                query, usage = self.conditions_query.write(question, history_text)
+                result["query"], result["usage"] = query, usage
+                if not query:
+                    return
+                # Its own EmbeddingService: last_usage is per instance,
+                # and the main thread embeds at the same time.
+                vector = self.conditions_embedder.embed_text(query)
+                result["usage"] = usage + self.conditions_embedder.last_usage
+                # A few more than `limit`: clauses of one article come apart.
+                result["found"] = self.es_store.knn_search(vector, k=limit * 3)
+            except Exception as exc:  # noqa: BLE001 — an extra, never fatal
+                print(f"[retrieve] conditions search failed, skipped: {exc}")
+
+        thread = threading.Thread(target=_run, daemon=True)
+        thread.start()
+        self._conditions_search = {"thread": thread, "result": result}
+
+    def _conditions_hits(
+        self, hits: list[tuple[dict, float]]
+    ) -> tuple[list[tuple[dict, float]], TokenUsage]:
+        """The articles from the conditions search
+        (_maybe_start_conditions_search) to add after the main results, so
+        the decision and the answer see e.g. the age of criminal
+        responsibility next to the article on the act — and its usage.
+
+        Waits for it at most conditions_query_timeout_seconds (it normally
+        finished during the guard). Only the retrieval_conditions_top_k
+        closest articles are looked at (by vector: knn_search's score says
+        how close a chunk is, unlike RRF), each kept only if close enough
+        (retrieval_conditions_min_similarity — the corpus may not have the
+        condition at all) and not already among `hits` (the main search
+        found it: nothing to add, rather than the next, weaker one)."""
+        search = getattr(self, "_conditions_search", None)
+        self._conditions_search = None
+        if search is None:
+            return [], TokenUsage()
+        search["thread"].join(timeout=self.settings.conditions_query_timeout_seconds)
+        if search["thread"].is_alive():
+            print("[retrieve] conditions search still running, skipped")
+            return [], TokenUsage()
+        result = search["result"]
+        query, found = result["query"], result["found"]
+        if not query:
+            return [], result["usage"]
+        limit = self.settings.retrieval_conditions_top_k
+        seen = {_article_key(source) for source, _ in hits}
+        closest: list[tuple[dict, float]] = []
+        for source, score in found:
+            if _article_key(source) not in {_article_key(s) for s, _ in closest}:
+                closest.append((source, score))
+            if len(closest) >= limit:
+                break
+        extra = [
+            (source, score)
+            for source, score in closest
+            if score >= self.settings.retrieval_conditions_min_similarity
+            and _article_key(source) not in seen
+        ]
+        print(
+            f"[retrieve] conditions query={query[:80]!r} closest="
+            f"{[(_article_key(s)[1], round(sc, 3)) for s, sc in closest]} "
+            f"added={[_article_key(s)[1] for s, _ in extra]}"
+        )
+        return extra, result["usage"]
 
     def _expand_hits_to_full_articles(
         self,
