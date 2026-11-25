@@ -1,5 +1,6 @@
 import json
 import time
+import unicodedata
 from enum import StrEnum
 from typing import Iterator, NamedTuple
 
@@ -10,6 +11,7 @@ from src.core.gemini_provider import GeminiProvider
 from src.core.genai_client import build_genai_client
 from src.prompts import load_prompt, load_prompt_dir
 from src.schemas.token_usage import TokenUsage, usage_from_response
+from src.services.document_validity import today_in_vietnam
 from src.services.attachment_service import (
     ResolvedAttachment,
     build_multimodal_contents,
@@ -73,7 +75,7 @@ def _with_clarify_note(prompt: str, mode: str) -> str:
     return prompt
 
 
-# Decides whether to ask ONE clarifying question before answering — run by
+# Decides whether to ask a clarifying question before answering — run by
 # AskService alongside the answer call, see decide_clarify.
 CLARIFY_DECISION_PROMPT = load_prompt("generation/clarify_decision.md")
 CLARIFY_DECISION_INPUT_TEMPLATE = load_prompt("generation/clarify_decision_input.md")
@@ -96,9 +98,6 @@ CLARIFY_DECISION_SCHEMA = types.Schema(
     required=["reason", *CLARIFY_CONDITIONS, "question"],
     property_ordering=["reason", *CLARIFY_CONDITIONS, "question"],
 )
-# A clarifying question longer than this is not the "one short question"
-# the prompt asks for (~30 words); it's treated as no decision.
-CLARIFY_QUESTION_MAX_CHARS = 400
 
 
 class ClarifyDecision(NamedTuple):
@@ -108,17 +107,80 @@ class ClarifyDecision(NamedTuple):
     reason: str = ""
     usage: TokenUsage = TokenUsage()
     elapsed_ms: float = 0.0
+    # The sources the decision was judged from (citation labels: document,
+    # article / web page), for logs and evals.
+    sources: tuple[str, ...] = ()
+    # Why there is no decision: "" = there is one, "json" = the reply was
+    # not the JSON object asked for (truncated, malformed), "call" = the
+    # call itself failed.
+    error: str = ""
+
+
+# Restores the diacritics of a Vietnamese clarifying question the decision
+# wrote without them (decide_clarify, _restored_question).
+RESTORE_DIACRITICS_PROMPT = load_prompt("generation/restore_diacritics.md")
+# A Vietnamese question with at least this many words and not one
+# diacritic was written without them: real Vietnamese text that long
+# always has some (a two-word reply might not).
+UNACCENTED_MIN_WORDS = 4
+# Below this much time left in the decision's budget, a question without
+# diacritics is dropped (answer now) instead of restored.
+RESTORE_DIACRITICS_MIN_SECONDS = 2.0
+
+
+def _is_vietnamese(language: str) -> bool:
+    return (language or "").strip().casefold().startswith("vietnam")
+
+
+def _without_diacritics(text: str) -> str:
+    """text's letters and digits, lower-case, with every diacritic removed
+    (đ -> d): two texts that differ only in diacritics give the same."""
+    decomposed = unicodedata.normalize("NFD", text.casefold().replace("đ", "d"))
+    return "".join(
+        ch for ch in decomposed if ch.isalnum() and not unicodedata.combining(ch)
+    )
+
+
+def _lacks_diacritics(text: str) -> bool:
+    """True for Vietnamese written without any diacritic ("Ban da dong bao
+    hiem bao lau?"). Never true for a few words, which may simply have
+    none."""
+    words = [word for word in text.split() if any(ch.isalpha() for ch in word)]
+    if len(words) < UNACCENTED_MIN_WORDS:
+        return False
+    folded = text.casefold()
+    return "đ" not in folded and not any(
+        unicodedata.combining(ch) for ch in unicodedata.normalize("NFD", folded)
+    )
+
+
+# The decision's log line keeps the reason short: it retells the user's own
+# situation (ages, money, family), which the service doesn't log anywhere
+# else. The full reason is on ClarifyDecision (evals keep it).
+CLARIFY_LOG_REASON_CHARS = 200
+# Source labels are law articles or web page titles, not user data, but a
+# web title can be long: each is cut to this many characters.
+CLARIFY_LOG_SOURCE_CHARS = 80
+
+
+def _clipped(text: str, limit: int = CLARIFY_LOG_REASON_CHARS) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _logged_sources(sources: tuple[str, ...]) -> str:
+    return repr([_clipped(label, CLARIFY_LOG_SOURCE_CHARS) for label in sources])
 
 
 def _usable_clarify_question(data: dict) -> str:
     """The question from a decision, or "" when a condition doesn't hold
-    or the question isn't one short question."""
+    or the question isn't a question. Its length is the model's call: it
+    asks as many things as the YES/NO conclusion needs
+    (clarify_decision.md), so there is no cap."""
     if not all(data.get(name) is True for name in CLARIFY_CONDITIONS):
         return ""
     question = " ".join(str(data.get("question") or "").split())
     if (
         not question
-        or len(question) > CLARIFY_QUESTION_MAX_CHARS
         or "[[" in question
         or not any(mark in question for mark in "?？؟")
     ):
@@ -532,8 +594,9 @@ class GenerationService:
         history_text: str,
         reference_text: str,
         language: str = "Vietnamese",
+        sources: tuple[str, ...] = (),
     ) -> ClarifyDecision:
-        """Whether to ask the user ONE clarifying question instead of
+        """Whether to ask the user a clarifying question instead of
         answering: the (a)(b)(c) conditions of clarify_decision.md, each
         answered on its own and all required (CLARIFY_CONDITIONS), judged
         with the sources (whether a missing fact flips the legal conclusion
@@ -546,17 +609,24 @@ class GenerationService:
         Thread-safe: may run on another thread while the answer streams, so
         it never touches self.last_* — its usage is returned instead. Any
         failure (network, truncated or malformed JSON, a question that
-        isn't one short question) means "answer now".
+        isn't a question) means "answer now". sources: the labels of the
+        sources in reference_text, only logged and returned.
         """
         started = time.perf_counter()
         prompt = CLARIFY_DECISION_INPUT_TEMPLATE.format(
             history_text=history_text.strip() or "(không có)",
             reference_text=reference_text,
             language=language or "Vietnamese",
+            # Today (Vietnam time), so an age given as a birth date can be
+            # worked out. In the user turn, after the sources: the system
+            # instruction stays byte-identical for Gemini's cache.
+            today=today_in_vietnam().strftime("%d/%m/%Y"),
             question=question,
         )
         model = self._clarify_decision_model()
         usage = TokenUsage()
+        sources = tuple(sources)
+        error = "call"
         try:
             response = self.client.models.generate_content(
                 model=model,
@@ -571,30 +641,104 @@ class GenerationService:
                         thinking_budget=self.settings.clarify_decision_thinking_budget
                     ),
                     max_output_tokens=self.settings.clarify_decision_max_output_tokens,
+                    # The turn stops waiting after this long and answers
+                    # (AskService._settle_clarify_decision). Ending the call
+                    # too frees its _CLARIFY_DECISIONS thread: with
+                    # automatic thinking a slow call could otherwise hold it
+                    # for minutes, and enough of them would queue every
+                    # later turn's decision past its own deadline.
+                    http_options=types.HttpOptions(
+                        timeout=int(
+                            self.settings.clarify_decision_timeout_seconds * 1000
+                        )
+                    ),
                 ),
             )
             usage = usage_from_response(response.usage_metadata)
+            error = "json"
             data = json.loads(response.text or "")
             if not isinstance(data, dict):
                 raise ValueError(f"not a JSON object: {response.text!r}")
         except Exception as exc:
-            print(f"[clarify_decision] no decision, answering: {exc}")
-            return ClarifyDecision(
-                usage=usage, elapsed_ms=(time.perf_counter() - started) * 1000
+            print(
+                f"[clarify_decision] no decision ({error}), answering: "
+                f"{_clipped(str(exc))} sources={_logged_sources(sources)}"
             )
+            return ClarifyDecision(
+                usage=usage,
+                elapsed_ms=(time.perf_counter() - started) * 1000,
+                sources=sources,
+                error=error,
+            )
+        question = _usable_clarify_question(data)
+        if question and _is_vietnamese(language) and _lacks_diacritics(question):
+            # Seen 2-3 times in ~200 clarifications (ai#36): the model
+            # sometimes drops every diacritic although the prompt asks for
+            # them. Sent as is it reads as broken; a cheap call restores
+            # them, or the turn answers.
+            question, restore_usage = self._restored_question(question, model, started)
+            usage = usage + restore_usage
         decision = ClarifyDecision(
-            question=_usable_clarify_question(data),
+            question=question,
             reason=str(data.get("reason") or ""),
             usage=usage,
             elapsed_ms=(time.perf_counter() - started) * 1000,
+            sources=sources,
         )
         print(
             f"[clarify_decision] model={model} "
             f"conditions={[data.get(name) for name in CLARIFY_CONDITIONS]} "
             f"asked={bool(decision.question)} {decision.elapsed_ms:.0f}ms "
-            f"reason={decision.reason[:200]!r}"
+            f"sources={_logged_sources(sources)} reason={_clipped(decision.reason)!r}"
         )
         return decision
+
+    def _restored_question(
+        self, question: str, model: str, started: float
+    ) -> tuple[str, TokenUsage]:
+        """question (Vietnamese without diacritics) with its diacritics
+        restored by `model`, no thinking, within what is left of the
+        decision's timeout (from `started`, time.perf_counter()). The reply
+        is used only if it is the same text with diacritics added: removing
+        them again must give back exactly the same letters and digits, and
+        it must still be a usable question. Otherwise "": answer now (the
+        usual fallback for a decision that can't be used)."""
+        remaining = self.settings.clarify_decision_timeout_seconds - (
+            time.perf_counter() - started
+        )
+        if remaining < RESTORE_DIACRITICS_MIN_SECONDS:
+            print("[clarify_decision] question without diacritics, no time to fix: answering")
+            return "", TokenUsage()
+        usage = TokenUsage()
+        try:
+            response = self.client.models.generate_content(
+                model=model,
+                contents=question,
+                config=types.GenerateContentConfig(
+                    model_selection_config=_model_selection_config_for(model),
+                    system_instruction=RESTORE_DIACRITICS_PROMPT,
+                    temperature=0,
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                    max_output_tokens=2048,
+                    http_options=types.HttpOptions(timeout=int(remaining * 1000)),
+                ),
+            )
+            usage = usage_from_response(response.usage_metadata)
+            restored = " ".join((response.text or "").split())
+        except Exception as exc:
+            print(f"[clarify_decision] restoring diacritics failed, answering: {exc}")
+            return "", usage
+        if (
+            _without_diacritics(restored) != _without_diacritics(question)
+            or _lacks_diacritics(restored)
+            or not _usable_clarify_question(
+                {**dict.fromkeys(CLARIFY_CONDITIONS, True), "question": restored}
+            )
+        ):
+            print("[clarify_decision] restored question changed more than diacritics: answering")
+            return "", usage
+        print("[clarify_decision] question had no diacritics: restored")
+        return restored, usage
 
     def compose_response_stream(
         self,

@@ -382,16 +382,20 @@ rewrite, the lawyer assistant, the platform guide) sees it as:
 ### Clarifying questions
 
 When a missing fact would flip the legal conclusion for the user's own
-situation, the assistant asks ONE short question back (status `clarify`)
-instead of answering "it depends" (ai-upgrade-plan.md F3/F4, steps 4.9–4.10).
+situation, the assistant asks back (status `clarify`) instead of answering
+"it depends". The decision model picks what to ask and how many things:
+every fact the YES/NO conclusion needs, with no cap on count or length (ai-upgrade-plan.md F3/F4, steps 4.9–4.10).
 
 - `GenerationService.decide_clarify` is a separate call, by default to the
-  lite `INTENT_GUARD_MODEL` with no thinking (temperature 0, prompts
+  lite `INTENT_GUARD_MODEL` thinking automatically (temperature 0, prompts
   `generation/clarify_decision.md` + `clarify_decision_input.md`). It reads
   the same history and source blocks the answer will use and returns JSON
   `{reason, sources_relevant, own_case_missing_fact, flips_yes_no,
   question}`: one boolean per condition, and the turn asks only when all
-  three are true. `reason` is logged only, never shown.
+  three are true. Today's date (Vietnam time) goes into the input, so a
+  birth date gives an age. `reason` is never shown; the log line has its
+  first 200 characters (it retells the user's situation) and the labels of
+  the sources it judged from. The full reason is on `ClarifyDecision`.
 - `CLARIFY_DECISION_MODE=parallel` (default): it starts **alongside** the
   answer call (`AskService._start_clarify_decision`). The answer is read on
   its own thread and held until the decision is known
@@ -399,18 +403,26 @@ instead of answering "it depends" (ai-upgrade-plan.md F3/F4, steps 4.9–4.10).
   the answer before anything was shown; "answer" streams as usual. `before`:
   the decision runs first and the answer call only starts if it says answer.
 - `CLARIFY_DECISION_MODEL` (empty = lite; `answer` = the turn's answer
-  model; or any model name) and `CLARIFY_DECISION_THINKING_BUDGET` (0; -1 =
-  automatic) choose the decider. The lite model with no thinking was picked
-  on Vertex (ai-upgrade-plan.md F4): 69% of held-out ambiguous questions
-  asked vs 44% for the answer model, no clear question asked, decision
-  ~1.4 s vs ~7 s.
+  model; or any model name) and `CLARIFY_DECISION_THINKING_BUDGET` (-1 =
+  automatic, default; 0 = none) choose the decider. The lite model was
+  picked on Vertex (ai-upgrade-plan.md F4); automatic thinking since
+  LegalMateVN/ai#36 (the multi-fact prompt): without it the model ignored
+  the narrow common-sense rule; decision ~6 s instead of ~1.5 s, hidden
+  behind the answer when the turn answers.
 - It only runs when clarifying is allowed (`CLARIFY_ENABLED`, and never two
   clarifications in a row), there are sources (documents or web results),
   the user didn't ask to search the web, and there are no attachments.
-- Any failure, a reply past `CLARIFY_DECISION_TIMEOUT_SECONDS` (5 s from
-  when the decision starts) or a question that isn't one short question means
-  "answer now", with no fixed reply. `CLARIFY_DECISION_MAX_OUTPUT_TOKENS`
-  caps its thinking + JSON.
+- Any failure (a Vertex 429 included: no retry), a reply past
+  `CLARIFY_DECISION_TIMEOUT_SECONDS` (30 s from when the decision starts;
+  the Gemini call itself is cut at the same time, so it frees its thread)
+  or a "question" with no "?" (or with "[[n]]") means "answer now", with no
+  fixed reply. `CLARIFY_DECISION_MAX_OUTPUT_TOKENS` (16384) caps its
+  thinking + JSON.
+- A Vietnamese question of 4+ words with no diacritic at all (the model
+  does this now and then) gets them back from one more call, no thinking
+  (`generation/restore_diacritics.md`, ~1 s, within the same 30 s). The
+  result is used only if it is the same text with diacritics added;
+  otherwise the turn answers.
 - The answer prompts (`system.md`, `system_web.md`) carry nothing about
   clarifying, so the system prompt is byte-identical in every mode and keeps
   Gemini's implicit prefix cache (step 4.7). On the turn after a
@@ -423,7 +435,8 @@ instead of answering "it depends" (ai-upgrade-plan.md F3/F4, steps 4.9–4.10).
 - Measure it with `poetry run python evals/run_clarify_eval.py [--repeat 3]
   [--workers 4] [--out rows.jsonl]`: clarify rate per group (the held-out
   cases, never used to tune the prompt, reported apart), time to the first
-  chunk, decision time, errors/timeouts and turn tokens. The decision
+  chunk, decision time, errors/timeouts, turn tokens and Vietnamese
+  clarifications without diacritics. The decision
   settings above are read from the environment, so one run per
   configuration compares them.
 
