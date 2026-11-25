@@ -40,12 +40,14 @@ def main() -> None:
             query = pick_search_query(
                 result.question_vi, result.retrieval_query_vi, bool(history_text.strip())
             )
-            problems = check(case, query)
+            problems = check(case, query, result.conditions_query_vi)
             if problems:
                 failed_names.add(case["name"])
             mark = "OK  " if not problems else "FAIL"
             print(f"{mark} [{case['name']}] {case['question']!r}")
             print(f"     -> {query!r}")
+            if result.conditions_query_vi:
+                print(f"     conditions -> {result.conditions_query_vi!r}")
             for problem in problems:
                 print(f"     ! {problem}")
     passed = len(cases) - len(failed_names)
