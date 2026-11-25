@@ -239,3 +239,22 @@ class ElasticsearchChunkStore:
             for doc_id, score in sorted_ids
             if score >= self.settings.retrieval_min_rrf_score
         ]
+
+    def knn_search(self, query_vector: list[float], k: int) -> list[tuple[dict, float]]:
+        """The `k` nearest chunks by vector alone, with Elasticsearch's
+        similarity score ((1 + cosine) / 2, higher is closer), best first.
+        Unlike hybrid_search's RRF score, which only says how the chunk
+        ranked, this says how close it is — so a caller can tell "the
+        closest chunk" from "a chunk that is actually about the query"."""
+        response = self.client.search(
+            index=self.settings.elasticsearch_index,
+            knn={
+                "field": "embedding",
+                "query_vector": query_vector,
+                "k": k,
+                "num_candidates": max(self.settings.retrieval_num_candidates, k),
+            },
+            source=["content", "metadata"],
+            size=k,
+        )
+        return [(hit["_source"], hit["_score"]) for hit in response["hits"]["hits"]]

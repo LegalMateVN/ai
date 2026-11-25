@@ -242,6 +242,15 @@ class Settings(BaseSettings):
     # sự" the 1st hit is Điều 12, the 2nd Điều 52 (aggravating
     # circumstances, only matching the words). 0 = off.
     retrieval_conditions_top_k: int = 1
+    # A conditions hit is added only if its vector similarity (ES knn
+    # score, (1 + cosine) / 2) is at least this: the corpus may simply not
+    # have the condition, and its closest article is then off topic. On
+    # the Mac corpus (Penal Code only, gemini embeddings): Điều 12 for
+    # "độ tuổi chịu trách nhiệm hình sự" 0.918, Điều 21 for "năng lực
+    # trách nhiệm hình sự" 0.896; off topic 0.855 at most ("năng lực hành
+    # vi dân sự" -> Điều 21, "tuổi nghỉ hưu" -> Điều 51 0.811). Recheck
+    # after a new embedding model.
+    retrieval_conditions_min_similarity: float = 0.875
 
     # Disabled by default (opt-in) — turn on with RERANK_ENABLED=true once
     # COHERE_API_KEY is set and quality/latency testing is done.
