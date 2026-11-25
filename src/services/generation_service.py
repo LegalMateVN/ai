@@ -60,19 +60,29 @@ class ClarifyMode(StrEnum):
     # added to the USER turn so the system prompt stays the same on every
     # turn and Gemini can cache its prefix).
     ANSWER_NOW = "answer_now"
-    # Feature switched off: no clarifying question, no instructions.
+    # Feature switched off: no clarifying question (the answer still
+    # answers by cases, answer_with_cases.md).
     OFF = "off"
 
 
 CLARIFY_ANSWER_NOW_PROMPT = load_prompt("generation/clarify_answer_now.md")
+# Every other turn: when the conclusion for the user's own situation still
+# depends on a fact they didn't give, answer anyway — the usual case first,
+# then each case that changes the conclusion — instead of asking back
+# (decide_clarify now only asks when that would be too tangled, condition
+# (d) of clarify_decision.md). Also in the user turn, for the same cache
+# reason, and never in the system prompt: rules about missing facts there
+# once made the model weigh them out loud in the answer (step 4.8).
+ANSWER_WITH_CASES_PROMPT = load_prompt("generation/answer_with_cases.md")
 
 
 def _with_clarify_note(prompt: str, mode: str) -> str:
     """The answer's user turn, plus the "answer now" instruction on the
-    turn right after a clarifying question."""
+    turn right after a clarifying question, or the "answer by cases" one
+    on any other turn."""
     if mode == ClarifyMode.ANSWER_NOW:
         return f"{prompt}\n\n{CLARIFY_ANSWER_NOW_PROMPT}"
-    return prompt
+    return f"{prompt}\n\n{ANSWER_WITH_CASES_PROMPT}"
 
 
 # Decides whether to ask a clarifying question before answering — run by
