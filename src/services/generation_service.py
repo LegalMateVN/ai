@@ -94,7 +94,15 @@ CLARIFY_DECISION_INPUT_TEMPLATE = load_prompt("generation/clarify_decision_input
 # often inconsistent with the model's own reasoning on the lite model (its
 # reason said "a general rule, answer now" and the flag said ask) — see
 # ai-upgrade-plan.md F4.
-CLARIFY_CONDITIONS = ("sources_relevant", "own_case_missing_fact", "flips_yes_no")
+CLARIFY_CONDITIONS = (
+    "sources_relevant",
+    "own_case_missing_fact",
+    "flips_yes_no",
+    # (d): answering by cases (answer_with_cases.md) would be too tangled
+    # — two or more missing facts that each flip it, or a fact with more
+    # than three outcomes. One missing fact with 2-3 cases is answered.
+    "cases_too_many",
+)
 CLARIFY_DECISION_SCHEMA = types.Schema(
     type=types.Type.OBJECT,
     properties={
@@ -607,7 +615,7 @@ class GenerationService:
         sources: tuple[str, ...] = (),
     ) -> ClarifyDecision:
         """Whether to ask the user a clarifying question instead of
-        answering: the (a)(b)(c) conditions of clarify_decision.md, each
+        answering: the (a)-(d) conditions of clarify_decision.md, each
         answered on its own and all required (CLARIFY_CONDITIONS), judged
         with the sources (whether a missing fact flips the legal conclusion
         depends on them) in a call of its own, returning JSON. The model is
