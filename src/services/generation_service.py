@@ -146,6 +146,12 @@ UNACCENTED_MIN_WORDS = 4
 RESTORE_DIACRITICS_MIN_SECONDS = 2.0
 
 
+def _today_text() -> str:
+    """Today in Vietnam time (dd/mm/yyyy), the [NGÀY HIỆN TẠI] block of the
+    answer and clarify decision inputs."""
+    return today_in_vietnam().strftime("%d/%m/%Y")
+
+
 def _is_vietnamese(language: str) -> bool:
     return (language or "").strip().casefold().startswith("vietnam")
 
@@ -571,6 +577,11 @@ class GenerationService:
         prompt = (ANSWER_WEB_PROMPT_TEMPLATE if web else ANSWER_PROMPT_TEMPLATE).format(
             history_text=history_text,
             reference_text=reference_text,
+            # Today (Vietnam time), like the clarify decision's input: an
+            # age given as a birth date, "hôm qua", "năm nay" can only be
+            # worked out with it. In the user turn, after the sources: the
+            # system prompt stays byte-identical for Gemini's cache.
+            today=_today_text(),
             question=question,
         )
         contents = build_multimodal_contents(
@@ -638,7 +649,7 @@ class GenerationService:
             # Today (Vietnam time), so an age given as a birth date can be
             # worked out. In the user turn, after the sources: the system
             # instruction stays byte-identical for Gemini's cache.
-            today=today_in_vietnam().strftime("%d/%m/%Y"),
+            today=_today_text(),
             question=question,
         )
         model = self._clarify_decision_model()
@@ -901,6 +912,11 @@ class GenerationService:
         prompt = (ANSWER_WEB_PROMPT_TEMPLATE if web else ANSWER_PROMPT_TEMPLATE).format(
             history_text=history_text,
             reference_text=reference_text,
+            # Today (Vietnam time), like the clarify decision's input: an
+            # age given as a birth date, "hôm qua", "năm nay" can only be
+            # worked out with it. In the user turn, after the sources: the
+            # system prompt stays byte-identical for Gemini's cache.
+            today=_today_text(),
             question=question,
         )
         contents = build_multimodal_contents(

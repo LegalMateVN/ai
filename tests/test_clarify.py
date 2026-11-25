@@ -950,3 +950,38 @@ def test_the_decision_also_judges_whether_cases_would_do():
     order = CLARIFY_DECISION_SCHEMA.property_ordering
     assert order.index("flips_yes_no") < order.index("cases_too_many") < order.index("question")
     assert '"cases_too_many"' in CLARIFY_DECISION_PROMPT
+
+
+@pytest.mark.parametrize("web", [False, True])
+def test_the_answer_gets_todays_date_in_vietnam(dummy_settings_env, monkeypatch, web):
+    # "sinh tháng 3 năm 2010" is 16 on 25/11/2026: the answer model can only
+    # tell with today's date. In the user turn, between the sources and the
+    # question; the system prompt doesn't change from one day to the next.
+    import datetime
+
+    from src.services import generation_service
+
+    systems = set()
+    for day in (datetime.date(2026, 11, 25), datetime.date(2026, 11, 26)):
+        monkeypatch.setattr(generation_service, "today_in_vietnam", lambda day=day: day)
+        request = _answer_request(ClarifyMode.ALLOW, web)
+        turn = request["contents"]
+        assert f"[NGÀY HIỆN TẠI]\n{day:%d/%m/%Y}" in turn
+        assert turn.index("TÀI LIỆU 1") < turn.index("[NGÀY HIỆN TẠI]") < turn.index("Câu hỏi")
+        systems.add(request["config"].system_instruction)
+    assert len(systems) == 1
+    assert "[NGÀY HIỆN TẠI]" not in systems.pop()
+
+
+def test_the_non_streamed_answer_gets_todays_date_too(dummy_settings_env, monkeypatch):
+    import datetime
+
+    from src.services import generation_service
+
+    monkeypatch.setattr(
+        generation_service, "today_in_vietnam", lambda: datetime.date(2026, 11, 25)
+    )
+    generator = _generator("Theo Điều 12…")
+    generator.generate_answer("Câu hỏi", "lịch sử", "TÀI LIỆU 1")
+    (request,) = generator.client.models.requests
+    assert "[NGÀY HIỆN TẠI]\n25/11/2026" in request["contents"]
