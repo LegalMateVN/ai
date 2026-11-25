@@ -1,5 +1,6 @@
 import json
 import time
+import unicodedata
 from enum import StrEnum
 from typing import Iterator, NamedTuple
 
@@ -113,6 +114,44 @@ class ClarifyDecision(NamedTuple):
     # not the JSON object asked for (truncated, malformed), "call" = the
     # call itself failed.
     error: str = ""
+
+
+# Restores the diacritics of a Vietnamese clarifying question the decision
+# wrote without them (decide_clarify, _restored_question).
+RESTORE_DIACRITICS_PROMPT = load_prompt("generation/restore_diacritics.md")
+# A Vietnamese question with at least this many words and not one
+# diacritic was written without them: real Vietnamese text that long
+# always has some (a two-word reply might not).
+UNACCENTED_MIN_WORDS = 4
+# Below this much time left in the decision's budget, a question without
+# diacritics is dropped (answer now) instead of restored.
+RESTORE_DIACRITICS_MIN_SECONDS = 2.0
+
+
+def _is_vietnamese(language: str) -> bool:
+    return (language or "").strip().casefold().startswith("vietnam")
+
+
+def _without_diacritics(text: str) -> str:
+    """text's letters and digits, lower-case, with every diacritic removed
+    (đ -> d): two texts that differ only in diacritics give the same."""
+    decomposed = unicodedata.normalize("NFD", text.casefold().replace("đ", "d"))
+    return "".join(
+        ch for ch in decomposed if ch.isalnum() and not unicodedata.combining(ch)
+    )
+
+
+def _lacks_diacritics(text: str) -> bool:
+    """True for Vietnamese written without any diacritic ("Ban da dong bao
+    hiem bao lau?"). Never true for a few words, which may simply have
+    none."""
+    words = [word for word in text.split() if any(ch.isalpha() for ch in word)]
+    if len(words) < UNACCENTED_MIN_WORDS:
+        return False
+    folded = text.casefold()
+    return "đ" not in folded and not any(
+        unicodedata.combining(ch) for ch in unicodedata.normalize("NFD", folded)
+    )
 
 
 # The decision's log line keeps the reason short: it retells the user's own
@@ -631,8 +670,16 @@ class GenerationService:
                 sources=sources,
                 error=error,
             )
+        question = _usable_clarify_question(data)
+        if question and _is_vietnamese(language) and _lacks_diacritics(question):
+            # Seen 2-3 times in ~200 clarifications (ai#36): the model
+            # sometimes drops every diacritic although the prompt asks for
+            # them. Sent as is it reads as broken; a cheap call restores
+            # them, or the turn answers.
+            question, restore_usage = self._restored_question(question, model, started)
+            usage = usage + restore_usage
         decision = ClarifyDecision(
-            question=_usable_clarify_question(data),
+            question=question,
             reason=str(data.get("reason") or ""),
             usage=usage,
             elapsed_ms=(time.perf_counter() - started) * 1000,
@@ -645,6 +692,53 @@ class GenerationService:
             f"sources={_logged_sources(sources)} reason={_clipped(decision.reason)!r}"
         )
         return decision
+
+    def _restored_question(
+        self, question: str, model: str, started: float
+    ) -> tuple[str, TokenUsage]:
+        """question (Vietnamese without diacritics) with its diacritics
+        restored by `model`, no thinking, within what is left of the
+        decision's timeout (from `started`, time.perf_counter()). The reply
+        is used only if it is the same text with diacritics added: removing
+        them again must give back exactly the same letters and digits, and
+        it must still be a usable question. Otherwise "": answer now (the
+        usual fallback for a decision that can't be used)."""
+        remaining = self.settings.clarify_decision_timeout_seconds - (
+            time.perf_counter() - started
+        )
+        if remaining < RESTORE_DIACRITICS_MIN_SECONDS:
+            print("[clarify_decision] question without diacritics, no time to fix: answering")
+            return "", TokenUsage()
+        usage = TokenUsage()
+        try:
+            response = self.client.models.generate_content(
+                model=model,
+                contents=question,
+                config=types.GenerateContentConfig(
+                    model_selection_config=_model_selection_config_for(model),
+                    system_instruction=RESTORE_DIACRITICS_PROMPT,
+                    temperature=0,
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                    max_output_tokens=2048,
+                    http_options=types.HttpOptions(timeout=int(remaining * 1000)),
+                ),
+            )
+            usage = usage_from_response(response.usage_metadata)
+            restored = " ".join((response.text or "").split())
+        except Exception as exc:
+            print(f"[clarify_decision] restoring diacritics failed, answering: {exc}")
+            return "", usage
+        if (
+            _without_diacritics(restored) != _without_diacritics(question)
+            or _lacks_diacritics(restored)
+            or not _usable_clarify_question(
+                {**dict.fromkeys(CLARIFY_CONDITIONS, True), "question": restored}
+            )
+        ):
+            print("[clarify_decision] restored question changed more than diacritics: answering")
+            return "", usage
+        print("[clarify_decision] question had no diacritics: restored")
+        return restored, usage
 
     def compose_response_stream(
         self,
