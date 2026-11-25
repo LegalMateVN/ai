@@ -60,19 +60,29 @@ class ClarifyMode(StrEnum):
     # added to the USER turn so the system prompt stays the same on every
     # turn and Gemini can cache its prefix).
     ANSWER_NOW = "answer_now"
-    # Feature switched off: no clarifying question, no instructions.
+    # Feature switched off: no clarifying question (the answer still
+    # answers by cases, answer_with_cases.md).
     OFF = "off"
 
 
 CLARIFY_ANSWER_NOW_PROMPT = load_prompt("generation/clarify_answer_now.md")
+# Every other turn: when the conclusion for the user's own situation still
+# depends on a fact they didn't give, answer anyway — the usual case first,
+# then each case that changes the conclusion — instead of asking back
+# (decide_clarify now only asks when that would be too tangled, condition
+# (d) of clarify_decision.md). Also in the user turn, for the same cache
+# reason, and never in the system prompt: rules about missing facts there
+# once made the model weigh them out loud in the answer (step 4.8).
+ANSWER_WITH_CASES_PROMPT = load_prompt("generation/answer_with_cases.md")
 
 
 def _with_clarify_note(prompt: str, mode: str) -> str:
     """The answer's user turn, plus the "answer now" instruction on the
-    turn right after a clarifying question."""
+    turn right after a clarifying question, or the "answer by cases" one
+    on any other turn."""
     if mode == ClarifyMode.ANSWER_NOW:
         return f"{prompt}\n\n{CLARIFY_ANSWER_NOW_PROMPT}"
-    return prompt
+    return f"{prompt}\n\n{ANSWER_WITH_CASES_PROMPT}"
 
 
 # Decides whether to ask a clarifying question before answering — run by
@@ -84,7 +94,15 @@ CLARIFY_DECISION_INPUT_TEMPLATE = load_prompt("generation/clarify_decision_input
 # often inconsistent with the model's own reasoning on the lite model (its
 # reason said "a general rule, answer now" and the flag said ask) — see
 # ai-upgrade-plan.md F4.
-CLARIFY_CONDITIONS = ("sources_relevant", "own_case_missing_fact", "flips_yes_no")
+CLARIFY_CONDITIONS = (
+    "sources_relevant",
+    "own_case_missing_fact",
+    "flips_yes_no",
+    # (d): answering by cases (answer_with_cases.md) would be too tangled
+    # — two or more missing facts that each flip it, or a fact with more
+    # than three outcomes. One missing fact with 2-3 cases is answered.
+    "cases_too_many",
+)
 CLARIFY_DECISION_SCHEMA = types.Schema(
     type=types.Type.OBJECT,
     properties={
@@ -597,7 +615,7 @@ class GenerationService:
         sources: tuple[str, ...] = (),
     ) -> ClarifyDecision:
         """Whether to ask the user a clarifying question instead of
-        answering: the (a)(b)(c) conditions of clarify_decision.md, each
+        answering: the (a)-(d) conditions of clarify_decision.md, each
         answered on its own and all required (CLARIFY_CONDITIONS), judged
         with the sources (whether a missing fact flips the legal conclusion
         depends on them) in a call of its own, returning JSON. The model is

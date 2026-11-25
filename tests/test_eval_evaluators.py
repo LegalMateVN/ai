@@ -245,3 +245,47 @@ def test_clarify_rates_can_report_the_held_out_set_apart():
         "ambiguous": (1, 1),
         "held_out/ambiguous": (1, 2),
     }
+
+
+def test_answer_by_cases_shape():
+    from evals.evaluators import answer_by_cases_shape
+
+    by_cases = (
+        "**Bạn không phải nộp thuế TNCN** vì bán nhà ở duy nhất được miễn.[[1]]\n"
+        "- Nếu sổ mới cấp chưa đủ 183 ngày thì phải nộp 2%.\n"
+        "- Trường hợp còn nhà khác: không được miễn."
+    )
+    assert answer_by_cases_shape(by_cases) == {"leads_with_conclusion": True, "has_cases": True}
+    hedge = (
+        "Theo Điều 173, việc em trai bạn có bị truy cứu hay không phụ thuộc vào "
+        "giá trị chiếc xe. Nếu từ 2 triệu đồng thì có."
+    )
+    assert answer_by_cases_shape(hedge)["leads_with_conclusion"] is False
+    assert answer_by_cases_shape("Còn tùy trường hợp: ...")["leads_with_conclusion"] is False
+    assert answer_by_cases_shape("It depends on how long you worked.")["leads_with_conclusion"] is False
+    # A web answer's disclaimer line is not the opening.
+    web = "*Thông tin tổng hợp từ web, có thể phụ thuộc vào thời điểm.*\nCó, bạn được hưởng."
+    assert answer_by_cases_shape(web) == {"leads_with_conclusion": True, "has_cases": False}
+
+
+def test_a_missing_fact_case_is_asked_or_answered_by_cases():
+    from evals.evaluators import (
+        MISSING_FACT,
+        clarify_matches_expected,
+        clarify_rates,
+        status_matches_expected,
+    )
+
+    missing = {"expected_status": "clarify", "expected_clarify": MISSING_FACT, "after_clarify": False}
+    asked = {"status": "clarify", "answer": "Chiếc điện thoại trị giá bao nhiêu?"}
+    by_cases = {
+        "status": "answered",
+        "answer": "Bạn bị truy cứu nếu điện thoại từ 2 triệu đồng.\n- Nếu dưới 2 triệu thì không.",
+    }
+    hedge = {"status": "answered", "answer": "Việc này còn tùy giá trị. Nếu từ 2 triệu thì có."}
+    for good in (asked, by_cases):
+        assert clarify_matches_expected(good, missing)["score"] is True
+        assert status_matches_expected(good, missing)["score"] is True
+    assert clarify_matches_expected(hedge, missing)["score"] is False
+    assert status_matches_expected({"status": "no_context"}, missing)["score"] is False
+    assert clarify_rates([(asked, missing), (by_cases, missing)]) == {"missing_fact": (1, 2)}
