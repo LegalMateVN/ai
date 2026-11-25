@@ -27,6 +27,7 @@ from src.schemas.token_usage import TokenUsage
 from src.services.ask_service import AskService
 from src.services.chat_history import CLARIFY_LABEL, format_turns
 from src.services.generation_service import (
+    ANSWER_WITH_CASES_PROMPT,
     CLARIFY_DECISION_PROMPT,
     ClarifyDecision,
     ClarifyMode,
@@ -657,6 +658,11 @@ def test_answer_prompt_never_carries_clarify_rules(dummy_settings_env):
         assert "Giả sử" in user_turn(ClarifyMode.ANSWER_NOW)
         assert "Giả sử" not in user_turn(ClarifyMode.ALLOW)
         assert user_turn(ClarifyMode.ALLOW) == user_turn(ClarifyMode.OFF)
+        # Every other turn answers by cases when a fact is missing, after
+        # the question (the turn's own text stays first).
+        assert user_turn(ClarifyMode.ALLOW).endswith(ANSWER_WITH_CASES_PROMPT)
+        assert ANSWER_WITH_CASES_PROMPT not in user_turn(ClarifyMode.ANSWER_NOW)
+        assert "Nếu ... thì" not in system
 
 
 def test_history_labels_the_clarifying_turn():
