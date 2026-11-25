@@ -65,6 +65,9 @@ def test_expected_source_matches_status():
         outputs = example["outputs"]
         if outputs["expected_status"] == "answered":
             assert outputs["expected_source"] in {"internal", "web", "any"}
+        elif outputs["expected_clarify"] == MISSING_FACT:
+            # May be answered by cases, citing anything.
+            assert outputs["expected_source"] == "any"
         else:
             assert outputs["expected_source"] is None
 
@@ -162,3 +165,15 @@ def test_search_query_cases_check_the_conditions_query():
     assert check(general, general["question"], "tuổi chịu trách nhiệm hình sự")
     # Older callers that don't pass it check the query only.
     assert check(general, general["question"]) == check(general, general["question"], None)
+
+
+def test_missing_fact_cases_are_not_graded_on_their_sources():
+    from evals.evaluators import citations_are_grounded
+
+    for example in build_examples():
+        reference = example["outputs"]
+        if reference["expected_clarify"] != MISSING_FACT:
+            continue
+        assert reference["expected_source"] == "any"
+        cited = {"citations": [{"index": 1, "article": "Điều 173"}]}
+        assert citations_are_grounded(cited, reference)["score"] is None
