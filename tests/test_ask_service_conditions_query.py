@@ -1,11 +1,12 @@
 """The guard's conditions query (IntentClassification.conditions_query_vi):
-_retrieve_node searches it too and adds the best article that is not
-already among the main results (AskService._conditions_hits)."""
+_retrieve_node searches it too (by vector) and adds the closest article
+when it is close enough and not already among the main results
+(AskService._conditions_hits)."""
 
 from src.services.ask_service import AskService
 
 
-def _hit(article: str, clause: str | None = None, score: float = 0.03) -> tuple[dict, float]:
+def _hit(article: str, clause: str | None = None, score: float = 0.92) -> tuple[dict, float]:
     return (
         {
             "content": f"{article} {clause or ''}",
@@ -29,28 +30,43 @@ def _service(monkeypatch, found=None, error=None):
         calls.append(text)
         return [0.1, 0.2]
 
-    def fake_search(vector, text, pool_size=None):
+    def fake_knn(vector, k):
         if error:
             raise error
-        return found or []
+        return (found or [])[:k]
 
     monkeypatch.setattr(service.embedder, "embed_text", fake_embed)
-    monkeypatch.setattr(service.es_store, "hybrid_search", fake_search)
+    monkeypatch.setattr(service.es_store, "knn_search", fake_knn)
     return service, calls
 
 
-def test_the_best_new_article_is_added(dummy_settings_env, monkeypatch):
-    main = [_hit("Điều 173"), _hit("Điều 369", "Khoản 1")]
-    service, calls = _service(
-        monkeypatch,
-        # Điều 173 is already there (another clause of it too): skipped.
-        found=[_hit("Điều 173", "Khoản 2", 0.04), _hit("Điều 12"), _hit("Điều 52", "Khoản 1")],
-    )
+def _articles(extra):
+    return [source["metadata"]["article"] for source, _ in extra]
 
-    extra, _ = service._conditions_hits(" tuổi chịu trách nhiệm hình sự ", main)
+
+def test_the_closest_article_is_added(dummy_settings_env, monkeypatch):
+    service, calls = _service(monkeypatch, found=[_hit("Điều 12"), _hit("Điều 52", score=0.86)])
+
+    extra, _ = service._conditions_hits(" tuổi chịu trách nhiệm hình sự ", [_hit("Điều 173")])
 
     assert calls == ["tuổi chịu trách nhiệm hình sự"]
-    assert [source["metadata"]["article"] for source, _ in extra] == ["Điều 12"]
+    assert _articles(extra) == ["Điều 12"]
+
+
+def test_nothing_when_the_main_search_already_has_it(dummy_settings_env, monkeypatch):
+    # The closest article (another clause of it, even) is already there:
+    # nothing is added — not the next, weaker one.
+    service, _ = _service(
+        monkeypatch, found=[_hit("Điều 12", "Khoản 2"), _hit("Điều 52", score=0.91)]
+    )
+    assert service._conditions_hits("tuổi chịu trách nhiệm hình sự", [_hit("Điều 12")])[0] == []
+
+
+def test_nothing_when_the_closest_article_is_off_topic(dummy_settings_env, monkeypatch):
+    # The corpus doesn't have the condition (e.g. retirement age in a
+    # Penal-Code-only corpus): its closest article is not close enough.
+    service, _ = _service(monkeypatch, found=[_hit("Điều 51", score=0.811)])
+    assert service._conditions_hits("độ tuổi nghỉ hưu", [_hit("Điều 173")])[0] == []
 
 
 def test_more_articles_when_configured(dummy_settings_env, monkeypatch):
@@ -58,11 +74,14 @@ def test_more_articles_when_configured(dummy_settings_env, monkeypatch):
     from src.core.config import get_settings
 
     get_settings.cache_clear()
-    service, _ = _service(monkeypatch, found=[_hit("Điều 12"), _hit("Điều 52"), _hit("Điều 14")])
+    service, _ = _service(
+        monkeypatch,
+        found=[_hit("Điều 12"), _hit("Điều 12", "Khoản 2"), _hit("Điều 21", score=0.90), _hit("Điều 14")],
+    )
 
     extra, _ = service._conditions_hits("tuổi chịu trách nhiệm hình sự", [_hit("Điều 173")])
 
-    assert [source["metadata"]["article"] for source, _ in extra] == ["Điều 12", "Điều 52"]
+    assert _articles(extra) == ["Điều 12", "Điều 21"]
 
 
 def test_no_query_or_switched_off_means_no_search(dummy_settings_env, monkeypatch):
@@ -88,17 +107,14 @@ def test_retrieve_node_puts_the_condition_article_after_the_main_ones(
     dummy_settings_env, monkeypatch
 ):
     service = AskService()
-    searched: list[str] = []
-
-    def fake_search(vector, text, pool_size=None):
-        searched.append(text)
-        if text == "tuổi chịu trách nhiệm hình sự":
-            return [_hit("Điều 12")]
-        return [_hit("Điều 173"), _hit("Điều 369")]
-
     monkeypatch.setattr(service, "_consume_speculative_embed", lambda query: None)
     monkeypatch.setattr(service.embedder, "embed_text", lambda text: [0.1, 0.2])
-    monkeypatch.setattr(service.es_store, "hybrid_search", fake_search)
+    monkeypatch.setattr(
+        service.es_store,
+        "hybrid_search",
+        lambda vector, text, pool_size=None: [_hit("Điều 173", score=0.03), _hit("Điều 369", score=0.03)],
+    )
+    monkeypatch.setattr(service.es_store, "knn_search", lambda vector, k: [_hit("Điều 12")])
     monkeypatch.setattr(service, "_expand_hits_to_full_articles", lambda hits: hits)
 
     result = service._retrieve_node(
@@ -112,6 +128,5 @@ def test_retrieve_node_puts_the_condition_article_after_the_main_ones(
         }
     )
 
-    assert searched[-1] == "tuổi chịu trách nhiệm hình sự"
     assert [c.article for c in result["citations"]] == ["Điều 173", "Điều 369", "Điều 12"]
     assert "Điều 12" in result["reference_text"]
