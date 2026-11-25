@@ -115,6 +115,23 @@ class ClarifyDecision(NamedTuple):
     error: str = ""
 
 
+# The decision's log line keeps the reason short: it retells the user's own
+# situation (ages, money, family), which the service doesn't log anywhere
+# else. The full reason is on ClarifyDecision (evals keep it).
+CLARIFY_LOG_REASON_CHARS = 200
+# Source labels are law articles or web page titles, not user data, but a
+# web title can be long: each is cut to this many characters.
+CLARIFY_LOG_SOURCE_CHARS = 80
+
+
+def _clipped(text: str, limit: int = CLARIFY_LOG_REASON_CHARS) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _logged_sources(sources: tuple[str, ...]) -> str:
+    return repr([_clipped(label, CLARIFY_LOG_SOURCE_CHARS) for label in sources])
+
+
 def _usable_clarify_question(data: dict) -> str:
     """The question from a decision, or "" when a condition doesn't hold
     or the question isn't a question. Its length is the model's call: it
@@ -585,6 +602,17 @@ class GenerationService:
                         thinking_budget=self.settings.clarify_decision_thinking_budget
                     ),
                     max_output_tokens=self.settings.clarify_decision_max_output_tokens,
+                    # The turn stops waiting after this long and answers
+                    # (AskService._settle_clarify_decision). Ending the call
+                    # too frees its _CLARIFY_DECISIONS thread: with
+                    # automatic thinking a slow call could otherwise hold it
+                    # for minutes, and enough of them would queue every
+                    # later turn's decision past its own deadline.
+                    http_options=types.HttpOptions(
+                        timeout=int(
+                            self.settings.clarify_decision_timeout_seconds * 1000
+                        )
+                    ),
                 ),
             )
             usage = usage_from_response(response.usage_metadata)
@@ -594,8 +622,8 @@ class GenerationService:
                 raise ValueError(f"not a JSON object: {response.text!r}")
         except Exception as exc:
             print(
-                f"[clarify_decision] no decision ({error}), answering: {exc} "
-                f"sources={list(sources)!r}"
+                f"[clarify_decision] no decision ({error}), answering: "
+                f"{_clipped(str(exc))} sources={_logged_sources(sources)}"
             )
             return ClarifyDecision(
                 usage=usage,
@@ -614,7 +642,7 @@ class GenerationService:
             f"[clarify_decision] model={model} "
             f"conditions={[data.get(name) for name in CLARIFY_CONDITIONS]} "
             f"asked={bool(decision.question)} {decision.elapsed_ms:.0f}ms "
-            f"sources={list(sources)!r} reason={decision.reason!r}"
+            f"sources={_logged_sources(sources)} reason={_clipped(decision.reason)!r}"
         )
         return decision
 
