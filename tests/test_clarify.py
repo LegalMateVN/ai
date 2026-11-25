@@ -561,6 +561,21 @@ def test_decision_uses_the_lite_model_thinking_automatically_by_default(dummy_se
     assert request["config"].thinking_config.thinking_budget == -1
     assert request["config"].max_output_tokens == 16384
     assert request["config"].model_selection_config is None
+    # The call ends when the turn stops waiting for it (30 s).
+    assert request["config"].http_options.timeout == 30_000
+
+
+@pytest.mark.real_clarify_decision
+def test_a_rate_limited_decision_means_answer(dummy_settings_env):
+    from google.genai import errors
+
+    # Vertex 429: no retry (the client has no retry options), the turn
+    # answers at once instead of waiting out the timeout.
+    decision = _decide(
+        errors.APIError(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED"}})
+    )
+    assert decision.question == ""
+    assert decision.error == "call"
 
 
 @pytest.mark.real_clarify_decision
@@ -678,3 +693,20 @@ def test_decision_input_has_todays_date_in_vietnam(dummy_settings_env, monkeypat
     generator.decide_clarify("Em tôi sinh tháng 3 năm 2010…", "", "TÀI LIỆU 1")
     (request,) = generator.client.models.requests
     assert "[NGÀY HIỆN TẠI]\n24/11/2026" in request["contents"]
+
+
+@pytest.mark.real_clarify_decision
+def test_the_log_keeps_the_reason_and_sources_short(dummy_settings_env, capsys):
+    # The reason retells the user's situation; the full text stays on the
+    # decision, the log line only gets its start.
+    reason = "Em trai bạn sinh năm 2010, lấy xe máy của hàng xóm. " * 20
+    generator = _generator({"reason": reason, **_NONE_HOLD, "question": ""})
+    decision = generator.decide_clarify(
+        "Câu hỏi?", "", "TÀI LIỆU 1", sources=("Trang web " + "rất dài " * 40,)
+    )
+    assert decision.reason == reason
+    line = next(
+        line for line in capsys.readouterr().out.splitlines() if "[clarify_decision]" in line
+    )
+    assert len(line) < 500
+    assert reason[:100] in line
