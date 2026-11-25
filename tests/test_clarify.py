@@ -713,3 +713,105 @@ def test_the_log_keeps_the_reason_and_sources_short(dummy_settings_env, capsys):
     )
     assert len(line) < 500
     assert reason[:100] in line
+
+
+class _ReplySequence:
+    """generate_content answering each call with the next reply (a dict
+    goes out as JSON, an exception is raised)."""
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.requests: list[dict] = []
+
+    def generate_content(self, **kwargs):
+        self.requests.append(kwargs)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+
+        class _Response:
+            text = reply if isinstance(reply, str) else json.dumps(reply)
+            usage_metadata = None
+            model_version = "fake"
+
+        return _Response()
+
+
+_UNACCENTED = "Ban da dong bao hiem xa hoi duoc bao nhieu nam?"
+_ACCENTED = "Bạn đã đóng bảo hiểm xã hội được bao nhiêu năm?"
+
+
+def _decide_in(language, *replies):
+    generator = GenerationService()
+    models = _ReplySequence(*replies)
+    generator.client = type("_Client", (), {"models": models})()
+    decision = generator.decide_clarify("Tôi 62 tuổi?", "", "TÀI LIỆU 1", language)
+    return decision, models.requests
+
+
+@pytest.mark.real_clarify_decision
+def test_a_question_without_diacritics_gets_them_back(dummy_settings_env):
+    decision, requests = _decide_in(
+        "Vietnamese", {"reason": "r", **_ALL_HOLD, "question": _UNACCENTED}, _ACCENTED
+    )
+    assert decision.question == _ACCENTED
+    assert len(requests) == 2
+    restore = requests[1]
+    assert restore["contents"] == _UNACCENTED
+    assert restore["config"].thinking_config.thinking_budget == 0
+    # Within what is left of the decision's 30 s.
+    assert 0 < restore["config"].http_options.timeout <= 30_000
+
+
+@pytest.mark.real_clarify_decision
+@pytest.mark.parametrize(
+    "restored",
+    [
+        # Words changed, not just diacritics.
+        "Bạn đã tham gia bảo hiểm xã hội trong bao nhiêu năm?",
+        # Still no diacritics.
+        _UNACCENTED,
+        # No longer a question.
+        "Bạn đã đóng bảo hiểm xã hội được bao nhiêu năm.",
+        RuntimeError("network down"),
+    ],
+)
+def test_a_question_whose_diacritics_cant_be_restored_means_answer(
+    dummy_settings_env, restored
+):
+    decision, _ = _decide_in(
+        "Vietnamese", {"reason": "r", **_ALL_HOLD, "question": _UNACCENTED}, restored
+    )
+    assert decision.question == ""
+    assert decision.reason == "r"
+
+
+@pytest.mark.real_clarify_decision
+@pytest.mark.parametrize(
+    ("language", "question"),
+    [
+        ("English", "How long have you worked for the company?"),
+        ("vietnamese", _ACCENTED),
+        # Too short to tell.
+        ("Vietnamese", "Nam hay nu?"),
+    ],
+)
+def test_only_a_vietnamese_question_without_diacritics_is_restored(
+    dummy_settings_env, language, question
+):
+    decision, requests = _decide_in(
+        language, {"reason": "r", **_ALL_HOLD, "question": question}
+    )
+    assert decision.question == question
+    assert len(requests) == 1
+
+
+@pytest.mark.real_clarify_decision
+def test_no_time_left_to_restore_means_answer(dummy_settings_env, monkeypatch):
+    generator = GenerationService()
+    monkeypatch.setattr(generator.settings, "clarify_decision_timeout_seconds", 1.0)
+    models = _ReplySequence({"reason": "r", **_ALL_HOLD, "question": _UNACCENTED})
+    generator.client = type("_Client", (), {"models": models})()
+    decision = generator.decide_clarify("Tôi 62 tuổi?", "", "TÀI LIỆU 1", "Vietnamese")
+    assert decision.question == ""
+    assert len(models.requests) == 1
