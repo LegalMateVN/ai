@@ -271,8 +271,8 @@ luận cho tình huống riêng của họ hoặc của một người cụ th�
 không, có được hưởng không, có phải chịu không...), mà kết luận còn tuỳ một
 ĐIỀU KIỆN CHUNG về người đó, thường nằm ở phần quy định chung của luật chứ
 không ở điều luật về chính hành vi hay quyền lợi đang hỏi — vd tuổi chịu
-trách nhiệm hình sự, năng lực hành vi dân sự, tuổi nghỉ hưu theo lộ trình,
-thời hiệu: một câu tìm kiếm ngắn (khoảng 4–10 từ, thuật ngữ pháp lý) về đúng
+trách nhiệm hình sự, năng lực hành vi dân sự, tuổi nghỉ hưu theo lộ trình:
+một câu tìm kiếm ngắn (khoảng 4–10 từ, thuật ngữ pháp lý) về đúng
 điều kiện chung đó, kể cả khi người dùng đã nêu sự kiện liên quan (vd đã nêu
 tuổi thì vẫn cần quy định về tuổi để áp dụng). Câu này chỉ để tìm thêm điều
 luật, không thay "retrieval_query_vi". Để chuỗi rỗng khi label không phải
