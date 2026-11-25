@@ -100,7 +100,7 @@ class):
 | `INTENT_GUARD_HISTORY_PAIRS`, `INTENT_GUARD_HISTORY_ANSWER_CHARS` | 2 / 600 | the smaller history view the intent guard gets (summary + last pairs, each answer cut) |
 | `HISTORY_SUMMARY_MAX_WORDS`, `HISTORY_SUMMARY_MAX_OUTPUT_TOKENS` | 500 / 2048 | `/summarize-history` target length and token cap (~1.6 tokens per Vietnamese word, plus the 256 thinking budget) |
 | `RETRIEVAL_TOP_K`, `RETRIEVAL_KNN_K`, `RETRIEVAL_NUM_CANDIDATES`, `RETRIEVAL_RRF_K`, `RETRIEVAL_MIN_RRF_SCORE` | 5 / 10 / 50 / 60 / 0.015 | hybrid-search tuning, see [Retrieval mechanics](#retrieval-mechanics) |
-| `RETRIEVAL_CONDITIONS_TOP_K`, `RETRIEVAL_CONDITIONS_MIN_SIMILARITY` | 1 / 0.875 | extra article for the general condition a case turns on (0 = off), see [Retrieval mechanics](#retrieval-mechanics) |
+| `RETRIEVAL_CONDITIONS_TOP_K`, `RETRIEVAL_CONDITIONS_MIN_SIMILARITY`, `CONDITIONS_QUERY_THINKING_BUDGET`, `CONDITIONS_QUERY_TIMEOUT_SECONDS` | 1 / 0.90 / 0 / 4 | extra article for the general condition a case turns on (0 = off), see [Retrieval mechanics](#retrieval-mechanics) |
 | `INTENT_GUARD_MAX_OUTPUT_TOKENS`, `INTENT_GUARD_THINKING_BUDGET`, `REWRITE_MAX_OUTPUT_TOKENS`, `TITLE_MAX_OUTPUT_TOKENS`, `REFORMAT_MAX_OUTPUT_TOKENS`, `TRANSLATE_FIXED_ANSWER_MAX_OUTPUT_TOKENS` | various | token/thinking-budget caps for the smaller, non-main-answer Gemini calls |
 | `NODE_METRICS_ENABLED`, `NODE_METRICS_LOG_PATH`, `NODE_METRICS_MAX_BYTES`, `NODE_METRICS_BACKUP_COUNT` | true / `logs/node_metrics.jsonl` / 5MB / 5 | per-node latency logging (request id + node name + duration only, no question/answer content) — see [scripts/](#debuggingops-scripts) for tools to read it |
 | `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | unset / `legal-ai` | **only** used by `evals/run_eval.py` and `scripts/debug_ask.py` — tracing is deliberately never enabled on real traffic (data-privacy decision) |
@@ -450,17 +450,22 @@ out anything below `RETRIEVAL_MIN_RRF_SCORE`.
 
 **General conditions.** The main query follows the act or benefit asked
 about, so an article in the general part of a law — the age of criminal
-responsibility (Điều 12 BLHS), criminal or civil capacity, the retirement
-age — rarely makes the top results, although the conclusion for the
-user's own case turns on it. When it does, the intent guard also writes
-`conditions_query_vi` (e.g. "độ tuổi chịu trách nhiệm hình sự"), and
-`AskService._conditions_hits` searches it by vector alone
-(`ElasticsearchChunkStore.knn_search`). It adds the closest
-`RETRIEVAL_CONDITIONS_TOP_K` (1) article after the main ones, only if
-its similarity is at least `RETRIEVAL_CONDITIONS_MIN_SIMILARITY` (0.875;
-the corpus may not have the condition) and it isn't already among the
-main results. The RRF score can't make that call: it only says how a
-chunk ranked. Web search is unchanged.
+responsibility (Điều 12 BLHS), the retirement age, criminal or civil
+capacity — rarely makes the top results, although the conclusion for the
+person in the question turns on it. At the start of a turn, alongside the
+intent guard, `AskService._maybe_start_conditions_search` asks the lite
+model (`ConditionsQueryService`, `retrieval/conditions_query.md`, no
+thinking) for a query about such a condition — only when the person may be
+a minor, the question is about a pension, or the story points to lost
+capacity; "" otherwise — then embeds it and fetches its closest chunks by
+vector (`ElasticsearchChunkStore.knn_search`). `_retrieve_node` adds the
+closest `RETRIEVAL_CONDITIONS_TOP_K` (1) article after the main ones, only
+if its similarity is at least `RETRIEVAL_CONDITIONS_MIN_SIMILARITY` (0.90;
+the corpus may not have the condition) and it isn't among the main results
+already. A turn waits for it at most `CONDITIONS_QUERY_TIMEOUT_SECONDS`;
+it normally finishes during the guard. The guard's own prompt is
+unchanged: as a guard field, this query made the lite guard rewrite its
+main query and lose articles. Web search is unchanged.
 
 ### Citations
 

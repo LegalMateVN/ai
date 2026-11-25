@@ -13,10 +13,10 @@ the query (lowercase substring match):
   switch, or personal details a condensed query should drop.
 - verbatim: the query must equal the question (it already stands alone).
 - max_words: a condensed query must be at most this long.
-- conditions_include / conditions_empty: the guard's conditions query
-  (IntentClassification.conditions_query_vi, a general condition the
-  user's own case turns on) must match these groups, or must be empty
-  (a general question, nothing of the kind).
+- conditions_include / conditions_empty: the conditions query
+  (ConditionsQueryService: a condition about the person the question is
+  about — age, capacity) must match these groups, or must be empty (a
+  general question, a fine, a procedure). Only checked on these cases.
 
 Run against real Gemini with evals/run_search_query_eval.py.
 """
@@ -209,7 +209,7 @@ def build_cases() -> list[dict]:
             must_exclude=["employer", "salary", "passport"],
             max_words=30,
         ),
-        # --- The general condition a case turns on (conditions_query_vi) ---
+        # --- A condition about the person (ConditionsQueryService) ---
         _case(
             "điều kiện chung: tuổi chịu TNHS (người thân)",
             [],
@@ -247,6 +247,13 @@ def build_cases() -> list[dict]:
             "điều kiện chung: mức phạt thì để trống",
             [],
             "Vượt đèn đỏ khi đi xe máy bị phạt bao nhiêu tiền?",
+            conditions_empty=True,
+        ),
+        _case(
+            "điều kiện chung: thương tích thì để trống",
+            [],
+            "Tôi lái xe máy va chạm làm người khác bị thương, tôi có bị truy "
+            "cứu trách nhiệm hình sự không?",
             conditions_empty=True,
         ),
         _case(

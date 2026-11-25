@@ -266,19 +266,6 @@ lượt trước hỏi về giết người nước ngoài, câu hiện tại "c
 "mức xử phạt hành vi vi phạm pháp luật"). Để chuỗi rỗng khi label không phải
 LEGAL.
 
-Xác định thêm "conditions_query_vi": khi label=LEGAL và người dùng hỏi kết
-luận cho tình huống riêng của họ hoặc của một người cụ thể (có bị xử lý
-không, có được hưởng không, có phải chịu không...), mà kết luận còn tuỳ một
-ĐIỀU KIỆN CHUNG về người đó, thường nằm ở phần quy định chung của luật chứ
-không ở điều luật về chính hành vi hay quyền lợi đang hỏi — vd tuổi chịu
-trách nhiệm hình sự, năng lực hành vi dân sự, tuổi nghỉ hưu theo lộ trình:
-một câu tìm kiếm ngắn (khoảng 4–10 từ, thuật ngữ pháp lý) về đúng
-điều kiện chung đó, kể cả khi người dùng đã nêu sự kiện liên quan (vd đã nêu
-tuổi thì vẫn cần quy định về tuổi để áp dụng). Câu này chỉ để tìm thêm điều
-luật, không thay "retrieval_query_vi". Để chuỗi rỗng khi label không phải
-LEGAL, khi người dùng hỏi quy định chung chứ không hỏi kết luận cho một
-người cụ thể, hoặc khi không có điều kiện chung nào như vậy.
-
 Xác định thêm "practice_area": khi label=LEGAL hoặc LAWYER, chọn ĐÚNG MỘT mã (slug) trong
 danh sách [LĨNH VỰC HÀNH NGHỀ] dưới đây mà vấn đề của người dùng thuộc về
 nhiều nhất — dùng để gợi ý luật sư phù hợp, nên hãy chọn theo TÌNH HUỐNG
@@ -302,7 +289,6 @@ Chỉ trả về JSON hợp lệ:
   "retrieval_query_vi": "câu hỏi tiếng Việt, đã giải quyết ngữ cảnh, để tra cứu",
   "wants_web_search": true hoặc false,
   "web_query_vi": "câu tìm kiếm trên web, dùng thuật ngữ pháp lý" hoặc "",
-  "conditions_query_vi": "câu tìm điều kiện chung" hoặc "",
   "practice_area": "mã lĩnh vực trong danh sách" hoặc null,
   "reason": "lý do ngắn"
 }}

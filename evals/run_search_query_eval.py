@@ -18,6 +18,7 @@ from src.core.gemini_provider import GeminiProvider  # noqa: E402
 from src.schemas.ask import ChatRole, ChatTurn  # noqa: E402
 from src.services.chat_history import build_history_text, format_turns  # noqa: E402
 from src.services.intent_guard_service import IntentGuardService  # noqa: E402
+from src.services.conditions_query_service import ConditionsQueryService  # noqa: E402
 from src.services.search_query import pick_search_query  # noqa: E402
 
 
@@ -25,6 +26,7 @@ def main() -> None:
     provider = GeminiProvider(sys.argv[1]) if len(sys.argv) > 1 else None
     rounds = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     guard = IntentGuardService(provider)
+    conditions = ConditionsQueryService(provider)
     cases = build_cases()
     failed_names: set[str] = set()
     for round_number in range(1, rounds + 1):
@@ -40,14 +42,17 @@ def main() -> None:
             query = pick_search_query(
                 result.question_vi, result.retrieval_query_vi, bool(history_text.strip())
             )
-            problems = check(case, query, result.conditions_query_vi)
+            conditions_query = None
+            if case["conditions_include"] or case["conditions_empty"]:
+                conditions_query, _ = conditions.write(case["question"], history_text)
+            problems = check(case, query, conditions_query)
             if problems:
                 failed_names.add(case["name"])
             mark = "OK  " if not problems else "FAIL"
             print(f"{mark} [{case['name']}] {case['question']!r}")
             print(f"     -> {query!r}")
-            if result.conditions_query_vi:
-                print(f"     conditions -> {result.conditions_query_vi!r}")
+            if conditions_query:
+                print(f"     conditions -> {conditions_query!r}")
             for problem in problems:
                 print(f"     ! {problem}")
     passed = len(cases) - len(failed_names)
