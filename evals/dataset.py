@@ -77,6 +77,12 @@ def _example(
             expected_clarify = MISSING_FACT
         else:
             expected_clarify = False if expected_status == "answered" else None
+    if expected_clarify == MISSING_FACT and expected_source is None:
+        # Asked back (no citations) or answered by cases (citing the
+        # corpus or the web): not graded on its sources. Without this,
+        # citations_are_grounded expected no citation at all and failed
+        # every answered one.
+        expected_source = "any"
     return {
         "inputs": {"question": question, "repeat": repeat, "history": history or []},
         "outputs": {
