@@ -166,6 +166,39 @@ def clarify_question_facts(answer: str) -> int:
     return sum(answer.count(mark) for mark in "?？؟")
 
 
+# An answer that opens by saying the conclusion depends on something
+# ("tùy" and "tuỳ" are both in use),
+# instead of giving one (answer_with_cases.md asks for the conclusion of
+# the usual case first).
+_HEDGE_OPENING_RE = re.compile(
+    r"còn\s+t(?:ùy|uỳ)|t(?:ùy|uỳ)\s+(?:thuộc|vào)|phụ\s+thuộc|chưa\s+thể\s+(?:kết\s+luận|khẳng\s+định)"
+    r"|it\s+depends|depends\s+on",
+    re.IGNORECASE,
+)
+_CASE_RE = re.compile(r"\b(?:nếu|trường\s+hợp|if|in\s+case)\b", re.IGNORECASE)
+
+
+def answer_by_cases_shape(answer: str) -> dict:
+    """How an answer copes with a fact the user didn't give
+    (answer_with_cases.md): leads_with_conclusion = its first sentence
+    gives a conclusion rather than "it depends on..."; has_cases = what
+    follows names at least one case ("nếu ...", "trường hợp ..."). A web
+    answer's opening italic disclaimer line is skipped. Heuristic, for
+    tracking only."""
+    text = _MARKER_RE.sub("", answer).strip()
+    first_line, _, rest = text.partition("\n")
+    if first_line.startswith("*") and first_line.rstrip().endswith("*") and rest.strip():
+        text = rest.strip()
+    text = text.lstrip("#>-* \t")
+    match = re.search(r"[.!?:;]\s|\n", text)
+    first = text[: match.start()] if match else text
+    after = text[len(first):]
+    return {
+        "leads_with_conclusion": not _HEDGE_OPENING_RE.search(first),
+        "has_cases": bool(_CASE_RE.search(after)),
+    }
+
+
 def clarify_is_a_question(outputs: dict, reference_outputs: dict) -> dict:
     """A clarification asks one or more questions (as many as the YES/NO
     conclusion needs — no cap on count or length, clarify_decision.md),
