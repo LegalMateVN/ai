@@ -7,7 +7,8 @@ kết luận còn tuỳ một sự kiện họ chưa nêu. Khi đó:
   bằng "còn tuỳ", "phụ thuộc vào" hay một câu chung chung.
 - Sau đó nêu ngắn từng trường hợp khác làm đổi kết luận, mỗi trường hợp một
   ý "Nếu ... thì ...", để người dùng tự biết mình thuộc trường hợp nào.
-- Cuối cùng một câu ngắn: nếu họ thuộc trường hợp khác hoặc muốn biết cụ
-  thể hơn thì cho biết thêm.
+- Kết thúc bằng một lời mời ngắn, tự viết bằng lời của bạn cho hợp với
+  câu hỏi, để người dùng bổ sung sự kiện còn thiếu nếu muốn câu trả lời
+  sát với họ hơn.
 Câu hỏi chung về quy định, hoặc đã đủ sự kiện để kết luận: trả lời như
 bình thường, bỏ qua mục này.
