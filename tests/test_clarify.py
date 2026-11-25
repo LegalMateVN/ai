@@ -815,3 +815,114 @@ def test_no_time_left_to_restore_means_answer(dummy_settings_env, monkeypatch):
     decision = generator.decide_clarify("Tôi 62 tuổi?", "", "TÀI LIỆU 1", "Vietnamese")
     assert decision.question == ""
     assert len(models.requests) == 1
+
+
+# --- A decision call that fails or times out: the turn answers at once ----
+
+
+def _api_error(code: int, status: str):
+    from google.genai import errors
+
+    return errors.APIError(code, {"error": {"code": code, "status": status}})
+
+
+_DECISION_FAILURES = [
+    pytest.param(lambda: _api_error(429, "RESOURCE_EXHAUSTED"), id="429"),
+    pytest.param(lambda: _api_error(500, "INTERNAL"), id="500"),
+    pytest.param(lambda: _api_error(504, "DEADLINE_EXCEEDED"), id="504"),
+    pytest.param(lambda: TimeoutError("The read operation timed out"), id="http-timeout"),
+    pytest.param(lambda: ConnectionError("network down"), id="network"),
+]
+
+
+def _failing_decision(failure):
+    """A decide_clarify that runs for real against a Gemini client whose
+    call raises `failure()`, recording each attempt."""
+    attempts: list[ClarifyDecision] = []
+
+    def decide(*args):
+        decision = _generator(failure()).decide_clarify(*args)
+        attempts.append(decision)
+        return decision
+
+    return decide, attempts
+
+
+@pytest.mark.real_clarify_decision
+@pytest.mark.parametrize("failure", _DECISION_FAILURES)
+def test_a_failing_decision_call_streams_the_answer_at_once(
+    dummy_settings_env, monkeypatch, failure
+):
+    decide, attempts = _failing_decision(failure)
+    service, calls, _ = _service(
+        monkeypatch, ["Theo Điều 1, ", "người lao động...[[1]]"], decision=decide
+    )
+
+    started = time.perf_counter()
+    events = list(service.ask_stream("Công ty cho tôi nghỉ việc có đúng không?", []))
+    elapsed = time.perf_counter() - started
+
+    # One attempt, no retry, no "ask": the answer, well before the 30 s
+    # the turn would wait for a decision.
+    assert len(attempts) == 1
+    assert attempts[0].error == "call"
+    assert attempts[0].question == ""
+    assert elapsed < 2
+    assert len(calls) == 1
+    assert _text(events) == "Theo Điều 1, người lao động...[[1]]"
+    assert events[-1]["status"] == AskStatus.ANSWERED.value
+
+
+@pytest.mark.real_clarify_decision
+@pytest.mark.parametrize("failure", _DECISION_FAILURES)
+def test_a_failing_decision_call_answers_without_streaming(
+    dummy_settings_env, monkeypatch, failure
+):
+    decide, attempts = _failing_decision(failure)
+    service, _, _ = _service(monkeypatch, ["Theo Điều 1...[[1]]"], decision=decide)
+
+    started = time.perf_counter()
+    response = service.ask("Công ty cho tôi nghỉ việc có đúng không?", [])
+
+    assert time.perf_counter() - started < 2
+    assert len(attempts) == 1
+    assert response.status == AskStatus.ANSWERED
+    assert response.answer.startswith("Theo Điều 1")
+
+
+@pytest.mark.parametrize("mode", ["parallel", "before"])
+def test_a_timed_out_decision_answers_after_the_timeout(
+    dummy_settings_env, monkeypatch, mode
+):
+    # The decision would say "ask", but only after the turn stopped
+    # waiting: the turn answers once the timeout is up, not later, and the
+    # late "ask" is never sent.
+    monkeypatch.setenv("CLARIFY_DECISION_TIMEOUT_SECONDS", "0.3")
+    monkeypatch.setenv("CLARIFY_DECISION_MODE", mode)
+    from src.core.config import get_settings
+
+    get_settings.cache_clear()
+    release = threading.Event()
+
+    def _stuck_decision(*args):
+        release.wait(5)
+        return _ASK
+
+    for run in ("stream", "ask"):
+        service, _, _ = _service(
+            monkeypatch, ["Theo Điều 1...[[1]]"], decision=_stuck_decision
+        )
+        started = time.perf_counter()
+        if run == "stream":
+            events = list(service.ask_stream("Công ty cho tôi nghỉ việc có đúng không?", []))
+            text, status = _text(events), events[-1]["status"]
+        else:
+            response = service.ask("Công ty cho tôi nghỉ việc có đúng không?", [])
+            text, status = response.answer, response.status.value
+        elapsed = time.perf_counter() - started
+
+        assert 0.25 < elapsed < 2, run
+        assert text == "Theo Điều 1...[[1]]", run
+        assert _QUESTION not in text, run
+        assert status == AskStatus.ANSWERED.value, run
+    release.set()
