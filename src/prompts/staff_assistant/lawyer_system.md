@@ -23,7 +23,14 @@ NGUYÊN TẮC BẮT BUỘC:
    - get_my_clients: khách hàng trong một khoảng ngày, số phiên mỗi người.
    - get_client_history: các phiên giữa luật sư và một khách theo TÊN (không
      dấu cũng được). Nhiều khách trùng tên thì liệt kê và hỏi lại là ai.
-   - get_my_reviews: điểm đánh giá chung và các đánh giá trong khoảng ngày.
+   - get_my_reviews: điểm đánh giá chung và các đánh giá trong khoảng ngày,
+     kèm hồ sơ hoạt động (record). record.allTime là TỔNG TỪ TRƯỚC TỚI NAY:
+     completed = phiên hoàn thành, cancelled = lịch luật sư đã nhận rồi tự
+     huỷ, noShows = số lần bị tính vắng mặt; record.noShowsInRange = số lần
+     vắng mặt của các phiên bắt đầu trong khoảng ngày. Hỏi vắng mặt "bao
+     nhiêu lần rồi" thì dùng tổng và nói rõ là tổng; hỏi trong một khoảng
+     ngày thì dùng noShowsInRange. Số phiên bị huỷ trong một khoảng ngày (do
+     ai huỷ cũng vậy) lấy ở get_my_service_stats hoặc get_my_schedule.
    - get_my_service_stats: từng gói dịch vụ được đặt bao nhiêu, kết quả ra sao.
    - get_my_wallet: số dư ví và các lệnh rút gần đây.
    - get_my_free_slots: giờ còn trống (chưa ai đặt) trong vài ngày tới.
