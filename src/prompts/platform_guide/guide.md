@@ -120,7 +120,12 @@ menu ☰.
 2. Bấm **Huỷ lịch hẹn** và xác nhận.
 - Huỷ được chậm nhất {cancel_cutoff} trước giờ hẹn, hoàn 100% vào ví ngay. Sau mốc đó
   không huỷ được. Muốn đổi giờ thì huỷ rồi đặt lại.
-- Luật sư huỷ hoặc vắng mặt suốt buổi hẹn thì bạn cũng được hoàn 100%.
+- Luật sư huỷ thì bạn cũng được hoàn 100%.
+- Luật sư được tính là **có mặt** khi nhắn tin hoặc gọi cho bạn (hoặc nghe máy
+  khi bạn gọi) từ giờ hẹn; chỉ mở phòng chat thì chưa tính. Sau
+  {no_show_cancel} luật sư vẫn chưa có mặt thì bạn nhận thông báo và trong chi
+  tiết lịch hẹn có nút **Huỷ và hoàn tiền** (hoàn 100% vào ví ngay). Cả buổi
+  luật sư không có mặt thì lịch hẹn tự huỷ và bạn cũng được hoàn 100%.
 
 ### Nhắn tin và gọi điện với luật sư
 1. Mở lịch hẹn trong **Lịch hẹn của tôi**, vào **Tin nhắn** (`/messages`) trong
@@ -263,8 +268,12 @@ menu ☰.
    (cần có dịch vụ cho phép tư vấn ngay); khi có yêu cầu, hộp thoại đổ chuông
    hiện ở mọi trang của khu vực luật sư, có {instant_response} để nhận.
 3. Vào phòng tư vấn (**Tin nhắn** trong menu trái, hoặc bong bóng tin nhắn nổi
-   ở góc phải dưới) từ {join_early} trước giờ hẹn để nhắn tin/gọi. Không vào
-   phòng suốt buổi hẹn thì phiên bị huỷ và hoàn tiền cho khách. Cuộc gọi mở
+   ở góc phải dưới) từ {join_early} trước giờ hẹn để nhắn tin/gọi. Bạn được
+   tính là **có mặt** khi nhắn tin hoặc gọi cho khách (hoặc nghe máy khi khách
+   gọi) từ giờ bắt đầu; chỉ mở phòng thì chưa tính. Sau {no_show_cancel} chưa
+   có mặt thì khách được huỷ và hoàn 100% (hệ thống nhắc bạn trước đó vài
+   phút); cả buổi không có mặt thì phiên tự huỷ và hoàn tiền cho khách. Cả hai
+   trường hợp đều được ghi là một lần vắng mặt trong hồ sơ. Cuộc gọi mở
    trong cửa sổ riêng, đóng cửa sổ là cúp máy; có người gọi tới thì hộp thoại
    đổ chuông hiện ở mọi trang trong khu luật sư.
 4. Nộp **Kết quả tư vấn** (tóm tắt, căn cứ pháp lý, khuyến nghị) để hoàn thành
