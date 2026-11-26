@@ -78,16 +78,21 @@ menu ☰.
    ngay** để chỉ xem luật sư có thể tư vấn liền.
 3. Bấm vào luật sư để xem hồ sơ (`/lawyers/...`): kinh nghiệm, lĩnh vực, học
    vấn, nơi công tác (kèm địa chỉ), các dịch vụ kèm giá và thời lượng, đánh
-   giá của khách trước.
+   giá của khách trước. Bấm vào ảnh đại diện để xem ảnh lớn.
+4. Đánh giá lọc được theo số sao (bấm một dòng của bảng sao), chỉ những đánh
+   giá có nhận xét, và sắp xếp mới nhất / điểm cao / điểm thấp. Trên app, bấm
+   **Xem tất cả đánh giá** để mở trang đánh giá: có thêm ô tìm trong nội dung
+   nhận xét.
 - Mọi luật sư hiển thị đều đã được quản trị viên kiểm tra chứng chỉ hành nghề
   và thẻ luật sư.
 
 ### Đặt lịch hẹn với luật sư
 1. Nạp đủ tiền vào ví trước (xem "Nạp tiền vào ví").
 2. Mở hồ sơ luật sư, ở khung **Đặt lịch tư vấn** chọn **Đặt lịch hẹn**.
-3. Chọn dịch vụ (thời lượng, giá) và hình thức: **chỉ nhắn tin** hay **nhắn
-   tin + gọi điện** — chỉ chọn được gọi điện nếu dịch vụ đó cho gọi. Rồi
-   chọn ngày và giờ còn trống (lịch mở tối đa {schedule_horizon} tới, mỗi
+3. Chọn dịch vụ (thời lượng, giá). Phiên nào cũng nhắn tin được; dịch vụ ghi
+   **nhắn tin + gọi điện** thì trong lúc tư vấn bạn gọi được thêm, không
+   muốn gọi thì cứ nhắn tin — không phải chọn gì thêm. Rồi chọn ngày và giờ
+   còn trống (lịch mở tối đa {schedule_horizon} tới, mỗi
    mốc cách nhau {slot_step}).
 4. Mô tả ngắn sự việc, câu hỏi chính, giấy tờ đang có để luật sư chuẩn bị.
 5. Bấm **Gửi yêu cầu đặt lịch**, kiểm tra lại ở hộp thoại **Xác nhận đặt lịch**
@@ -225,16 +230,21 @@ menu ☰.
    tác và địa chỉ (có thể liên hệ để xác minh), và báo kết quả qua thông báo;
    bị từ chối thì sửa theo lý do rồi gửi lại.
 - Chỉ luật sư đã được duyệt mới hiện trong tìm kiếm và nhận được yêu cầu.
-- Sau khi duyệt, đổi số chứng chỉ, đoàn luật sư, học vấn/công tác hoặc giấy tờ
-  phải gửi yêu cầu ở mục **Cập nhật chứng chỉ, giấy tờ** trong **Hồ sơ hành
-  nghề** (bấm **Tạo yêu cầu cập nhật**): sửa một mục học vấn/công tác bằng nút
-  **Sửa**, bỏ một mục bằng ô **Gỡ**, thêm mục mới bằng **Thêm học vấn/công
-  tác**, nên tải kèm bằng cấp hoặc giấy tờ chứng minh; rồi bấm **Gửi duyệt cập
-  nhật**. Thông tin cũ vẫn hiển thị tới khi bản mới được duyệt.
+- Sau khi duyệt, hồ sơ hành nghề chỉ còn để xem: đổi BẤT KỲ thông tin nào
+  (giới thiệu, số năm kinh nghiệm, công ty luật, tỉnh/thành, lĩnh vực, số
+  chứng chỉ, đoàn luật sư, học vấn/công tác, giấy tờ) đều phải gửi yêu cầu ở
+  mục **Cập nhật hồ sơ hành nghề** trong **Hồ sơ hành nghề** (bấm **Tạo yêu
+  cầu cập nhật**): sửa các ô thông tin rồi bấm **Lưu thay đổi**; sửa một mục
+  học vấn/công tác bằng nút **Sửa**, bỏ một mục bằng ô **Gỡ**, thêm mục mới
+  bằng **Thêm học vấn/công tác**, nên tải kèm bằng cấp hoặc giấy tờ chứng
+  minh; rồi bấm **Gửi duyệt cập nhật**. Thông tin cũ vẫn hiển thị tới khi
+  quản trị viên duyệt bản mới. Tên, số điện thoại và ảnh đại diện là thông
+  tin tài khoản, vẫn đổi thẳng ở trang **Tài khoản**.
 
 ### Mở dịch vụ và lịch rảnh
-1. **Dịch vụ** (`/lawyer/services`) → **Thêm dịch vụ**: tên, lĩnh vực, hình
-   thức (chat hoặc gọi), thời lượng (bội số của {slot_step}), giá (từ
+1. **Dịch vụ** (`/lawyer/services`) → **Thêm dịch vụ**: tên, lĩnh vực, có cho
+   gọi điện không (phiên nào cũng nhắn tin được; dịch vụ cho gọi thì khách
+   thuê là gọi được trong lúc tư vấn), thời lượng (bội số của {slot_step}), giá (từ
    {min_service_price} đến {max_service_price}), cho phép đặt lịch và/hoặc tư
    vấn ngay.
 2. **Lịch rảnh** (`/lawyer/schedule`) → **Mở khung giờ**: chọn giờ, có thể mở
