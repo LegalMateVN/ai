@@ -29,6 +29,7 @@ RULES = {
     "scheduleHorizonDays": 14,
     "joinEarlyMinutes": 5,
     "roomGraceMinutes": 5,
+    "noShowCancelMinutes": 10,
     "earningHoldHours": 72,
     "minWithdrawalAmount": 50000,
     "dailyWithdrawalLimit": 20000000,
@@ -91,6 +92,7 @@ def test_values_read_the_way_the_guide_does():
 
 def test_the_room_grace_is_quoted_and_left_unsaid_when_missing():
     assert guide_values(RULES)["room_grace"] == "5 phút"
+    assert guide_values(RULES)["no_show_cancel"] == "10 phút"
     older = {key: value for key, value in RULES.items() if key != "roomGraceMinutes"}
     values = guide_values(older)
     assert values["room_grace"] == UNKNOWN_VALUE
