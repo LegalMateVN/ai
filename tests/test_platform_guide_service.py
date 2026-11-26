@@ -28,6 +28,7 @@ RULES = {
     "reminderBeforeMinutes": 10,
     "scheduleHorizonDays": 14,
     "joinEarlyMinutes": 5,
+    "roomGraceMinutes": 5,
     "earningHoldHours": 72,
     "minWithdrawalAmount": 50000,
     "dailyWithdrawalLimit": 20000000,
@@ -86,6 +87,15 @@ def test_values_read_the_way_the_guide_does():
     assert values["instant_response"] == "90 giây"
     assert values["min_withdrawal"] == "50.000 ₫"
     assert values["max_topup"] == "50.000.000 ₫"
+
+
+def test_the_room_grace_is_quoted_and_left_unsaid_when_missing():
+    assert guide_values(RULES)["room_grace"] == "5 phút"
+    older = {key: value for key, value in RULES.items() if key != "roomGraceMinutes"}
+    values = guide_values(older)
+    assert values["room_grace"] == UNKNOWN_VALUE
+    # Only that one: the rest of the rules still read.
+    assert values["cancel_cutoff"] == "45 phút"
 
 
 def test_the_guide_quotes_the_live_rules(dummy_settings_env):
