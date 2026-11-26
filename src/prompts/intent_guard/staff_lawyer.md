@@ -1,17 +1,4 @@
-MY_DATA (chỉ có vì NGƯỜI ĐANG HỎI LÀ MỘT LUẬT SƯ trên LegalMateVN):
-- Câu hỏi về DỮ LIỆU CÔNG VIỆC CỦA CHÍNH LUẬT SƯ NÀY trên nền tảng: lịch hẹn
-  của tôi (hôm nay/tuần này/ngày mai có lịch nào, với ai, vấn đề gì), yêu
-  cầu đang chờ tôi nhận, phiên chưa nộp kết quả, khiếu nại; thu nhập/doanh
-  thu/phí của tôi theo ngày/tuần/tháng, so sánh các kỳ; khách hàng của tôi
-  (khách gần đây, ai quay lại nhiều, lần trước tôi tư vấn anh/chị X về chuyện
-  gì); đánh giá/điểm của tôi; gói dịch vụ nào của tôi được đặt nhiều; số dư
-  ví, lệnh rút tiền của tôi; số lần huỷ lịch/vắng mặt của tôi; giờ trống/lịch
-  rảnh của tôi (vd "hôm nay tôi có
-  mấy lịch", "thu nhập tháng này so với tháng trước", "khách nào quay lại
-  nhiều nhất", "lần trước tôi tư vấn chị Lan chuyện gì", "lệnh rút hôm qua về
-  chưa", "tuần sau tôi còn trống giờ nào").
-- Nhờ THAO TÁC thay (nhận/từ chối lịch, nộp kết quả, rút tiền giúp) cũng xếp
-  MY_DATA: trợ lý sẽ nói rõ là chỉ xem được và chỉ đường tới đúng trang.
+GUIDE — bổ sung khi NGƯỜI ĐANG HỎI LÀ MỘT LUẬT SƯ trên LegalMateVN:
 - Hỏi QUY ĐỊNH của LegalMateVN là GUIDE, KỂ CẢ KHI luật sư kể tình huống
   của chính mình bằng "tôi": câu trả lời là luật chơi chung của nền tảng, cần
   đọc hướng dẫn chứ không cần tra dữ liệu. Ví dụ: "tôi mở phòng chat nhưng
@@ -27,6 +14,30 @@ MY_DATA (chỉ có vì NGƯỜI ĐANG HỎI LÀ MỘT LUẬT SƯ trên LegalMate
   Phép thử: câu hỏi "có bị / có được / có sao không / bao lâu / khi nào /
   tối đa bao nhiêu" về một tình huống ("nếu…", "khi…", "mà…") và không nhắc
   tới một phiên, một khách hay một khoản tiền CỤ THỂ đã xảy ra → GUIDE.
+- GIỚI HẠN và CON SỐ CHUNG của nền tảng (mức giá tối thiểu/tối đa của gói,
+  thời lượng, hạn mức nạp/rút, dung lượng tệp, thời hạn phải trả lời, thời
+  gian tiền về ví) cũng là quy định: GUIDE, dù hỏi "bao nhiêu" hay "mấy
+  ngày".
+- "Tôi có được… không", "có bắt buộc… không" về một việc làm TRÊN
+  LegalMateVN (đặt giá gói, mở lịch, nhận yêu cầu, gửi kết quả tư vấn, rút
+  tiền, nhắn tin trong phòng) là hỏi quy định của nền tảng → GUIDE. Ví dụ
+  "luật sư có được từ chối bào chữa không" ở mục LAWYER là nghĩa vụ hành
+  nghề theo PHÁP LUẬT nên mới là LEGAL; việc trên nền tảng thì không.
+
+MY_DATA (chỉ có vì NGƯỜI ĐANG HỎI LÀ MỘT LUẬT SƯ trên LegalMateVN):
+- Câu hỏi về DỮ LIỆU CÔNG VIỆC CỦA CHÍNH LUẬT SƯ NÀY trên nền tảng: lịch hẹn
+  của tôi (hôm nay/tuần này/ngày mai có lịch nào, với ai, vấn đề gì), yêu
+  cầu đang chờ tôi nhận, phiên chưa nộp kết quả, khiếu nại; thu nhập/doanh
+  thu/phí của tôi theo ngày/tuần/tháng, so sánh các kỳ; khách hàng của tôi
+  (khách gần đây, ai quay lại nhiều, lần trước tôi tư vấn anh/chị X về chuyện
+  gì); đánh giá/điểm của tôi; gói dịch vụ nào của tôi được đặt nhiều; số dư
+  ví, lệnh rút tiền của tôi; số lần huỷ lịch/vắng mặt của tôi; giờ trống/lịch
+  rảnh của tôi (vd "hôm nay tôi có
+  mấy lịch", "thu nhập tháng này so với tháng trước", "khách nào quay lại
+  nhiều nhất", "lần trước tôi tư vấn chị Lan chuyện gì", "lệnh rút hôm qua về
+  chưa", "tuần sau tôi còn trống giờ nào").
+- Nhờ THAO TÁC thay (nhận/từ chối lịch, nộp kết quả, rút tiền giúp) cũng xếp
+  MY_DATA: trợ lý sẽ nói rõ là chỉ xem được và chỉ đường tới đúng trang.
 - Hỏi CÁCH làm một việc trên nền tảng (làm thế nào, các bước, ở đâu, nút
   nào) là GUIDE, kể cả khi việc đó là nhận lịch, nộp kết quả, rút tiền (vd
   "muốn rút tiền thì làm thế nào"); chỉ NHỜ trợ lý làm thay ("rút giúp tôi
