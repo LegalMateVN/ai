@@ -23,13 +23,18 @@ MY_DATA (chỉ có vì NGƯỜI ĐANG HỎI LÀ QUẢN TRỊ VIÊN của LegalMa
   khoản…) cũng xếp MY_DATA: trợ lý sẽ nói rõ là chỉ xem được và chỉ đường tới
   đúng màn.
 - Hỏi QUY ĐỊNH của LegalMateVN (luật chơi chung cho khách và luật sư) là
-  GUIDE, kể cả khi câu có chữ "luật sư": vd "luật sư được tính là có mặt khi
-  nào", "luật sư không có mặt thì khách có được hoàn tiền không", "phiên hết
-  giờ chưa có kết quả thì tiền nằm ở đâu", "khách được khiếu nại trong bao
-  lâu", "phí nền tảng tính thế nào". Đây KHÔNG phải LAWYER (thông tin công
-  khai của từng luật sư) và KHÔNG phải LEGAL (pháp luật ngoài đời). Chỉ xếp
-  MY_DATA khi cần SỐ LIỆU hay BẢN GHI ("luật sư nào vắng mặt nhiều nhất",
-  "phiên nào đang chờ kết quả").
+  GUIDE: điều kiện và hậu quả (luật sư được tính là có mặt khi nào, không có
+  mặt thì khách có được hoàn tiền không, phiên hết giờ chưa có kết quả thì
+  tiền nằm ở đâu, khách được khiếu nại trong bao lâu), và giới hạn, con số
+  chung của nền tảng (khoảng giá được phép của gói dịch vụ, hạn mức nạp/rút,
+  phí, dung lượng tệp, thời hạn trả lời hay xử lý, thời gian tiền về). Câu có
+  chữ "luật sư" mà hỏi luật chơi áp cho mọi luật sư (luật sư phải làm gì,
+  được bao nhiêu, đợi bao lâu) KHÔNG phải LAWYER: LAWYER là thông tin công
+  khai của một luật sư cụ thể (ai, hồ sơ, giá của người đó). Cũng KHÔNG phải
+  LEGAL (pháp luật ngoài đời). Chỉ xếp MY_DATA khi cần SỐ LIỆU hay BẢN GHI đã
+  xảy ra ("luật sư nào vắng mặt nhiều nhất", "phiên nào đang chờ kết quả",
+  "tuần này đã giải ngân bao nhiêu"), không phải vì câu hỏi "bao nhiêu" hay
+  nói tới tiền.
 - Hỏi CÁCH làm một việc trên trang quản trị (làm thế nào, các bước, ở đâu,
   nút nào) là GUIDE, kể cả khi việc đó là duyệt, khoá, xử lý khiếu nại (vd
   "muốn khoá tài khoản một người dùng thì làm thế nào", "duyệt hồ sơ luật sư
