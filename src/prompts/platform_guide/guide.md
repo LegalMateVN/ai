@@ -96,7 +96,8 @@ menu ☰.
    (hoặc tới giờ hẹn nếu sớm hơn); từ chối hoặc không phản hồi kịp thì yêu cầu tự huỷ và bạn
    được hoàn 100% vào ví.
 - Theo dõi ở **Lịch hẹn của tôi** (`/consultations`), các tab **Sắp tới** (chờ
-  luật sư nhận hoặc đã nhận), **Đang diễn ra**, **Đã qua**.
+  luật sư nhận hoặc đã nhận), **Đang diễn ra**, **Chờ kết quả** (buổi tư vấn
+  đã kết thúc, đang chờ luật sư gửi kết quả tư vấn), **Đã qua**.
 - Hệ thống nhắc bạn {reminder_before} trước giờ hẹn.
 - Chưa đăng nhập mà bấm đặt lịch thì được đưa tới trang đăng nhập rồi quay lại.
 
@@ -122,8 +123,10 @@ menu ☰.
    trang (nút phía trên nút trợ lý AI, có số tin chưa đọc). Bong bóng mở một ô
    chat nhỏ: chọn người rồi nhắn ngay, không rời trang đang xem; ô này có nút
    thu nhỏ, đóng, và mở sang trang **Tin nhắn** đầy đủ.
-2. Phòng tư vấn mở từ {join_early} trước giờ hẹn tới khi buổi tư vấn kết thúc;
-   tư vấn ngay thì mở khi luật sư nhận.
+2. Phòng tư vấn mở từ {join_early} trước giờ hẹn tới {room_grace} sau giờ kết
+   thúc (trong khoảng này phòng chat và cửa sổ gọi đếm ngược); tư vấn ngay
+   thì mở khi luật sư nhận. Hết mốc đó phòng đóng: không nhắn tin, không gọi
+   được nữa, cuộc gọi đang diễn ra cũng kết thúc; lịch sử vẫn xem lại được.
 3. Gửi tin nhắn, gửi tệp PDF/JPG/PNG/WEBP tối đa 10MB (cả hai bên xem được),
    chèn **biểu tượng cảm xúc**, hoặc bấm micro **Ghi âm tin nhắn thoại**. Rê
    chuột (trên điện thoại: chạm) vào một tin để **Trả lời** tin đó, **Bày
@@ -138,7 +141,9 @@ menu ☰.
 - Chỉ bạn và luật sư xem được cuộc trò chuyện.
 
 ### Sau buổi tư vấn: kết quả, đánh giá, khiếu nại
-1. Buổi tư vấn hoàn thành khi luật sư nộp **Kết quả tư vấn** (tóm tắt, căn cứ
+1. Phòng tư vấn đóng mà luật sư chưa nộp kết quả thì lịch hẹn chuyển sang tab
+   **Chờ kết quả** và bạn nhận thông báo; số tiền vẫn được giữ tới khi đó.
+   Buổi tư vấn hoàn thành khi luật sư nộp **Kết quả tư vấn** (tóm tắt, căn cứ
    pháp lý, khuyến nghị); xem trong chi tiết lịch hẹn, tab **Đã qua**.
 2. **Hóa đơn**: khi buổi tư vấn hoàn thành, LegalMateVN lập hóa đơn giá trị gia
    tăng cho toàn bộ số tiền bạn đã trả (giá đã gồm thuế GTGT) và gửi file PDF
@@ -242,7 +247,8 @@ menu ☰.
 1. Yêu cầu đặt lịch mới nằm ở **Lịch hẹn** (`/lawyer/consultations`), tab **Yêu
    cầu mới**: nhận hoặc từ chối trước hạn ({request_response} hoặc tới giờ
    hẹn). Lịch đã nhận nằm ở tab **Sắp tới**, buổi đang diễn ra ở tab **Đang
-   diễn ra**, buổi đã kết thúc ở tab **Đã qua**.
+   diễn ra**, buổi đã kết thúc mà bạn chưa gửi kết quả ở tab **Chờ gửi kết
+   quả**, buổi đã hoàn thành ở tab **Đã qua**.
 2. Tư vấn ngay: bật công tắc **Sẵn sàng tư vấn ngay** ở đầu trang **Lịch hẹn**
    (cần có dịch vụ cho phép tư vấn ngay); khi có yêu cầu, hộp thoại đổ chuông
    hiện ở mọi trang của khu vực luật sư, có {instant_response} để nhận.
@@ -252,7 +258,10 @@ menu ☰.
    trong cửa sổ riêng, đóng cửa sổ là cúp máy; có người gọi tới thì hộp thoại
    đổ chuông hiện ở mọi trang trong khu luật sư.
 4. Nộp **Kết quả tư vấn** (tóm tắt, căn cứ pháp lý, khuyến nghị) để hoàn thành
-   phiên; được nộp sớm. Lúc đó khách nhận hóa đơn của nền tảng; luật sư không
+   phiên; được nộp sớm. Phòng tư vấn đóng {room_grace} sau giờ kết thúc; lúc đó
+   chưa nộp thì phiên sang tab **Chờ gửi kết quả**, phòng chat có nút **Gửi kết
+   quả tư vấn**, hệ thống nhắc bạn lúc phòng đóng, sau 1 giờ và sau 24 giờ, và
+   tiền của phiên vẫn được giữ tới khi bạn nộp. Lúc đó khách nhận hóa đơn của nền tảng; luật sư không
    cần tự xuất hóa đơn cho khách.
 - Trong phòng tin nhắn có đủ trả lời tin, bày tỏ cảm xúc, tin nhắn thoại và
   thu hồi tin như phía khách hàng.
