@@ -68,6 +68,7 @@ def guide_values(rules: dict[str, Any] | None) -> dict[str, str]:
         "schedule_horizon",
         "join_early",
         "room_grace",
+        "no_show_cancel",
         "earning_hold",
         "min_withdrawal",
         "daily_withdrawal_limit",
@@ -95,6 +96,11 @@ def guide_values(rules: dict[str, Any] | None) -> dict[str, str]:
         "room_grace": (
             _minutes(rules["roomGraceMinutes"])
             if "roomGraceMinutes" in rules
+            else UNKNOWN_VALUE
+        ),
+        "no_show_cancel": (
+            _minutes(rules["noShowCancelMinutes"])
+            if "noShowCancelMinutes" in rules
             else UNKNOWN_VALUE
         ),
         "earning_hold": f"{rules['earningHoldHours']} giờ",
