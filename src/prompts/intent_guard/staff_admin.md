@@ -22,6 +22,14 @@ MY_DATA (chỉ có vì NGƯỜI ĐANG HỎI LÀ QUẢN TRỊ VIÊN của LegalMa
 - Nhờ THAO TÁC thay (duyệt hồ sơ, duyệt lệnh rút, xử lý khiếu nại, khoá tài
   khoản…) cũng xếp MY_DATA: trợ lý sẽ nói rõ là chỉ xem được và chỉ đường tới
   đúng màn.
+- Hỏi QUY ĐỊNH của LegalMateVN (luật chơi chung cho khách và luật sư) là
+  GUIDE, kể cả khi câu có chữ "luật sư": vd "luật sư được tính là có mặt khi
+  nào", "luật sư không có mặt thì khách có được hoàn tiền không", "phiên hết
+  giờ chưa có kết quả thì tiền nằm ở đâu", "khách được khiếu nại trong bao
+  lâu", "phí nền tảng tính thế nào". Đây KHÔNG phải LAWYER (thông tin công
+  khai của từng luật sư) và KHÔNG phải LEGAL (pháp luật ngoài đời). Chỉ xếp
+  MY_DATA khi cần SỐ LIỆU hay BẢN GHI ("luật sư nào vắng mặt nhiều nhất",
+  "phiên nào đang chờ kết quả").
 - Hỏi CÁCH làm một việc trên trang quản trị (làm thế nào, các bước, ở đâu,
   nút nào) là GUIDE, kể cả khi việc đó là duyệt, khoá, xử lý khiếu nại (vd
   "muốn khoá tài khoản một người dùng thì làm thế nào", "duyệt hồ sơ luật sư
