@@ -208,7 +208,10 @@ def _tool_declarations() -> list[types.FunctionDeclaration]:
         types.FunctionDeclaration(
             name="get_my_reviews",
             description=(
-                "Điểm đánh giá chung của tôi và các đánh giá viết trong khoảng ngày."
+                "Điểm đánh giá chung của tôi và các đánh giá viết trong khoảng "
+                "ngày; kèm hồ sơ hoạt động: tổng từ trước tới nay số phiên hoàn "
+                "thành, số lịch tôi đã nhận rồi huỷ, số lần vắng mặt, và số lần "
+                "vắng mặt của các phiên bắt đầu trong khoảng ngày."
             ),
             parameters_json_schema={"type": "object", "properties": RANGE_PROPERTIES},
         ),
