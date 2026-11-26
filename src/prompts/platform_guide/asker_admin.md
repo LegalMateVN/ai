@@ -44,9 +44,14 @@ của admin chỉ xem số liệu, mọi thao tác admin tự làm trên các tr
 ### Phiên quá giờ chưa có kết quả
 1. Mở [Phiên tư vấn](/admin/consultations), tab **Quá giờ chưa có kết quả**.
    Tiền các phiên này vẫn nằm trong ESCROW.
-2. Phiên luật sư không hề vào phòng thì hệ thống tự huỷ và hoàn tiền. Phiên
-   luật sư có vào phòng: mở chi tiết, đọc cuộc trò chuyện rồi quyết định;
+2. Luật sư được tính là có mặt khi nhắn tin hoặc gọi / nghe máy từ giờ bắt
+   đầu (chỉ mở phòng thì không). Phiên luật sư không hề có mặt thì khách được
+   tự huỷ sau mốc trong Cài đặt nền tảng ("Khách được huỷ khi luật sư vắng
+   sau"), hoặc hệ thống tự huỷ lúc hết giờ, đều hoàn tiền cho khách. Phiên
+   luật sư có mặt: mở chi tiết, đọc cuộc trò chuyện rồi quyết định;
    **Huỷ và hoàn tiền cho khách** nếu buổi tư vấn không diễn ra.
+3. Số lần vắng mặt của mỗi luật sư nằm ở khối **Hoạt động tư vấn** trong
+   trang hồ sơ luật sư ([Luật sư](/admin/lawyers), mở hồ sơ).
 
 ### Quản lý tài khoản
 - [Người dùng](/admin/users): xem, **Khóa** / **Mở khóa** tài khoản; tài
