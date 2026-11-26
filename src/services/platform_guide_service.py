@@ -67,6 +67,7 @@ def guide_values(rules: dict[str, Any] | None) -> dict[str, str]:
         "reminder_before",
         "schedule_horizon",
         "join_early",
+        "room_grace",
         "earning_hold",
         "min_withdrawal",
         "daily_withdrawal_limit",
@@ -90,6 +91,12 @@ def guide_values(rules: dict[str, Any] | None) -> dict[str, str]:
         "reminder_before": _minutes(rules["reminderBeforeMinutes"]),
         "schedule_horizon": f"{rules['scheduleHorizonDays']} ngày",
         "join_early": _minutes(rules["joinEarlyMinutes"]),
+        # Newer than the other rules: a backend without it leaves it unsaid.
+        "room_grace": (
+            _minutes(rules["roomGraceMinutes"])
+            if "roomGraceMinutes" in rules
+            else UNKNOWN_VALUE
+        ),
         "earning_hold": f"{rules['earningHoldHours']} giờ",
         "min_withdrawal": _vnd(rules["minWithdrawalAmount"]),
         "daily_withdrawal_limit": _vnd(rules["dailyWithdrawalLimit"]),

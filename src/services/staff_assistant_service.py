@@ -50,6 +50,7 @@ CONSULTATION_STATUSES = [
     "requested",
     "confirmed",
     "in_progress",
+    "awaiting_summary",
     "rejected",
     "expired",
     "cancelled",
