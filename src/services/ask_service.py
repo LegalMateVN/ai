@@ -164,6 +164,12 @@ CONTEXT_DEPENDENT_WORDS = [
 _CLARIFY_DECISIONS = ThreadPoolExecutor(
     max_workers=16, thread_name_prefix="clarify-decision"
 )
+# Translating thought-summary headings for the stream's status line (see
+# ThoughtStatuses): off the answer's path, so a slow translation never
+# holds back the answer's text.
+_THOUGHT_TRANSLATIONS = ThreadPoolExecutor(
+    max_workers=16, thread_name_prefix="thought-status"
+)
 
 
 def _article_key(source: dict) -> tuple:
@@ -213,6 +219,57 @@ def thought_heading(thought: str, max_chars: int = 90) -> str:
     if len(line) > max_chars:
         line = line[: max_chars - 1].rstrip() + "…"
     return line
+
+
+class ThoughtStatuses:
+    """Turns the answer model's thought summaries into status lines in the
+    answer's language without ever waiting on a translation: one runs at a
+    time on _THOUGHT_TRANSLATIONS, and while it runs only the newest
+    heading waits for the next turn (older ones are stale by then). A
+    finished translation is handed out the next time the stream yields
+    anything. English needs no translation."""
+
+    def __init__(self, generator, language: str):
+        self.generator = generator
+        self.language = language
+        self.running: Future | None = None
+        self.waiting: str | None = None
+        self.stopped = False
+
+    def add(self, thought: str) -> None:
+        heading = thought_heading(thought)
+        if not heading or self.stopped:
+            return
+        if self.language == "English":
+            self.waiting = heading
+        elif self.running is None:
+            self.running = _THOUGHT_TRANSLATIONS.submit(
+                self.generator.translate_status, heading, self.language
+            )
+        else:
+            self.waiting = heading
+
+    def ready(self) -> str | None:
+        if self.stopped:
+            return None
+        if self.language == "English":
+            heading, self.waiting = self.waiting, None
+            return heading
+        if self.running is None or not self.running.done():
+            return None
+        try:
+            translated = self.running.result()
+        except Exception:
+            translated = None
+        self.running = None
+        if self.waiting is not None:
+            heading, self.waiting = self.waiting, None
+            self.add(heading)
+        return translated
+
+    def stop(self) -> None:
+        self.stopped = True
+        self.waiting = None
 
 class RAGState(TypedDict, total=False):
     # Internal id used to tie together metrics rows (see
@@ -754,12 +811,17 @@ class AskService:
                 decision,
                 clarify_outcome,
             )
+            thought_statuses = ThoughtStatuses(self.generator, language)
             for text_chunk in answer_stream:
                 if isinstance(text_chunk, ThoughtSummary):
-                    status = self._thought_status(text_chunk, language)
+                    thought_statuses.add(text_chunk)
+                    status = thought_statuses.ready()
                     if status:
                         yield {"type": "status", "text": status}
                     continue
+                # The answer has started: its text replaces the status
+                # line, so translations still on the way are dropped.
+                thought_statuses.stop()
                 if "first_chunk_ms" not in metrics:
                     # Time from the call to the first text shown: almost
                     # all of it is the model thinking (the clarify decision
@@ -907,14 +969,6 @@ class AskService:
             "language": state.get("language") or "English",
             "practice_area": state.get("practice_area"),
         }
-
-    def _thought_status(self, thought: str, language: str) -> str | None:
-        """The status line for one thought summary: its heading, in the
-        answer's language (Gemini writes them in English)."""
-        heading = thought_heading(thought)
-        if not heading or language == "English":
-            return heading or None
-        return self.generator.translate_status(heading, language)
 
     def _stream_web_path(self, state: RAGState) -> Iterator[dict]:
         """The stream's side of _web_search_node -> generate_web / fallback:
