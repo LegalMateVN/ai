@@ -1,6 +1,7 @@
 """Gemini thinking_level per request, and thought summaries streamed as
 "status" lines while the answer model thinks."""
 
+import time
 from types import SimpleNamespace
 
 from src.core.config import get_settings
@@ -100,6 +101,8 @@ def test_stream_shows_translated_thoughts_as_status_and_passes_level(
     def fake_stream(*args, thinking_level=None, **kwargs):
         seen["level"] = thinking_level
         yield ThoughtSummary("**Finding the article**\n\nbody")
+        time.sleep(0.05)  # the translation runs off the answer's path
+        yield ThoughtSummary("**Weighing the penalties**")
         yield "Theo Điều 173 Bộ luật Hình sự, người phạm tội bị phạt tù."
 
     service = _service(monkeypatch, fake_stream)
@@ -143,3 +146,24 @@ def test_status_text_follows_the_question_language():
     assert status_text("web", "English") == "Searching the web..."
     assert status_text("retrieve", "Japanese") == "Searching legal documents..."
     assert status_text("retrieve", None) == "Đang tra cứu văn bản pháp luật..."
+
+
+def test_slow_translation_never_holds_the_answer(dummy_settings_env, monkeypatch):
+    get_settings.cache_clear()
+
+    def fake_stream(*args, **kwargs):
+        for n in range(20):
+            yield ThoughtSummary(f"**Step {n}**")
+        yield "Theo Điều 173 Bộ luật Hình sự, người phạm tội bị phạt tù."
+
+    service = _service(monkeypatch, fake_stream)
+    monkeypatch.setattr(
+        service.generator,
+        "translate_status",
+        lambda text, language: time.sleep(1) or f"VI:{text}",
+    )
+    started = time.perf_counter()
+    events = list(service.ask_stream("Tội trộm cắp?", []))
+
+    assert time.perf_counter() - started < 1
+    assert "".join(e["text"] for e in events if e["type"] == "chunk").startswith("Theo")
