@@ -680,9 +680,7 @@ class GenerationService:
                     # must be generous enough (>= 4096, see ThinkingLevel
                     # on the backend) to avoid truncation. thinking_level
                     # (Gemini's own levels) replaces it when given.
-                    thinking_config=answer_thinking_config(
-                        self.model, thinking_level
-                    ),
+                    thinking_config=answer_thinking_config(self.model, thinking_level),
                     max_output_tokens=max_output_tokens,
                 ),
             )
