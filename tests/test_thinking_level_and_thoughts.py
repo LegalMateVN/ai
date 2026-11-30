@@ -46,11 +46,17 @@ def test_split_thought_parts_separates_thoughts_from_answer():
         SimpleNamespace(text="**Xem Điều 173**\n\nĐang đọc.", thought=True),
         SimpleNamespace(text="Theo Điều 173", thought=None),
     )
-    assert _split_thought_parts(chunk) == (["**Xem Điều 173**\n\nĐang đọc."], "Theo Điều 173")
+    assert _split_thought_parts(chunk) == (
+        ["**Xem Điều 173**\n\nĐang đọc."],
+        "Theo Điều 173",
+    )
 
 
 def test_split_thought_parts_falls_back_to_chunk_text():
-    assert _split_thought_parts(SimpleNamespace(candidates=None, text="abc")) == ([], "abc")
+    assert _split_thought_parts(SimpleNamespace(candidates=None, text="abc")) == (
+        [],
+        "abc",
+    )
 
 
 def test_thought_heading_takes_bold_heading_or_first_line():
@@ -61,7 +67,9 @@ def test_thought_heading_takes_bold_heading_or_first_line():
     assert len(thought_heading("x" * 200)) == 90
 
 
-def _legal_guard(question, history_text="", attachments=None, practice_areas=None, persona=None):
+def _legal_guard(
+    question, history_text="", attachments=None, practice_areas=None, persona=None
+):
     return IntentClassification(
         intent=AskIntent.LEGAL,
         is_reformat_only=False,
@@ -123,7 +131,9 @@ def test_untranslatable_thought_shows_nothing(dummy_settings_env, monkeypatch):
         yield "Theo Điều 173 Bộ luật Hình sự, người phạm tội bị phạt tù."
 
     service = _service(monkeypatch, fake_stream)
-    monkeypatch.setattr(service.generator, "translate_status", lambda text, language: None)
+    monkeypatch.setattr(
+        service.generator, "translate_status", lambda text, language: None
+    )
     events = list(service.ask_stream("Tội trộm cắp?", []))
 
     assert not any("Finding" in e.get("text", "") for e in events)
