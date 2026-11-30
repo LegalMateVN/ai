@@ -380,6 +380,51 @@ SUMMARIZE_CONVERSATION_PROMPT_TEMPLATE = load_prompt(
 )
 
 
+class ThoughtSummary(str):
+    """A piece of the answer model's thought summary (include_thoughts),
+    yielded by generate_answer_stream alongside the answer text. Never part
+    of the answer: AskService turns it into a "status" event so the wait
+    shows what the model is working on instead of a bare spinner."""
+
+
+GEMINI_THINKING_LEVELS = ("minimal", "low", "medium", "high")
+
+
+def answer_thinking_config(
+    model: str, thinking_level: str | None, include_thoughts: bool = False
+) -> types.ThinkingConfig:
+    """The answer model's thinking: Gemini's own thinking_level when the
+    request names one (the ThinkingLevel row's geminiThinkingLevel on the
+    backend), else automatic (thinking_budget=-1, the old behaviour).
+    thinking_level only exists from Gemini 3 on (an older model rejects
+    it), so a gemini-2.x model keeps the automatic budget either way."""
+    if thinking_level in GEMINI_THINKING_LEVELS and not model.startswith("gemini-2"):
+        return types.ThinkingConfig(
+            thinking_level=thinking_level.upper(), include_thoughts=include_thoughts
+        )
+    return types.ThinkingConfig(thinking_budget=-1, include_thoughts=include_thoughts)
+
+
+def _split_thought_parts(chunk) -> tuple[list[str], str]:
+    """(thought summary pieces, answer text) of one streamed chunk —
+    chunk.text alone skips thought parts, so they are read part by part."""
+    candidates = getattr(chunk, "candidates", None) or []
+    content = getattr(candidates[0], "content", None) if candidates else None
+    parts = getattr(content, "parts", None) if content is not None else None
+    if not parts:
+        return [], getattr(chunk, "text", None) or ""
+    thoughts: list[str] = []
+    text = ""
+    for part in parts:
+        if not part.text:
+            continue
+        if getattr(part, "thought", None):
+            thoughts.append(part.text)
+        else:
+            text += part.text
+    return thoughts, text
+
+
 def _model_selection_config_for(model: str) -> types.ModelSelectionConfig | None:
     """See GenerationService._model_selection_config: required when `model`
     is a Vertex AI Model Optimizer, None for every fixed model."""
@@ -543,6 +588,35 @@ class GenerationService:
             print(f"Lỗi rewrite câu hỏi: {exc}")
             return question
 
+    def translate_status(self, text: str, language: str) -> str | None:
+        """A thought-summary heading (Gemini writes them in English whatever
+        the prompt's language) in `language`, for the "status" line shown
+        while the answer model thinks — the lite model, no thinking, a few
+        words in and out. None on any failure: the caller then shows
+        nothing new rather than English or an error. Leaves self.last_*
+        alone (its few tokens are not counted in the turn's usage)."""
+        prompt = (
+            f"Dịch dòng trạng thái sau sang {language}, ngắn gọn, giữ nguyên "
+            "số hiệu điều luật, dạng một cụm động từ mô tả việc đang làm "
+            "(vd: 'Đang xác định khung hình phạt'). Chỉ trả về bản dịch, "
+            f"không thêm gì khác.\n\n{text}"
+        )
+        try:
+            response = self.client.models.generate_content(
+                model=self.settings.intent_guard_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    temperature=0.0,
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                    max_output_tokens=64,
+                ),
+            )
+            translated = (response.text or "").strip().strip('"').strip()
+            return translated or None
+        except Exception as exc:
+            print(f"Lỗi dịch trạng thái suy nghĩ: {exc}")
+            return None
+
     def _build_generation_system_prompt(
         self,
         language: str,
@@ -569,6 +643,7 @@ class GenerationService:
         attachments: list[ResolvedAttachment] | None = None,
         web: bool = False,
         clarify_mode: str = ClarifyMode.OFF,
+        thinking_level: str | None = None,
     ) -> str:
         self.last_usage = TokenUsage()
         self.last_finish_reason = None
@@ -603,8 +678,11 @@ class GenerationService:
                     # anymore, see the comment on _build_length_guidance.
                     # max_output_tokens is still the only SAFETY cap, and
                     # must be generous enough (>= 4096, see ThinkingLevel
-                    # on the backend) to avoid truncation.
-                    thinking_config=types.ThinkingConfig(thinking_budget=-1),
+                    # on the backend) to avoid truncation. thinking_level
+                    # (Gemini's own levels) replaces it when given.
+                    thinking_config=answer_thinking_config(
+                        self.model, thinking_level
+                    ),
                     max_output_tokens=max_output_tokens,
                 ),
             )
@@ -904,7 +982,10 @@ class GenerationService:
         attachments: list[ResolvedAttachment] | None = None,
         web: bool = False,
         clarify_mode: str = ClarifyMode.OFF,
+        thinking_level: str | None = None,
     ) -> Iterator[str]:
+        """Yields the answer text, plus ThoughtSummary pieces (never part of
+        the answer) when stream_thought_summaries is on."""
         self.last_usage = TokenUsage()
         self.last_finish_reason = None
         self.last_cached_tokens = 0
@@ -934,8 +1015,12 @@ class GenerationService:
                     model_selection_config=self._model_selection_config(),
                     system_instruction=system_prompt,
                     temperature=self.settings.generation_temperature,
-                    # AUTOMATIC — see the comment on generate_answer.
-                    thinking_config=types.ThinkingConfig(thinking_budget=-1),
+                    # See the comment on generate_answer.
+                    thinking_config=answer_thinking_config(
+                        self.model,
+                        thinking_level,
+                        include_thoughts=self.settings.stream_thought_summaries,
+                    ),
                     max_output_tokens=max_output_tokens,
                 ),
             )
@@ -956,9 +1041,12 @@ class GenerationService:
                     last_candidates = chunk.candidates
                 if chunk.model_version:
                     last_model_version = chunk.model_version
-                if chunk.text:
-                    answer += chunk.text
-                    yield chunk.text
+                thoughts, text = _split_thought_parts(chunk)
+                for thought in thoughts:
+                    yield ThoughtSummary(thought)
+                if text:
+                    answer += text
+                    yield text
             self._remember_answer_metrics(last_candidates, last_usage_metadata)
             self._log_model_version("generate_answer_stream", last_model_version)
             self.last_usage = usage_from_response(last_usage_metadata)

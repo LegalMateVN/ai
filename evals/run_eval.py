@@ -61,6 +61,9 @@ DATASET_NAME = "legal-ai-ask-eval-dataset"
 # hundred characters, which graded a truncation instead of the answer.
 EVAL_TARGET_WORDS = 300
 EVAL_MAX_OUTPUT_TOKENS = 8192
+# Gemini's own thinking level for the answer (--thinking-level), None =
+# automatic, like a ThinkingLevel row with geminiThinkingLevel unset.
+EVAL_THINKING_LEVEL: str | None = None
 EVALUATORS = [
     status_matches_expected,
     citations_are_grounded,
@@ -86,6 +89,7 @@ def _make_target(service: AskService):
                 history=history,
                 target_words=EVAL_TARGET_WORDS,
                 max_output_tokens=EVAL_MAX_OUTPUT_TOKENS,
+                thinking_level=EVAL_THINKING_LEVEL,
             )
             for _ in range(max(int(inputs.get("repeat") or 1), 1))
         ]
@@ -256,12 +260,25 @@ def _main_langsmith() -> None:
 
 
 def main() -> None:
+    global EVAL_THINKING_LEVEL, EVAL_TARGET_WORDS, EVAL_MAX_OUTPUT_TOKENS
     parser = argparse.ArgumentParser()
     parser.add_argument("--local", action="store_true", help="run without LangSmith")
     parser.add_argument("--workers", type=int, default=1, help="--local: cases run at once")
     parser.add_argument("--out", help="--local: write one JSON line per case here")
     parser.add_argument("--only", help="--local: only the questions in this file (one per line)")
+    parser.add_argument(
+        "--thinking-level",
+        choices=["minimal", "low", "medium", "high"],
+        help="Gemini thinking_level for the answer (default: automatic)",
+    )
+    parser.add_argument("--target-words", type=int, default=EVAL_TARGET_WORDS)
+    parser.add_argument(
+        "--max-output-tokens", type=int, default=EVAL_MAX_OUTPUT_TOKENS
+    )
     args = parser.parse_args()
+    EVAL_THINKING_LEVEL = args.thinking_level
+    EVAL_TARGET_WORDS = args.target_words
+    EVAL_MAX_OUTPUT_TOKENS = args.max_output_tokens
     if args.local:
         _main_local(args)
     else:
