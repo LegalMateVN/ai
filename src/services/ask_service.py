@@ -190,7 +190,6 @@ def _citation_label(citation: Citation) -> str:
     return citation.text
 
 
-
 # Fixed progress lines for /ask/stream's "status" events, in the asker's
 # language (known once intent_guard ran): Vietnamese, else English.
 STATUS_TEXTS = {
@@ -270,6 +269,7 @@ class ThoughtStatuses:
     def stop(self) -> None:
         self.stopped = True
         self.waiting = None
+
 
 class RAGState(TypedDict, total=False):
     # Internal id used to tie together metrics rows (see
@@ -628,7 +628,10 @@ class AskService:
             if intent_route == "luat_su":
                 # The tool round trips take a few seconds before any text
                 # exists — same placeholder idea as reading attachments.
-                yield {"type": "status", "text": status_text("lawyers", state.get("language"))}
+                yield {
+                    "type": "status",
+                    "text": status_text("lawyers", state.get("language")),
+                }
             if intent_route == "du_lieu_cua_toi":
                 yield {
                     "type": "status",
