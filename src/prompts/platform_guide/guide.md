@@ -16,7 +16,7 @@ menu ☰.
 
 ## Dành cho khách hàng
 
-### Đăng ký, đăng nhập, quên mật khẩu
+### Đăng ký, đăng nhập, quên mật khẩu, đăng nhập bằng Google
 1. Bấm **Đăng ký** ở góc trên (`/register`), nhập Họ và tên, email, số điện
    thoại, mật khẩu, nhập lại mật khẩu, tick ô **"Tôi đã đọc và đồng ý với
    Điều khoản sử dụng và Chính sách bảo mật"** (bắt buộc, bấm vào tên văn bản
@@ -32,6 +32,18 @@ menu ☰.
 3. Đăng nhập ở **Đăng nhập** (`/login`) bằng email và mật khẩu.
 4. Quên mật khẩu: ở trang đăng nhập chọn **Quên mật khẩu** (`/forgot-password`),
    nhập email, bấm **Gửi yêu cầu**, rồi mở link trong email để đặt mật khẩu mới.
+5. Đăng nhập bằng Google: ở trang **Đăng nhập** hoặc **Đăng ký** bấm **Tiếp tục
+   với Google** rồi chọn tài khoản Google. Lần đầu là có tài khoản LegalMateVN
+   ngay (email và tên lấy từ Google), không cần mật khẩu, không cần xác nhận
+   email; dòng dưới nút ghi rõ tiếp tục là đồng ý với Điều khoản sử dụng và
+   Chính sách bảo mật. Các lần sau bấm lại nút đó để đăng nhập.
+   - Email đó đã có tài khoản đăng ký bằng mật khẩu: trang hỏi có muốn liên kết
+     Google không, rồi yêu cầu nhập mật khẩu LegalMateVN một lần để xác nhận;
+     sau đó đăng nhập được bằng cả hai cách.
+   - Chỉ dành cho khách hàng: tài khoản luật sư và quản trị viên đăng nhập bằng
+     email và mật khẩu.
+   - Trên app: nút **Tiếp tục với Google** nằm dưới nút Đăng nhập, và ở đầu màn
+     Đăng ký (khi chọn Khách hàng).
 - Tài khoản luật sư và quản trị viên đăng nhập ở cổng riêng (xem phần luật sư);
   đăng nhập nhầm cổng thì trang sẽ chỉ sang đúng cổng. Đang đăng nhập bằng tài
   khoản luật sư hay quản trị viên mà mở trang của khách hàng thì được đưa về
@@ -138,7 +150,10 @@ menu ☰.
    thì mở khi luật sư nhận. Hết mốc đó phòng đóng: không nhắn tin, không gọi
    được nữa, cuộc gọi đang diễn ra cũng kết thúc; lịch sử vẫn xem lại được.
 3. Gửi tin nhắn, gửi tệp PDF/JPG/PNG/WEBP tối đa 10MB (cả hai bên xem được),
-   chèn **biểu tượng cảm xúc**, hoặc bấm micro **Ghi âm tin nhắn thoại**. Rê
+   chèn **biểu tượng cảm xúc**, hoặc bấm micro **Ghi âm tin nhắn thoại**. Không
+   muốn gõ thì bấm nút sóng âm **Nhập bằng giọng nói**: nói rồi máy tự chuyển
+   thành chữ trong ô nhập. Trên app chỉ có một nút micro, mở bảng giọng nói để
+   chọn **Gửi bản ghi âm** hoặc **Gửi dạng văn bản**. Rê
    chuột (trên điện thoại: chạm) vào một tin để **Trả lời** tin đó, **Bày
    tỏ cảm xúc**, **Sao chép**, hoặc **Thu hồi** tin của mình (cả hai bên chỉ
    còn thấy "Tin nhắn đã được thu hồi").
@@ -194,8 +209,18 @@ menu ☰.
 ### Cập nhật thông tin, xoá tài khoản
 1. Vào **Thông tin cá nhân** (`/profile`) để sửa tên, số điện thoại, ảnh đại
    diện, mật khẩu.
+   - Tài khoản tạo bằng Google chưa có mật khẩu: thay cho ô đổi mật khẩu là nút
+     **Gửi email đặt mật khẩu**; mở link trong email để đặt, sau đó đăng nhập
+     được cả bằng email và mật khẩu.
+   - Mục **Đăng nhập bằng Google** cho biết tài khoản đã liên kết Google chưa.
+     Muốn liên kết: đăng xuất, bấm **Tiếp tục với Google** ở trang đăng nhập bằng
+     tài khoản Google cùng email rồi nhập mật khẩu một lần. **Huỷ liên kết
+     Google** chỉ làm được khi tài khoản đã có mật khẩu.
+   - Trên app: tab **Tài khoản** có dòng **Đăng nhập bằng Google** (Đã liên kết
+     / Chưa liên kết) và **Đổi mật khẩu** hoặc **Đặt mật khẩu**.
 2. Xoá tài khoản: cuối trang **Thông tin cá nhân** bấm **Xoá tài khoản**, nhập
-   mật khẩu, chọn lý do và xác nhận.
+   mật khẩu, chọn lý do và xác nhận. Tài khoản không có mật khẩu (tạo bằng
+   Google) thì bấm **Gửi mã** và nhập mã 6 số gửi qua email thay cho mật khẩu.
 - Chỉ xoá được khi ví đã về 0 (rút hết tiền trước), không còn lệnh rút đang xử
   lý và không còn lịch hẹn chưa kết thúc.
 - Tài khoản bị khoá ngay và xoá vĩnh viễn sau {deletion_grace}; trong thời gian đó chỉ
