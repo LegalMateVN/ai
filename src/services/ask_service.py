@@ -1,5 +1,6 @@
 import queue
 import random
+import re
 import threading
 import time
 import uuid
@@ -45,6 +46,7 @@ from src.services.generation_service import (
     ClarifyDecision,
     ClarifyMode,
     GenerationService,
+    ThoughtSummary,
 )
 from src.services.intent_guard_service import IntentGuardService
 from src.services.language_detection import detect_language_offline
@@ -162,6 +164,12 @@ CONTEXT_DEPENDENT_WORDS = [
 _CLARIFY_DECISIONS = ThreadPoolExecutor(
     max_workers=16, thread_name_prefix="clarify-decision"
 )
+# Translating thought-summary headings for the stream's status line (see
+# ThoughtStatuses): off the answer's path, so a slow translation never
+# holds back the answer's text.
+_THOUGHT_TRANSLATIONS = ThreadPoolExecutor(
+    max_workers=16, thread_name_prefix="thought-status"
+)
 
 
 def _article_key(source: dict) -> tuple:
@@ -181,6 +189,87 @@ def _citation_label(citation: Citation) -> str:
     (_build_web_reference). state["citations"] only ever holds Citation."""
     return citation.text
 
+
+
+# Fixed progress lines for /ask/stream's "status" events, in the asker's
+# language (known once intent_guard ran): Vietnamese, else English.
+STATUS_TEXTS = {
+    "lawyers": ("Đang tìm luật sư...", "Looking for lawyers..."),
+    "platform_data": ("Đang xem số liệu nền tảng...", "Checking platform figures..."),
+    "my_data": ("Đang xem dữ liệu của bạn...", "Checking your data..."),
+    "retrieve": ("Đang tra cứu văn bản pháp luật...", "Searching legal documents..."),
+    "analyze": ("Đang phân tích tài liệu...", "Analyzing the documents..."),
+    "web": ("Đang tìm kiếm trên web...", "Searching the web..."),
+}
+
+
+def status_text(key: str, language: str | None) -> str:
+    vi, en = STATUS_TEXTS[key]
+    return vi if (language or "Vietnamese") == "Vietnamese" else en
+
+
+def thought_heading(thought: str, max_chars: int = 90) -> str:
+    """The one line of a thought summary shown next to the spinner: its
+    bold heading ("**Xem Điều 134**\n\n..."), else its first line, cut to
+    max_chars."""
+    text = thought.strip()
+    match = re.match(r"\*\*(.+?)\*\*", text)
+    line = match.group(1) if match else text.split("\n", 1)[0]
+    line = line.strip().strip("*").strip()
+    if len(line) > max_chars:
+        line = line[: max_chars - 1].rstrip() + "…"
+    return line
+
+
+class ThoughtStatuses:
+    """Turns the answer model's thought summaries into status lines in the
+    answer's language without ever waiting on a translation: one runs at a
+    time on _THOUGHT_TRANSLATIONS, and while it runs only the newest
+    heading waits for the next turn (older ones are stale by then). A
+    finished translation is handed out the next time the stream yields
+    anything. English needs no translation."""
+
+    def __init__(self, generator, language: str):
+        self.generator = generator
+        self.language = language
+        self.running: Future | None = None
+        self.waiting: str | None = None
+        self.stopped = False
+
+    def add(self, thought: str) -> None:
+        heading = thought_heading(thought)
+        if not heading or self.stopped:
+            return
+        if self.language == "English":
+            self.waiting = heading
+        elif self.running is None:
+            self.running = _THOUGHT_TRANSLATIONS.submit(
+                self.generator.translate_status, heading, self.language
+            )
+        else:
+            self.waiting = heading
+
+    def ready(self) -> str | None:
+        if self.stopped:
+            return None
+        if self.language == "English":
+            heading, self.waiting = self.waiting, None
+            return heading
+        if self.running is None or not self.running.done():
+            return None
+        try:
+            translated = self.running.result()
+        except Exception:
+            translated = None
+        self.running = None
+        if self.waiting is not None:
+            heading, self.waiting = self.waiting, None
+            self.add(heading)
+        return translated
+
+    def stop(self) -> None:
+        self.stopped = True
+        self.waiting = None
 
 class RAGState(TypedDict, total=False):
     # Internal id used to tie together metrics rows (see
@@ -211,6 +300,9 @@ class RAGState(TypedDict, total=False):
     # Answer style — a FIXED enum (see
     # GenerationService.STYLE_PROMPT_FRAGMENTS), NOT free text.
     style_key: str | None
+    # Gemini's own thinking level for the answer call (minimal/low/medium/
+    # high), from the ThinkingLevel row; None = automatic thinking.
+    thinking_level: str | None
     # File/image attachments for the CURRENT question, bytes already
     # downloaded from Minio and text already extracted (see
     # AttachmentService.resolve). Used directly by _generate_node (the
@@ -353,6 +445,7 @@ class AskService:
         history_summary: str | None = None,
         persona: Persona = Persona.CLIENT,
         data_token: str | None = None,
+        thinking_level: str | None = None,
     ) -> AskResponse:
         request_id = uuid.uuid4().hex
         history_text = self._format_history(history, history_summary)
@@ -378,6 +471,7 @@ class AskService:
             "practice_areas": practice_areas or [],
             "persona": persona.value,
             "data_token": data_token,
+            "thinking_level": thinking_level,
             # Resolve ONCE here (download bytes from Minio + parse), not as
             # a separate node in the graph — it only ever runs once per
             # request, so there's no need for an extra node/edge just for
@@ -415,6 +509,7 @@ class AskService:
         history_summary: str | None = None,
         persona: Persona = Persona.CLIENT,
         data_token: str | None = None,
+        thinking_level: str | None = None,
     ) -> Iterator[dict]:
         """Streaming variant of ask() — see _ask_stream_events for the
         events. Adds this turn's request_id to the "done" event, whichever
@@ -434,6 +529,7 @@ class AskService:
             history_summary,
             persona,
             data_token,
+            thinking_level,
         ):
             if event.get("type") == "done":
                 event = {**event, "request_id": request_id}
@@ -452,6 +548,7 @@ class AskService:
         history_summary: str | None = None,
         persona: Persona = Persona.CLIENT,
         data_token: str | None = None,
+        thinking_level: str | None = None,
     ) -> Iterator[dict]:
         """Streaming variant of ask(): reuses the exact same graph node
         methods (instead of going through StateGraph.invoke, which blocks
@@ -497,6 +594,7 @@ class AskService:
             "practice_areas": practice_areas or [],
             "persona": persona.value,
             "data_token": data_token,
+            "thinking_level": thinking_level,
         }
 
         # Merged with attachments carried over from earlier turns in this
@@ -530,13 +628,16 @@ class AskService:
             if intent_route == "luat_su":
                 # The tool round trips take a few seconds before any text
                 # exists — same placeholder idea as reading attachments.
-                yield {"type": "status", "text": "Đang tìm luật sư..."}
+                yield {"type": "status", "text": status_text("lawyers", state.get("language"))}
             if intent_route == "du_lieu_cua_toi":
                 yield {
                     "type": "status",
-                    "text": "Đang xem số liệu nền tảng..."
-                    if state.get("persona") == Persona.ADMIN.value
-                    else "Đang xem dữ liệu của bạn...",
+                    "text": status_text(
+                        "platform_data"
+                        if state.get("persona") == Persona.ADMIN.value
+                        else "my_data",
+                        state.get("language"),
+                    ),
                 }
             plan = self._composed_reply_plan(state, intent_route)
             if plan is not None:
@@ -638,6 +739,7 @@ class AskService:
                 }
             return
 
+        yield {"type": "status", "text": status_text("retrieve", state.get("language"))}
         state.update(self._retrieve_node(state))
         retrieval_route = self._route_retrieval(state)
 
@@ -667,6 +769,7 @@ class AskService:
             self._log_node(node_name)
             language = state.get("language", "Vietnamese")
             stream_started = time.perf_counter()
+            yield {"type": "status", "text": status_text("analyze", language)}
 
             full_answer = ""  # the ORIGINAL text the model wrote, markers
             # "[[n]]" included as-is — used to filter citations at the end.
@@ -703,11 +806,22 @@ class AskService:
                     state.get("attachments"),
                     web=web,
                     clarify_mode=self._clarify_mode(state),
+                    thinking_level=state.get("thinking_level"),
                 ),
                 decision,
                 clarify_outcome,
             )
+            thought_statuses = ThoughtStatuses(self.generator, language)
             for text_chunk in answer_stream:
+                if isinstance(text_chunk, ThoughtSummary):
+                    thought_statuses.add(text_chunk)
+                    status = thought_statuses.ready()
+                    if status:
+                        yield {"type": "status", "text": status}
+                    continue
+                # The answer has started: its text replaces the status
+                # line, so translations still on the way are dropped.
+                thought_statuses.stop()
                 if "first_chunk_ms" not in metrics:
                     # Time from the call to the first text shown: almost
                     # all of it is the model thinking (the clarify decision
@@ -862,7 +976,7 @@ class AskService:
         "no data" reply when the web has nothing either.
         """
         if self.web_search.enabled:
-            yield {"type": "status", "text": "Đang tìm kiếm trên web..."}
+            yield {"type": "status", "text": status_text("web", state.get("language"))}
         state.update(self._web_search_node(state))
         if self._route_web_search(state) == "co_ket_qua":
             yield from self._stream_generate(state, web=True)
@@ -1200,6 +1314,7 @@ class AskService:
                 state.get("attachments"),
                 web=web,
                 clarify_mode=self._clarify_mode(state),
+                thinking_level=state.get("thinking_level"),
             )
             metrics.update(self._generation_metrics())
             usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
@@ -2246,7 +2361,11 @@ class AskService:
                     kind, value = events.get(timeout=max(remaining, 0))
                 except queue.Empty:
                     break  # out of time: answer without a decision
-                if kind == "chunk":
+                if kind == "chunk" and isinstance(value, ThoughtSummary):
+                    # Never part of the answer, so never held: shown while
+                    # the decision is still being made.
+                    yield value
+                elif kind == "chunk":
                     if not held:
                         outcome["answer_first_chunk_ms"] = round(
                             (time.monotonic() - started) * 1000

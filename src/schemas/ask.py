@@ -1,4 +1,5 @@
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -254,6 +255,11 @@ class AskRequest(BaseModel):
     # StaffAssistantService reads the asker's data. Never the user's login
     # token. None for a client.
     data_token: str | None = Field(default=None, repr=False)
+    # Gemini's own thinking level for the answer call — the chosen
+    # ThinkingLevel row's geminiThinkingLevel on the backend. None (an
+    # older caller, or the row leaves it empty) = automatic thinking
+    # (thinking_budget=-1), the behaviour before this field existed.
+    thinking_level: Literal["minimal", "low", "medium", "high"] | None = None
 
 
 class BookingDraft(BaseModel):
