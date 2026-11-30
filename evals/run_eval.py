@@ -263,18 +263,20 @@ def main() -> None:
     global EVAL_THINKING_LEVEL, EVAL_TARGET_WORDS, EVAL_MAX_OUTPUT_TOKENS
     parser = argparse.ArgumentParser()
     parser.add_argument("--local", action="store_true", help="run without LangSmith")
-    parser.add_argument("--workers", type=int, default=1, help="--local: cases run at once")
+    parser.add_argument(
+        "--workers", type=int, default=1, help="--local: cases run at once"
+    )
     parser.add_argument("--out", help="--local: write one JSON line per case here")
-    parser.add_argument("--only", help="--local: only the questions in this file (one per line)")
+    parser.add_argument(
+        "--only", help="--local: only the questions in this file (one per line)"
+    )
     parser.add_argument(
         "--thinking-level",
         choices=["minimal", "low", "medium", "high"],
         help="Gemini thinking_level for the answer (default: automatic)",
     )
     parser.add_argument("--target-words", type=int, default=EVAL_TARGET_WORDS)
-    parser.add_argument(
-        "--max-output-tokens", type=int, default=EVAL_MAX_OUTPUT_TOKENS
-    )
+    parser.add_argument("--max-output-tokens", type=int, default=EVAL_MAX_OUTPUT_TOKENS)
     args = parser.parse_args()
     EVAL_THINKING_LEVEL = args.thinking_level
     EVAL_TARGET_WORDS = args.target_words
