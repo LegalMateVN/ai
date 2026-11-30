@@ -112,6 +112,11 @@ class Settings(BaseSettings):
     # it says answer — a clarified turn spends no answer tokens, an
     # answered one waits for the decision first.
     clarify_decision_mode: Literal["parallel", "before"] = "parallel"
+    # /ask/stream: ask the answer model for its thought summaries
+    # (include_thoughts) and send each one's heading as a "status" event,
+    # so the 10-40 s the model thinks shows what it is working on next to
+    # the spinner instead of a bare spinner. Doesn't change the answer.
+    stream_thought_summaries: bool = True
     # How long the turn waits for the decision (from when it starts); past
     # it the turn answers without one.
     clarify_decision_timeout_seconds: float = 30.0
