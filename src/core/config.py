@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -78,7 +79,61 @@ class Settings(BaseSettings):
     # via IntentGuardService's model parameter if ever needed later.
     intent_guard_model: str = "gemini-3.5-flash-lite"
     generation_temperature: float = 0.3
-    chat_history_max_turns: int = 5
+    # Conversation memory (see src/services/chat_history.py): the backend
+    # sends a rolling summary of the older turns (AskRequest.history_summary)
+    # plus the recent turns verbatim. The prompt keeps the last
+    # chat_history_window_pairs question/answer pairs word for word. The
+    # summary is updated in batches of 2 pairs, so the backend may also
+    # send up to chat_history_pending_pairs more pairs that left the window
+    # but are not in the summary yet — those are kept too, so no turn falls
+    # between the summary and the window.
+    chat_history_window_pairs: int = 3
+    # Ask a clarifying question (status "clarify") when a missing
+    # fact would change the legal conclusion. Never twice in a row. False =
+    # always answer straight away.
+    clarify_enabled: bool = True
+    # The clarify decision (GenerationService.decide_clarify) is its own
+    # call, returning JSON. Model: empty = intent_guard_model (the fast
+    # lite model), "answer" = the turn's answer model (what it used before
+    # ai-upgrade-plan.md F4), or any model name. Measured on Vertex (F4):
+    # the lite model with no thinking catches more ambiguous questions than
+    # the answer model thinking automatically, in ~1 s instead of ~8 s.
+    clarify_decision_model: str = ""
+    # 0 = no thinking; -1 = automatic. Thinking counts against the token
+    # cap below; a truncated reply just means "answer now". Automatic was
+    # picked in LegalMateVN/ai#36: with the multi-fact prompt, no thinking
+    # ignored the common-sense value rule (asked a motorbike's price) and
+    # once wrote Vietnamese without diacritics; ~6 s instead of ~1.5 s.
+    clarify_decision_thinking_budget: int = -1
+    clarify_decision_max_output_tokens: int = 16384
+    # "parallel": the answer call starts alongside the decision and its
+    # opening is held back until the decision is known (an "ask" drops it).
+    # "before": the decision runs first and the answer call starts only if
+    # it says answer — a clarified turn spends no answer tokens, an
+    # answered one waits for the decision first.
+    clarify_decision_mode: Literal["parallel", "before"] = "parallel"
+    # /ask/stream: ask the answer model for its thought summaries
+    # (include_thoughts) and send each one's heading as a "status" event,
+    # so the 10-40 s the model thinks shows what it is working on next to
+    # the spinner instead of a bare spinner. Doesn't change the answer.
+    stream_thought_summaries: bool = True
+    # How long the turn waits for the decision (from when it starts); past
+    # it the turn answers without one.
+    clarify_decision_timeout_seconds: float = 30.0
+    chat_history_pending_pairs: int = 1
+    # intent_guard runs on every question, so it only gets the summary and
+    # the last few pairs, each answer cut short.
+    intent_guard_history_pairs: int = 2
+    intent_guard_history_answer_chars: int = 600
+    # /summarize-history: the rolling summary's target length (the prompt
+    # asks for at most this many words) and its token cap. Vietnamese runs
+    # about 1.6 tokens a word on Gemini (measured: 274 words = 442 tokens)
+    # and the model overshoots the word target by 10-20%, so 500 words is
+    # ~1k tokens, plus up to 256 of thinking (intent_guard_thinking_budget)
+    # — 2048 leaves room so a long summary is never cut mid-sentence. At
+    # 500 words the summary adds ~1k tokens to each answer prompt (7-9k).
+    history_summary_max_words: int = 500
+    history_summary_max_output_tokens: int = 2048
 
     # max_output_tokens cap for the SECONDARY LLM nodes (not the main
     # answer-generation node — that one uses ThinkingLevel.maxOutputTokens,
@@ -115,7 +170,25 @@ class Settings(BaseSettings):
     # the same cap as generate_answer's default instead of the short limit
     # used by other nodes.
     reformat_max_output_tokens: int = 2048
-    translate_fixed_answer_max_output_tokens: int = 512
+    # Model + sampling for the GENERATED replies that replaced the old
+    # fixed fallback sentences (unsafe / out of scope / greeting / prompt
+    # injection / no data — see GenerationService.compose_response_stream).
+    # Empty model = reuse intent_guard_model (a fast "lite" model: these
+    # replies are short and need no retrieval). A higher temperature than
+    # the legal answers so a repeated question doesn't get a word-for-word
+    # repeat of the last reply.
+    response_composer_model: str = ""
+    response_composer_temperature: float = 0.8
+    response_composer_max_output_tokens: int = 1024
+    # The lite model rejects thinking_budget=0 (400 INVALID_ARGUMENT), so
+    # use the same small budget as intent_guard — well under the output
+    # cap above, so hidden thinking can't eat the visible reply.
+    response_composer_thinking_budget: int = 256
+    # How many recent history messages (and how many characters of each)
+    # the composer sees — enough to notice "I already said this" without
+    # paying for whole legal answers.
+    response_composer_history_messages: int = 4
+    response_composer_history_chars: int = 400
     # A "summarize this whole conversation" request needs to recap
     # potentially many different topics at once (unlike a normal reformat,
     # which just re-presents ONE existing answer), so it gets a bigger cap
@@ -123,16 +196,74 @@ class Settings(BaseSettings):
     # AskService._build_full_history_reference) — full_history_summary_max_turns
     # is a hard ceiling on how many turns get fed in even when NestJS sends
     # more, protecting prompt size/cost for a pathologically long session
-    # (chat_history_max_turns above is unrelated — that one still governs
-    # ordinary per-question context, not this feature).
+    # (chat_history_window_pairs above is unrelated — that one still governs
+    # ordinary per-question context, not this feature). When the backend
+    # sends a rolling summary, the recap reads it first, then these turns.
     summarize_conversation_max_output_tokens: int = 4096
     full_history_summary_max_turns: int = 40
+
+    # Web search (Tavily) when the legal document store has nothing that
+    # answers a LEGAL question — see WebSearchService. Empty key = off.
+    tavily_api_key: str = ""
+    web_search_enabled: bool = True
+    # Searched FIRST and alone; a general search only runs when these give
+    # fewer than web_search_min_results usable results.
+    web_search_official_domains: list[str] = [
+        "vbpl.vn",
+        "chinhphu.vn",
+        "moj.gov.vn",
+        "quochoi.vn",
+        "thuvienphapluat.vn",
+        "luatvietnam.vn",
+    ]
+    web_search_depth: str = "basic"
+    web_search_max_results: int = 5
+    web_search_min_results: int = 2
+    web_search_min_score: float = 0.5
+    web_search_content_chars: int = 1500
+    web_search_timeout_seconds: float = 6.0
+    web_search_cache_ttl_seconds: int = 6 * 3600
 
     retrieval_top_k: int = 5
     retrieval_knn_k: int = 10
     retrieval_num_candidates: int = 50
     retrieval_rrf_k: int = 60
     retrieval_min_rrf_score: float = 0.015
+    # Score multiplier for chunks of a document that is no longer in force
+    # (see document_validity.py) — ranks them below in-force documents
+    # without dropping them (a user can ask about the old law on purpose).
+    # 1.0 turns it off.
+    retrieval_expired_score_factor: float = 0.5
+    # Chunks fetched from hybrid_search when rerank is off, before the
+    # validity down-weighting cuts back to retrieval_top_k — so an expired
+    # document can give its place to an in-force one ranked just below.
+    # With no expired document the top retrieval_top_k is unchanged.
+    retrieval_candidate_pool_size: int = 10
+    # At most this many extra articles from the conditions query
+    # (ConditionsQueryService: a condition about the person, such as the
+    # age of criminal responsibility), added after the
+    # retrieval_top_k main ones; articles already there are skipped.
+    # The query names one condition, so 1: for "tuổi chịu trách nhiệm hình
+    # sự" the 1st hit is Điều 12, the 2nd Điều 52 (aggravating
+    # circumstances, only matching the words). 0 = off.
+    retrieval_conditions_top_k: int = 1
+    # A conditions hit is added only if its vector similarity (ES knn
+    # score, (1 + cosine) / 2) is at least this: the corpus may simply not
+    # have the condition, and its closest article is then off topic. On
+    # the Mac corpus (Penal Code only, gemini embeddings): Điều 12 for the
+    # age queries the lite call writes 0.907-0.918; off topic up to 0.892
+    # ("năng lực hành vi dân sự của người mắc bệnh tâm thần" -> Điều 21,
+    # criminal capacity; "tuổi nghỉ hưu" -> Điều 51, 0.811). 0.90 also
+    # drops Điều 21 for criminal capacity itself (0.896). Retune once the
+    # Civil Code or labour laws are in the corpus, or after a new
+    # embedding model.
+    retrieval_conditions_min_similarity: float = 0.90
+    # The conditions query call (ConditionsQueryService, lite model): no
+    # thinking (Vertex accepts 0 on the lite model), and how long a turn
+    # waits for the whole background search at most before going on
+    # without it — it normally finishes during the intent guard.
+    conditions_query_thinking_budget: int = 0
+    conditions_query_timeout_seconds: float = 4.0
 
     # Disabled by default (opt-in) — turn on with RERANK_ENABLED=true once
     # COHERE_API_KEY is set and quality/latency testing is done.
@@ -159,6 +290,11 @@ class Settings(BaseSettings):
     # (it must answer) — a lookup needs 2-3, a booking 5-6 (search,
     # profile, free times, prepare_booking, then the answer).
     lawyer_assistant_max_tool_rounds: int = 7
+    # Gemini calls allowed for one question of a lawyer about their own data
+    # (StaffAssistantService, fe-be staff-ai-assistant.md), the last one
+    # without tools — most answers need 1-2 reads ("this month against last
+    # month" is one earnings call), a comparison across tools 3-4.
+    staff_assistant_max_tool_rounds: int = 5
 
     # Logs each LangGraph node's real running time to a local JSONL file
     # (contains NO question/answer content) to aggregate real operational

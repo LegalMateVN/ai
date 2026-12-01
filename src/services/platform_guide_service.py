@@ -17,6 +17,12 @@ from src.services.language_detection import detect_language_offline
 
 GUIDE_TEMPLATE = load_prompt("platform_guide/guide.md")
 SYSTEM_PROMPT_TEMPLATE = load_prompt("platform_guide/system.md")
+# Added when a lawyer asks (AskRequest.persona): only their part of the
+# guide, only portal links.
+ASKER_LAWYER_PROMPT = load_prompt("platform_guide/asker_lawyer.md")
+# Added when an admin asks: the admin portal's part, which the client and
+# lawyer guide doesn't have.
+ASKER_ADMIN_PROMPT = load_prompt("platform_guide/asker_admin.md")
 
 # Put in place of every number when fe-be's rules can't be read — the system
 # prompt tells the model not to state a figure there.
@@ -61,6 +67,8 @@ def guide_values(rules: dict[str, Any] | None) -> dict[str, str]:
         "reminder_before",
         "schedule_horizon",
         "join_early",
+        "room_grace",
+        "no_show_cancel",
         "earning_hold",
         "min_withdrawal",
         "daily_withdrawal_limit",
@@ -84,6 +92,17 @@ def guide_values(rules: dict[str, Any] | None) -> dict[str, str]:
         "reminder_before": _minutes(rules["reminderBeforeMinutes"]),
         "schedule_horizon": f"{rules['scheduleHorizonDays']} ngày",
         "join_early": _minutes(rules["joinEarlyMinutes"]),
+        # Newer than the other rules: a backend without it leaves it unsaid.
+        "room_grace": (
+            _minutes(rules["roomGraceMinutes"])
+            if "roomGraceMinutes" in rules
+            else UNKNOWN_VALUE
+        ),
+        "no_show_cancel": (
+            _minutes(rules["noShowCancelMinutes"])
+            if "noShowCancelMinutes" in rules
+            else UNKNOWN_VALUE
+        ),
         "earning_hold": f"{rules['earningHoldHours']} giờ",
         "min_withdrawal": _vnd(rules["minWithdrawalAmount"]),
         "daily_withdrawal_limit": _vnd(rules["dailyWithdrawalLimit"]),
@@ -152,14 +171,20 @@ class PlatformGuideService:
         history_text: str,
         language: str,
         max_output_tokens: int,
+        persona: str = "client",
     ) -> GuideAnswer:
+        system_instruction = SYSTEM_PROMPT_TEMPLATE.format(
+            language=language,
+            unknown=UNKNOWN_VALUE,
+            guide=self._guide(),
+        )
+        if persona == "lawyer":
+            system_instruction += "\n\n" + ASKER_LAWYER_PROMPT
+        elif persona == "admin":
+            system_instruction += "\n\n" + ASKER_ADMIN_PROMPT
         config = types.GenerateContentConfig(
             model_selection_config=self._model_selection_config(),
-            system_instruction=SYSTEM_PROMPT_TEMPLATE.format(
-                language=language,
-                unknown=UNKNOWN_VALUE,
-                guide=self._guide(),
-            ),
+            system_instruction=system_instruction,
             temperature=0.2,
             max_output_tokens=max_output_tokens,
         )

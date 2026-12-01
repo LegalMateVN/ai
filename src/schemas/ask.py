@@ -1,4 +1,5 @@
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -62,6 +63,24 @@ class Citation(BaseModel):
     # (see pdf-citation-viewer.tsx); a normal PDF/DOCX/TXT still gets the
     # precise in-page highlight via text matching, this field is ignored.
     page: int | None = None
+    # Validity of the cited document (see services/document_validity.py),
+    # copied from chunk metadata. None for documents ingested before these
+    # fields existed. validity_status is the status as of the answer
+    # (an expiry date already passed counts as "expired").
+    document_number: str | None = None
+    issued_date: str | None = None
+    effective_date: str | None = None
+    expired_date: str | None = None
+    validity_status: str | None = None
+    replaced_by: str | None = None
+    # "internal" for a chunk of the legal document store, "web" for a web
+    # search result (the store had nothing — see AskService._web_search_node).
+    # A web citation has no document_id; the FE opens `url` instead and
+    # labels it as a web source.
+    source_type: str = "internal"
+    url: str | None = None
+    # Host of `url` without "www." (e.g. "thuvienphapluat.vn").
+    site: str | None = None
 
 
 class ChatTurn(BaseModel):
@@ -82,6 +101,31 @@ class ChatTurn(BaseModel):
     # generation call with no new retrieval, so it has no citations of its
     # own unless we carry these forward. Empty for user turns.
     citations: list[Citation] = []
+    # AskStatus value THIS past assistant answer ended with ("answered",
+    # "unsafe", "out_of_scope"...), resent by NestJS from
+    # ChatMessage.status. Lets AskService count how many times in this
+    # session the user already got the same kind of refusal (see
+    # AskService._count_previous_status) so a repeated question gets a
+    # fuller, different reply. None for user turns and for answers saved
+    # before the backend stored a status.
+    status: str | None = None
+
+
+class Persona(StrEnum):
+    # Who is asking, as the backend knows from the account (never from the
+    # question): a client gets the legal assistant only; a lawyer also gets
+    # tools over their own data (fe-be staff-ai-assistant.md).
+    CLIENT = "client"
+    LAWYER = "lawyer"
+    ADMIN = "admin"
+
+
+class AskLink(BaseModel):
+    # A portal page a staff_data answer points to ("Xem chi tiết"), as a
+    # path of fe-be's web portal (e.g. "/lawyer/earnings"); the backend
+    # only keeps portal paths, the app maps them to its screens.
+    label: str
+    href: str
 
 
 class PracticeAreaOption(BaseModel):
@@ -106,6 +150,11 @@ class AskIntent(StrEnum):
     # become a lawyer...) — answered by PlatformGuideService from the
     # hand-written guide, not the legal corpus.
     GUIDE = "GUIDE"
+    # A lawyer (later an admin) asking about their own data on the platform
+    # — schedule, clients, earnings... (fe-be staff-ai-assistant.md). Only
+    # offered to the guard when AskRequest.persona isn't "client"; answered
+    # by StaffAssistantService from the backend's /assistant-data routes.
+    MY_DATA = "MY_DATA"
     UNSAFE = "UNSAFE"
     OUT_OF_SCOPE = "OUT_OF_SCOPE"
     PROMPT_INJECTION = "PROMPT_INJECTION"
@@ -118,12 +167,20 @@ class AskIntent(StrEnum):
 
 class AskStatus(StrEnum):
     ANSWERED = "answered"
+    # The model asked back (one or more questions) instead of answering, because
+    # a missing fact would change the legal conclusion (see
+    # GenerationService ClarifyMode). The next turn is the user's reply and
+    # must be answered — never two clarifications in a row.
+    CLARIFY = "clarify"
     NO_CONTEXT = "no_context"
     # Answered by LawyerAssistantService from live lawyer data (see
     # AskIntent.LAWYER) — AskResponse.lawyers lists the lawyers it named.
     LAWYER_INFO = "lawyer_info"
     # Answered by PlatformGuideService (see AskIntent.GUIDE).
     GUIDE = "guide"
+    # Answered by StaffAssistantService from the asker's own data (see
+    # AskIntent.MY_DATA) — AskResponse.links lists the pages it points to.
+    STAFF_DATA = "staff_data"
     UNSAFE = "unsafe"
     OUT_OF_SCOPE = "out_of_scope"
     PROMPT_INJECTION = "prompt_injection"
@@ -134,6 +191,13 @@ class AskStatus(StrEnum):
 class AskRequest(BaseModel):
     question: str
     history: list[ChatTurn] = []
+    # Rolling summary of the turns of this session that are no longer in
+    # `history` — kept by the backend per chat session and updated in the
+    # background through /summarize-history. Put before the recent turns
+    # in every prompt that reads the conversation (see
+    # src/services/chat_history.py). None for a new session or an older
+    # caller: the recent turns are then the only memory.
+    history_summary: str | None = None
     # Target word count for the answer — set from the admin-chosen length
     # preset (ThinkingLevel.targetWords on the backend), used to build the
     # length-guidance sentence (see
@@ -183,6 +247,19 @@ class AskRequest(BaseModel):
     # PracticeAreaOption). Empty = no tagging, practice_area always comes
     # back None (an older caller that doesn't send this field).
     practice_areas: list[PracticeAreaOption] = []
+    # See Persona. "client" (the default) is also what an older caller that
+    # doesn't send it gets.
+    persona: Persona = Persona.CLIENT
+    # Signed by the backend for this account and this question, good for 5
+    # minutes and only on its /assistant-data routes — how
+    # StaffAssistantService reads the asker's data. Never the user's login
+    # token. None for a client.
+    data_token: str | None = Field(default=None, repr=False)
+    # Gemini's own thinking level for the answer call — the chosen
+    # ThinkingLevel row's geminiThinkingLevel on the backend. None (an
+    # older caller, or the row leaves it empty) = automatic thinking
+    # (thinking_budget=-1), the behaviour before this field existed.
+    thinking_level: Literal["minimal", "low", "medium", "high"] | None = None
 
 
 class BookingDraft(BaseModel):
@@ -225,3 +302,9 @@ class AskResponse(BaseModel):
     # The booking a lawyer_info answer pre-filled, if the user asked to book
     # — see BookingDraft. None for every other answer.
     booking: BookingDraft | None = None
+    # Pages a staff_data answer points to, see AskLink. Empty otherwise.
+    links: list[AskLink] = []
+    # This turn's id — the key of its node_metrics.jsonl rows and log
+    # lines. The backend stores it with the answer so a 👍/👎 can be traced
+    # back to the turn. The stream sends it in the "done" event.
+    request_id: str | None = None

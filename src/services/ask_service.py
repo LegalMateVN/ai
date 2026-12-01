@@ -1,7 +1,10 @@
+import queue
+import random
 import re
 import threading
 import time
 import uuid
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import Iterator, TypedDict
 
@@ -12,6 +15,7 @@ from src.core.gemini_provider import GeminiProvider
 from src.prompts import load_prompt, load_prompt_dir
 from src.schemas.ask import (
     AskIntent,
+    AskLink,
     AskResponse,
     AskStatus,
     AttachmentInput,
@@ -19,26 +23,54 @@ from src.schemas.ask import (
     ChatRole,
     ChatTurn,
     Citation,
+    Persona,
     PracticeAreaOption,
 )
 from src.schemas.token_usage import TokenUsage
 from src.services.attachment_service import AttachmentService, ResolvedAttachment
+from src.services.chat_history import (
+    CITATION_MARKER_RE,
+    SUMMARY_HEADER,
+    build_history_text,
+    format_turns,
+    recent_pairs,
+)
 from src.services.citation_formatter import CitationFormatter
+from src.services.conditions_query_service import ConditionsQueryService
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
 from src.services.embedding_service import EmbeddingService
 from src.services.generation_service import (
     FALLBACK_ANSWER,
     GENERATION_ERROR_ANSWER_TRANSLATIONS,
     NO_CONTEXT_MARKER,
+    ClarifyDecision,
+    ClarifyMode,
     GenerationService,
+    ThoughtSummary,
 )
 from src.services.intent_guard_service import IntentGuardService
 from src.services.language_detection import detect_language_offline
-from src.services.lawyer_assistant_service import LawyerAssistantService
+from src.services.lawyer_assistant_service import AskingLawyer, LawyerAssistantService
 from src.services.platform_guide_service import PlatformGuideService
+from src.services.staff_assistant_service import StaffAssistantService
+from src.services.staff_data_client import StaffDataClient
 from src.services.node_metrics_service import NodeMetricsRecorder
 from src.services.reranker_service import RerankerService
+from src.services.document_validity import (
+    VALIDITY_METADATA_KEYS,
+    apply_validity_weights,
+    effective_status,
+    today_in_vietnam,
+    validity_lines,
+)
+from src.services.search_query import pick_search_query
+from src.services.web_search_service import WebResult, WebSearchService
 
+# The fixed sentences below are no longer what the user normally sees:
+# each of these turns now gets a GENERATED reply (see
+# GenerationService.compose_response_stream / AskService._compose_stream).
+# They stay as the reply's fallback when Gemini fails before writing
+# anything.
 UNSAFE_ANSWER = load_prompt("messages/unsafe_answer.md")
 
 OUT_OF_SCOPE_ANSWER = load_prompt("messages/out_of_scope_answer.md")
@@ -54,17 +86,33 @@ GREETING_ANSWER = load_prompt("messages/greeting_answer.md")
 # still not defaulting to English for every non-Vietnamese language (this
 # system serves multiple languages, see GUARD_PROMPT_TEMPLATE). Key is the
 # language code langdetect returns (ISO 639-1); any language not in this map
-# falls back to SECURITY_ANSWER_EN.
-SECURITY_ANSWER_TRANSLATIONS: dict[str, str] = load_prompt_dir(
-    "messages/security_answer_translations"
-)
-SECURITY_ANSWER = SECURITY_ANSWER_TRANSLATIONS["vi"]
-SECURITY_ANSWER_EN = SECURITY_ANSWER_TRANSLATIONS["en"]
+# falls back to the English variants.
+#
+# A language file may hold several variants separated by a "---" line; the
+# keyword-blocked branch picks one at random so a repeated attempt doesn't
+# get the exact same sentence (it still never calls an LLM).
+def _load_variants(relative_dir: str) -> dict[str, list[str]]:
+    return {
+        lang: [part.strip() for part in text.split("\n---\n") if part.strip()]
+        for lang, text in load_prompt_dir(relative_dir).items()
+    }
+
+
+SECURITY_ANSWER_VARIANTS = _load_variants("messages/security_answer_translations")
+SECURITY_ANSWER = SECURITY_ANSWER_VARIANTS["vi"][0]
+# The same pre-written replies for staff (fe-be staff-ai-assistant.md): a
+# lawyer or an admin isn't called "bạn" nor sent off to find a lawyer, and
+# is told what the assistant does for them. Vietnamese and English only;
+# any other language gets the English ones.
+STAFF_SECURITY_ANSWER_VARIANTS: dict[str, dict[str, list[str]]] = {
+    Persona.LAWYER.value: _load_variants("messages/security_answer_lawyer"),
+    Persona.ADMIN.value: _load_variants("messages/security_answer_admin"),
+}
 
 # Happens exactly when Gemini errors/runs out of quota (guard fails closed),
 # so we can't call Gemini again to translate this message (it would just
 # fail again) — same static-translation + local langdetect mechanism as
-# SECURITY_ANSWER_TRANSLATIONS above (see
+# SECURITY_ANSWER_VARIANTS above (see
 # _service_unavailable_fallback_node); no longer defaults to English for
 # people asking in another language.
 SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS: dict[str, str] = load_prompt_dir(
@@ -75,19 +123,152 @@ SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS: dict[str, str] = load_prompt_dir(
 # as the fallback value when the language can't be guessed.
 SERVICE_UNAVAILABLE_ANSWER = SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS["en"]
 
+# AskStatus each generated reply kind ends with — also what
+# _count_previous_status looks for in the history to know how many times
+# the user already got this kind of reply.
+# How much of each earlier user message a reformat sees, see
+# AskService._reformat_request.
+REFORMAT_EARLIER_REQUEST_CHARS = 200
+
+COMPOSED_REPLY_STATUS: dict[str, str] = {
+    "unsafe": AskStatus.UNSAFE.value,
+    "out_of_scope": AskStatus.OUT_OF_SCOPE.value,
+    "greeting": AskStatus.OUT_OF_SCOPE.value,
+    "security": AskStatus.PROMPT_INJECTION.value,
+    "no_context": AskStatus.NO_CONTEXT.value,
+}
+
+# Words that usually mean a question leans on an earlier turn. Only a cheap
+# guess for _maybe_start_speculative_embed (skip embedding the raw question
+# early when it will probably be rewritten) — whether the search query
+# really needs the conversation's context is decided by intent_guard (see
+# _resolve_retrieval_query).
 CONTEXT_DEPENDENT_WORDS = [
     "nó", "điều đó", "vậy còn", "bao nhiêu", "mức phạt này",
     "trường hợp này", "khi đó", "thì sao", "như thế nào",
 ]
 
-# Matches the "[[n]]" marker the model inlines right after a
-# sentence/clause that uses DOCUMENT n (see rule #3 in
-# GENERATION_SYSTEM_PROMPT). This marker IS shown to the user verbatim
-# (unlike the old "Source:" text, it is not stripped from the answer) — the
-# FE replaces it with a small clickable number that opens the matching
-# document (see Citation.index in schemas/ask.py for how n maps to the
-# right citation).
-CITATION_MARKER_RE = re.compile(r"\[\[(\d+)\]\]")
+# CITATION_MARKER_RE (imported from chat_history) matches the "[[n]]"
+# marker the model inlines right after a sentence/clause that uses
+# DOCUMENT n (see rule #3 in GENERATION_SYSTEM_PROMPT). This marker IS
+# shown to the user verbatim (unlike the old "Source:" text, it is not
+# stripped from the answer) — the FE replaces it with a small clickable
+# number that opens the matching document (see Citation.index in
+# schemas/ask.py for how n maps to the right citation). It is only removed
+# from PAST turns before they go back into a prompt.
+
+
+# Runs GenerationService.decide_clarify alongside the answer call (see
+# AskService._start_clarify_decision). Shared by every request: each
+# decision is one short Gemini call.
+_CLARIFY_DECISIONS = ThreadPoolExecutor(
+    max_workers=16, thread_name_prefix="clarify-decision"
+)
+# Translating thought-summary headings for the stream's status line (see
+# ThoughtStatuses): off the answer's path, so a slow translation never
+# holds back the answer's text.
+_THOUGHT_TRANSLATIONS = ThreadPoolExecutor(
+    max_workers=16, thread_name_prefix="thought-status"
+)
+
+
+def _article_key(source: dict) -> tuple:
+    """Which article a search hit belongs to (a clause- or point-level
+    chunk counts as its article): (document, article) when the metadata
+    has them, else the chunk itself."""
+    metadata = source.get("metadata") or {}
+    article = metadata.get("parent_id") or metadata.get("article")
+    if article:
+        return (metadata.get("document_id"), str(article))
+    return ("chunk", source.get("chunk_id") or source.get("content", "")[:200])
+
+
+def _citation_label(citation: Citation) -> str:
+    """A source's label for the clarify decision's log: Citation.text,
+    the document and article (_build_reference) or the web page and site
+    (_build_web_reference). state["citations"] only ever holds Citation."""
+    return citation.text
+
+
+# Fixed progress lines for /ask/stream's "status" events, in the asker's
+# language (known once intent_guard ran): Vietnamese, else English.
+STATUS_TEXTS = {
+    "lawyers": ("Đang tìm luật sư...", "Looking for lawyers..."),
+    "platform_data": ("Đang xem số liệu nền tảng...", "Checking platform figures..."),
+    "my_data": ("Đang xem dữ liệu của bạn...", "Checking your data..."),
+    "retrieve": ("Đang tra cứu văn bản pháp luật...", "Searching legal documents..."),
+    "analyze": ("Đang phân tích tài liệu...", "Analyzing the documents..."),
+    "web": ("Đang tìm kiếm trên web...", "Searching the web..."),
+}
+
+
+def status_text(key: str, language: str | None) -> str:
+    vi, en = STATUS_TEXTS[key]
+    return vi if (language or "Vietnamese") == "Vietnamese" else en
+
+
+def thought_heading(thought: str, max_chars: int = 90) -> str:
+    """The one line of a thought summary shown next to the spinner: its
+    bold heading ("**Xem Điều 134**\n\n..."), else its first line, cut to
+    max_chars."""
+    text = thought.strip()
+    match = re.match(r"\*\*(.+?)\*\*", text)
+    line = match.group(1) if match else text.split("\n", 1)[0]
+    line = line.strip().strip("*").strip()
+    if len(line) > max_chars:
+        line = line[: max_chars - 1].rstrip() + "…"
+    return line
+
+
+class ThoughtStatuses:
+    """Turns the answer model's thought summaries into status lines in the
+    answer's language without ever waiting on a translation: one runs at a
+    time on _THOUGHT_TRANSLATIONS, and while it runs only the newest
+    heading waits for the next turn (older ones are stale by then). A
+    finished translation is handed out the next time the stream yields
+    anything. English needs no translation."""
+
+    def __init__(self, generator, language: str):
+        self.generator = generator
+        self.language = language
+        self.running: Future | None = None
+        self.waiting: str | None = None
+        self.stopped = False
+
+    def add(self, thought: str) -> None:
+        heading = thought_heading(thought)
+        if not heading or self.stopped:
+            return
+        if self.language == "English":
+            self.waiting = heading
+        elif self.running is None:
+            self.running = _THOUGHT_TRANSLATIONS.submit(
+                self.generator.translate_status, heading, self.language
+            )
+        else:
+            self.waiting = heading
+
+    def ready(self) -> str | None:
+        if self.stopped:
+            return None
+        if self.language == "English":
+            heading, self.waiting = self.waiting, None
+            return heading
+        if self.running is None or not self.running.done():
+            return None
+        try:
+            translated = self.running.result()
+        except Exception:
+            translated = None
+        self.running = None
+        if self.waiting is not None:
+            heading, self.waiting = self.waiting, None
+            self.add(heading)
+        return translated
+
+    def stop(self) -> None:
+        self.stopped = True
+        self.waiting = None
 
 
 class RAGState(TypedDict, total=False):
@@ -97,7 +278,14 @@ class RAGState(TypedDict, total=False):
     request_id: str
     question: str
     history: list[ChatTurn]
+    # Rolling summary of the older turns sent by the backend (see
+    # AskRequest.history_summary) — None when there is none yet.
+    history_summary: str | None
+    # Summary + recent pairs, as most prompts see the conversation (see
+    # AskService._format_history).
     history_text: str
+    # The smaller view intent_guard gets (see _format_guard_history).
+    guard_history_text: str
     # Target word count for the answer (set from the admin-chosen length
     # preset — see ThinkingLevel.targetWords on the backend) plus the SAFE
     # TOTAL token ceiling for one Gemini turn in _generate_node
@@ -112,6 +300,9 @@ class RAGState(TypedDict, total=False):
     # Answer style — a FIXED enum (see
     # GenerationService.STYLE_PROMPT_FRAGMENTS), NOT free text.
     style_key: str | None
+    # Gemini's own thinking level for the answer call (minimal/low/medium/
+    # high), from the ThinkingLevel row; None = automatic thinking.
+    thinking_level: str | None
     # File/image attachments for the CURRENT question, bytes already
     # downloaded from Minio and text already extracted (see
     # AttachmentService.resolve). Used directly by _generate_node (the
@@ -128,6 +319,9 @@ class RAGState(TypedDict, total=False):
     # IntentClassification.is_full_history_summary and
     # AskService._build_full_history_reference.
     is_full_history_summary: bool
+    # Which earlier answer a single-answer reformat re-presents — see
+    # IntentClassification.reformat_answer and _reformat_source_turn.
+    reformat_answer: int
     # True when intent_status=OUT_OF_SCOPE and the question is just a
     # greeting/small talk — see IntentClassification.is_greeting and
     # AskService._out_of_scope_fallback_node.
@@ -155,7 +349,20 @@ class RAGState(TypedDict, total=False):
     # pre-filled — see LawyerAnswer.lawyers / LawyerAnswer.booking.
     lawyers: list[str]
     booking: BookingDraft | None
+    # See IntentClassification.wants_web_search / web_query_vi.
+    wants_web_search: bool
+    web_query_vi: str
+    # Who asks and, for a lawyer, the data token their own data is read
+    # with (AskRequest.persona / data_token), and the pages a staff_data
+    # answer links to — see StaffAssistantService.
+    persona: str
+    data_token: str | None
+    links: list[AskLink]
     retrieval_query: str
+    # True once _web_search_node ran for this turn — the citations and
+    # reference_text then hold web results, and a NO_CONTEXT answer from
+    # generate_web ends the turn instead of searching again.
+    web_searched: bool
     reference_text: str
     citations: list[Citation]
     answer: str
@@ -190,6 +397,11 @@ class AskService:
         # "gemini-embedding-001"), unrelated to the ANSWER model the admin
         # picks for AI Studio/Vertex AI.
         self.embedder = EmbeddingService(provider)
+        # The conditions search (_maybe_start_conditions_search) runs on
+        # its own thread with its own embedder.
+        self.conditions_query = ConditionsQueryService(provider)
+        self.conditions_embedder = EmbeddingService(provider)
+        self._conditions_search = None
         self.generator = GenerationService(provider, model)
         # Questions about the platform's lawyers (AskIntent.LAWYER) — same
         # admin-chosen model as the legal answers.
@@ -197,8 +409,14 @@ class AskService:
         # How to use LegalMateVN (AskIntent.GUIDE) — answered from the
         # hand-written guide, same model.
         self.platform_guide = PlatformGuideService(provider, model)
+        # A lawyer's question about their own data (AskIntent.MY_DATA) —
+        # same model, tools over fe-be's /assistant-data routes.
+        self.staff_assistant = StaffAssistantService(provider, model)
         self.attachment_service = AttachmentService()
         self.es_store = ElasticsearchChunkStore()
+        # Fallback source when the document store has nothing that answers
+        # a LEGAL question — see _web_search_node.
+        self.web_search = WebSearchService()
         self.reranker = RerankerService()
         self.citation_formatter = CitationFormatter()
         self.metrics = NodeMetricsRecorder(
@@ -224,23 +442,36 @@ class AskService:
         style_key: str | None = None,
         attachments: list[AttachmentInput] | None = None,
         practice_areas: list[PracticeAreaOption] | None = None,
+        history_summary: str | None = None,
+        persona: Persona = Persona.CLIENT,
+        data_token: str | None = None,
+        thinking_level: str | None = None,
     ) -> AskResponse:
-        history_text = self._format_history(history)
+        request_id = uuid.uuid4().hex
+        history_text = self._format_history(history, history_summary)
         # Start embedding early, BEFORE resolving attachments — runs in the
         # background in parallel with intent_guard_node (which runs right
         # after, inside self.app.invoke) and with reading/OCR-ing
         # attachments if any. See _maybe_start_speculative_embed.
         self._maybe_start_speculative_embed(question, history_text)
+        self._maybe_start_conditions_search(question, history_text)
 
         initial_state: RAGState = {
-            "request_id": uuid.uuid4().hex,
+            "request_id": request_id,
             "question": question,
             "history": history,
+            "history_summary": history_summary,
             "history_text": history_text,
+            "guard_history_text": self._format_guard_history(
+                history, history_summary
+            ),
             "target_words": target_words,
             "max_output_tokens": max_output_tokens,
             "style_key": style_key,
             "practice_areas": practice_areas or [],
+            "persona": persona.value,
+            "data_token": data_token,
+            "thinking_level": thinking_level,
             # Resolve ONCE here (download bytes from Minio + parse), not as
             # a separate node in the graph — it only ever runs once per
             # request, so there's no need for an extra node/edge just for
@@ -262,6 +493,8 @@ class AskService:
             practice_area=final_state.get("practice_area"),
             lawyers=final_state.get("lawyers", []),
             booking=final_state.get("booking"),
+            links=final_state.get("links", []),
+            request_id=request_id,
         )
 
     def ask_stream(
@@ -273,6 +506,49 @@ class AskService:
         style_key: str | None = None,
         attachments: list[AttachmentInput] | None = None,
         practice_areas: list[PracticeAreaOption] | None = None,
+        history_summary: str | None = None,
+        persona: Persona = Persona.CLIENT,
+        data_token: str | None = None,
+        thinking_level: str | None = None,
+    ) -> Iterator[dict]:
+        """Streaming variant of ask() — see _ask_stream_events for the
+        events. Adds this turn's request_id to the "done" event, whichever
+        branch produced it, so the backend can store it with the answer
+        (looked up later in node_metrics.jsonl from a 👍/👎).
+        """
+        request_id = uuid.uuid4().hex
+        for event in self._ask_stream_events(
+            request_id,
+            question,
+            history,
+            target_words,
+            max_output_tokens,
+            style_key,
+            attachments,
+            practice_areas,
+            history_summary,
+            persona,
+            data_token,
+            thinking_level,
+        ):
+            if event.get("type") == "done":
+                event = {**event, "request_id": request_id}
+            yield event
+
+    def _ask_stream_events(
+        self,
+        request_id: str,
+        question: str,
+        history: list[ChatTurn],
+        target_words: int = 300,
+        max_output_tokens: int = 2048,
+        style_key: str | None = None,
+        attachments: list[AttachmentInput] | None = None,
+        practice_areas: list[PracticeAreaOption] | None = None,
+        history_summary: str | None = None,
+        persona: Persona = Persona.CLIENT,
+        data_token: str | None = None,
+        thinking_level: str | None = None,
     ) -> Iterator[dict]:
         """Streaming variant of ask(): reuses the exact same graph node
         methods (instead of going through StateGraph.invoke, which blocks
@@ -297,20 +573,28 @@ class AskService:
           the named lawyers' slugs in "lawyers" and the pre-filled booking,
           if any, in "booking").
         """
-        history_text = self._format_history(history)
+        history_text = self._format_history(history, history_summary)
         # See the matching comment in ask() — same reason, start embedding
         # early before the attachment read/resolve step below.
         self._maybe_start_speculative_embed(question, history_text)
+        self._maybe_start_conditions_search(question, history_text)
 
         state: RAGState = {
-            "request_id": uuid.uuid4().hex,
+            "request_id": request_id,
             "question": question,
             "history": history,
+            "history_summary": history_summary,
             "history_text": history_text,
+            "guard_history_text": self._format_guard_history(
+                history, history_summary
+            ),
             "target_words": target_words,
             "max_output_tokens": max_output_tokens,
             "style_key": style_key,
             "practice_areas": practice_areas or [],
+            "persona": persona.value,
+            "data_token": data_token,
+            "thinking_level": thinking_level,
         }
 
         # Merged with attachments carried over from earlier turns in this
@@ -336,14 +620,37 @@ class AskService:
         state.update(self._intent_guard_node(state))
         intent_route = self._route_intent(state)
 
+        if intent_route == "tim_tren_web":
+            yield from self._stream_web_path(state)
+            return
+
         if intent_route not in ("hop_le", "dinh_dang_lai"):
             if intent_route == "luat_su":
                 # The tool round trips take a few seconds before any text
                 # exists — same placeholder idea as reading attachments.
-                yield {"type": "status", "text": "Đang tìm luật sư..."}
+                yield {
+                    "type": "status",
+                    "text": status_text("lawyers", state.get("language")),
+                }
+            if intent_route == "du_lieu_cua_toi":
+                yield {
+                    "type": "status",
+                    "text": status_text(
+                        "platform_data"
+                        if state.get("persona") == Persona.ADMIN.value
+                        else "my_data",
+                        state.get("language"),
+                    ),
+                }
+            plan = self._composed_reply_plan(state, intent_route)
+            if plan is not None:
+                yield from self._stream_composed_reply(state, intent_route, *plan)
+                return
+
             fallback_node = {
                 "luat_su": self._lawyer_lookup_node,
                 "huong_dan": self._platform_guide_node,
+                "du_lieu_cua_toi": self._staff_data_node,
                 "khong_an_toan": self._safety_fallback_node,
                 "ngoai_pham_vi": self._out_of_scope_fallback_node,
                 "tan_cong_he_thong": self._security_fallback_node,
@@ -363,6 +670,7 @@ class AskService:
                 "booking": (
                     result["booking"].model_dump() if result.get("booking") else None
                 ),
+                "links": [link.model_dump() for link in result.get("links", [])],
             }
             return
 
@@ -381,7 +689,9 @@ class AskService:
                     # non-streaming path) for why this needs its own
                     # transcript/reference building instead of just
                     # reformatting the single last answer.
-                    transcript = self._format_full_transcript(history)
+                    transcript = self._format_full_transcript(
+                        history, state.get("history_summary")
+                    )
                     reference_text, reference_citations = (
                         self._build_full_history_reference(history)
                     )
@@ -389,10 +699,13 @@ class AskService:
                         state["question"], transcript, reference_text
                     )
                 else:
-                    previous_answer = self._last_assistant_answer(history)
-                    reference_citations = self._last_assistant_citations(history)
+                    source = self._reformat_source_turn(
+                        history, state.get("reformat_answer", 1)
+                    )
+                    reference_citations = source.citations if source else []
                     stream = self.generator.reformat_answer_stream(
-                        state["question"], previous_answer
+                        self._reformat_request(state),
+                        source.content if source else "",
                     )
 
                 full_answer = ""
@@ -429,29 +742,37 @@ class AskService:
                 }
             return
 
+        yield {"type": "status", "text": status_text("retrieve", state.get("language"))}
         state.update(self._retrieve_node(state))
         retrieval_route = self._route_retrieval(state)
 
         if retrieval_route != "co_du_lieu":
-            result = self._fallback_node(state)
-
-            yield {"type": "citations", "citations": []}
-            yield {"type": "chunk", "text": result["answer"]}
-            yield {
-                "type": "done",
-                "status": result["status"],
-                "token_usage": result["token_usage"].model_dump(),
-                "language": state.get("language") or "English",
-                "practice_area": state.get("practice_area"),
-            }
+            yield from self._stream_web_path(state)
             return
 
+        yield from self._stream_generate(state)
+
+    def _stream_generate(self, state: RAGState, web: bool = False) -> Iterator[dict]:
+        """Streams the main answer from state["reference_text"] — the
+        document store's chunks, or web results when web=True (see
+        _stream_web_path). Doesn't call _generate_node directly since it
+        needs to yield each chunk as it's produced, so it's logged
+        separately here (same idea as the "reformat" branch in ask_stream).
+        """
         # Same idea as the "reformat" branch above: doesn't call
         # _generate_node directly since it needs to yield each chunk as
         # it's produced, so it's logged separately here.
-        with self._timed_node(state, "generate"):
-            self._log_node("generate")
+        decision = self._start_clarify_decision(state)
+        # Filled by _hold_for_clarify_decision: the decision once known, and
+        # the question when the turn asks it instead of answering.
+        clarify_outcome: dict = {}
+        node_name = "generate_web" if web else "generate"
+        switch_to_web = False
+        with self._timed_node(state, node_name) as metrics:
+            self._log_node(node_name)
             language = state.get("language", "Vietnamese")
+            stream_started = time.perf_counter()
+            yield {"type": "status", "text": status_text("analyze", language)}
 
             full_answer = ""  # the ORIGINAL text the model wrote, markers
             # "[[n]]" included as-is — used to filter citations at the end.
@@ -476,16 +797,42 @@ class AskService:
             stray_marker_cut = False
             display_buffer = ""
 
-            for text_chunk in self.generator.generate_answer_stream(
-                state["question"],
-                state["history_text"],
-                state["reference_text"],
-                language,
-                state["target_words"],
-                state["max_output_tokens"],
-                state.get("style_key"),
-                state.get("attachments"),
-            ):
+            answer_stream = self._hold_for_clarify_decision(
+                self.generator.generate_answer_stream(
+                    self._question_for_answer(state, web),
+                    state["history_text"],
+                    state["reference_text"],
+                    language,
+                    state["target_words"],
+                    state["max_output_tokens"],
+                    state.get("style_key"),
+                    state.get("attachments"),
+                    web=web,
+                    clarify_mode=self._clarify_mode(state),
+                    thinking_level=state.get("thinking_level"),
+                ),
+                decision,
+                clarify_outcome,
+            )
+            thought_statuses = ThoughtStatuses(self.generator, language)
+            for text_chunk in answer_stream:
+                if isinstance(text_chunk, ThoughtSummary):
+                    thought_statuses.add(text_chunk)
+                    status = thought_statuses.ready()
+                    if status:
+                        yield {"type": "status", "text": status}
+                    continue
+                # The answer has started: its text replaces the status
+                # line, so translations still on the way are dropped.
+                thought_statuses.stop()
+                if "first_chunk_ms" not in metrics:
+                    # Time from the call to the first text shown: almost
+                    # all of it is the model thinking (the clarify decision
+                    # runs meanwhile, and only adds to this when it takes
+                    # longer than that).
+                    metrics["first_chunk_ms"] = (
+                        time.perf_counter() - stream_started
+                    ) * 1000
                 full_answer += text_chunk
                 display_buffer += text_chunk
 
@@ -495,6 +842,18 @@ class AskService:
                     checked_marker = True
                     if display_buffer.startswith(NO_CONTEXT_MARKER):
                         is_no_context = True
+                        if not web:
+                            # The documents found don't answer the
+                            # question — nothing has been shown yet, so
+                            # stop here and answer from the web instead,
+                            # or (web search off / nothing found) give
+                            # the generated "no data" reply, see
+                            # _route_after_generate.
+                            switch_to_web = True
+                            close = getattr(answer_stream, "close", None)
+                            if close is not None:
+                                close()
+                            break
                         display_buffer = display_buffer[
                             len(NO_CONTEXT_MARKER) :
                         ].lstrip()
@@ -525,46 +884,141 @@ class AskService:
                     yield {"type": "chunk", "text": display_buffer}
                     display_buffer = ""
 
-            # Flush whatever's left in the buffer (case: an answer shorter
-            # than len(NO_CONTEXT_MARKER) that never went through the
-            # forwarding branch above, or a held-back tail that, in the
-            # end, wasn't actually a marker) — skipped if already cut due
-            # to a stray marker.
-            if display_buffer and not stray_marker_cut:
-                yield {"type": "chunk", "text": display_buffer}
-
-            # Only know exactly which citations were used once we have
-            # full_answer — send the "citations" event exactly once here
-            # (not sent early with the top-K before generating, since at
-            # that point we don't yet know which document(s) the model
-            # actually relied on via the "[[n]]" marker(s)).
-            if self._extract_no_context_text(full_answer) is not None:
-                status = AskStatus.NO_CONTEXT.value
-                used_citations: list[Citation] = []
-            elif self._is_generation_error(full_answer):
-                status = AskStatus.ERROR.value
-                used_citations = []
-            else:
-                status = AskStatus.ANSWERED.value
-                used_citations = self._filter_used_citations(
-                    full_answer,
-                    state.get("citations", []),
-                    bool(state.get("attachments")),
+            if "answer_first_chunk_ms" in clarify_outcome:
+                metrics["answer_first_chunk_ms"] = clarify_outcome["answer_first_chunk_ms"]
+            settled = clarify_outcome.get("decision")
+            if settled is not None:
+                metrics["clarify_decision_ms"] = round(settled.elapsed_ms)
+                state["token_usage"] = (
+                    state.get("token_usage", TokenUsage()) + settled.usage
                 )
-            total_usage = (
-                state.get("token_usage", TokenUsage()) + self.generator.last_usage
+            if clarify_outcome.get("question"):
+                # Asked instead of answering: the answer call was dropped
+                # before any of it was shown.
+                metrics["clarified"] = True
+                self._log_node("clarify")
+                yield {"type": "chunk", "text": clarify_outcome["question"]}
+                yield {"type": "citations", "citations": []}
+                yield {
+                    "type": "done",
+                    "status": AskStatus.CLARIFY.value,
+                    "token_usage": state.get("token_usage", TokenUsage()).model_dump(),
+                    "language": state.get("language") or "English",
+                    "practice_area": state.get("practice_area"),
+                }
+                return
+            if not switch_to_web:
+                # The stream was read to the end, so usage and
+                # finish_reason are final (a closed stream has neither).
+                metrics.update(self._generation_metrics())
+            if switch_to_web:
+                state["token_usage"] = (
+                    state.get("token_usage", TokenUsage()) + self.generator.last_usage
+                )
+            else:
+                yield from self._finish_streamed_answer(
+                    state,
+                    full_answer,
+                    display_buffer,
+                    stray_marker_cut,
+                )
+        if switch_to_web:
+            yield from self._stream_web_path(state)
+
+    def _finish_streamed_answer(
+        self,
+        state: RAGState,
+        full_answer: str,
+        display_buffer: str,
+        stray_marker_cut: bool,
+    ) -> Iterator[dict]:
+        # Flush whatever's left in the buffer (case: an answer shorter
+        # than len(NO_CONTEXT_MARKER) that never went through the
+        # forwarding branch above, or a held-back tail that, in the
+        # end, wasn't actually a marker) — skipped if already cut due
+        # to a stray marker.
+        if display_buffer and not stray_marker_cut:
+            yield {"type": "chunk", "text": display_buffer}
+
+        # Only know exactly which citations were used once we have
+        # full_answer — send the "citations" event exactly once here
+        # (not sent early with the top-K before generating, since at
+        # that point we don't yet know which document(s) the model
+        # actually relied on via the "[[n]]" marker(s)).
+        if self._extract_no_context_text(full_answer) is not None:
+            status = AskStatus.NO_CONTEXT.value
+            used_citations: list[Citation] = []
+        elif self._is_generation_error(full_answer):
+            status = AskStatus.ERROR.value
+            used_citations = []
+        else:
+            status = AskStatus.ANSWERED.value
+            used_citations = self._filter_used_citations(
+                full_answer,
+                state.get("citations", []),
+                bool(state.get("attachments")),
             )
-            yield {
-                "type": "citations",
-                "citations": [c.model_dump() for c in used_citations],
-            }
-            yield {
-                "type": "done",
-                "status": status,
-                "token_usage": total_usage.model_dump(),
-                "language": state.get("language") or "English",
-                "practice_area": state.get("practice_area"),
-            }
+        total_usage = (
+            state.get("token_usage", TokenUsage()) + self.generator.last_usage
+        )
+        yield {
+            "type": "citations",
+            "citations": [c.model_dump() for c in used_citations],
+        }
+        yield {
+            "type": "done",
+            "status": status,
+            "token_usage": total_usage.model_dump(),
+            "language": state.get("language") or "English",
+            "practice_area": state.get("practice_area"),
+        }
+
+    def _stream_web_path(self, state: RAGState) -> Iterator[dict]:
+        """The stream's side of _web_search_node -> generate_web / fallback:
+        search the web, answer from the results, or give the generated
+        "no data" reply when the web has nothing either.
+        """
+        if self.web_search.enabled:
+            yield {"type": "status", "text": status_text("web", state.get("language"))}
+        state.update(self._web_search_node(state))
+        if self._route_web_search(state) == "co_ket_qua":
+            yield from self._stream_generate(state, web=True)
+            return
+        yield from self._stream_composed_reply(
+            state, "khong_co_du_lieu", "no_context", FALLBACK_ANSWER
+        )
+
+    def _stream_composed_reply(
+        self, state: RAGState, route: str, kind: str, fallback_text: str
+    ) -> Iterator[dict]:
+        """ask_stream's side of _composed_reply: yields each piece of the
+        generated reply as soon as Gemini writes it (the old fixed
+        sentences went out as one chunk). Timed under the same node name
+        the graph uses for this route.
+        """
+        node_name = {
+            "khong_an_toan": "safety_fallback",
+            "ngoai_pham_vi": "out_of_scope_fallback",
+            "tan_cong_he_thong": "security_fallback",
+            "khong_co_du_lieu": "fallback",
+        }[route]
+        yield {"type": "citations", "citations": []}
+        with self._timed_node(state, node_name):
+            self._log_node(node_name, kind)
+            for text in self._compose_stream(state, kind, fallback_text):
+                yield {"type": "chunk", "text": text}
+        yield {
+            "type": "done",
+            "status": COMPOSED_REPLY_STATUS[kind],
+            "token_usage": (
+                state.get("token_usage", TokenUsage()) + self.generator.last_usage
+            ).model_dump(),
+            "language": state.get("language") or "English",
+            "practice_area": state.get("practice_area"),
+            "lawyers": [],
+            "booking": None,
+            "links": [],
+        }
 
     # --- Graph construction ---------------------------------------------------
 
@@ -574,10 +1028,13 @@ class AskService:
         workflow.add_node("intent_guard", self._intent_guard_node)
         workflow.add_node("retrieve", self._retrieve_node)
         workflow.add_node("generate", self._generate_node)
+        workflow.add_node("web_search", self._web_search_node)
+        workflow.add_node("generate_web", self._generate_web_node)
         workflow.add_node("reformat", self._reformat_node)
         workflow.add_node("fallback", self._fallback_node)
         workflow.add_node("lawyer_lookup", self._lawyer_lookup_node)
         workflow.add_node("platform_guide", self._platform_guide_node)
+        workflow.add_node("staff_data", self._staff_data_node)
         workflow.add_node("safety_fallback", self._safety_fallback_node)
         workflow.add_node("out_of_scope_fallback", self._out_of_scope_fallback_node)
         workflow.add_node("security_fallback", self._security_fallback_node)
@@ -593,8 +1050,10 @@ class AskService:
             {
                 "hop_le": "retrieve",
                 "dinh_dang_lai": "reformat",
+                "tim_tren_web": "web_search",
                 "luat_su": "lawyer_lookup",
                 "huong_dan": "platform_guide",
+                "du_lieu_cua_toi": "staff_data",
                 "khong_an_toan": "safety_fallback",
                 "ngoai_pham_vi": "out_of_scope_fallback",
                 "tan_cong_he_thong": "security_fallback",
@@ -607,15 +1066,28 @@ class AskService:
             self._route_retrieval,
             {
                 "co_du_lieu": "generate",
-                "khong_co_du_lieu": "fallback",
+                "khong_co_du_lieu": "web_search",
             },
         )
 
-        workflow.add_edge("generate", END)
+        # The documents were found but the model judged they don't answer
+        # the question (NO_CONTEXT) -> try the web before giving up.
+        workflow.add_conditional_edges(
+            "generate",
+            self._route_after_generate,
+            {"tim_tren_web": "web_search", "xong": END},
+        )
+        workflow.add_conditional_edges(
+            "web_search",
+            self._route_web_search,
+            {"co_ket_qua": "generate_web", "khong_co_ket_qua": "fallback"},
+        )
+        workflow.add_edge("generate_web", END)
         workflow.add_edge("reformat", END)
         workflow.add_edge("fallback", END)
         workflow.add_edge("lawyer_lookup", END)
         workflow.add_edge("platform_guide", END)
+        workflow.add_edge("staff_data", END)
         workflow.add_edge("safety_fallback", END)
         workflow.add_edge("out_of_scope_fallback", END)
         workflow.add_edge("security_fallback", END)
@@ -629,16 +1101,19 @@ class AskService:
         with self._timed_node(state, "intent_guard"):
             classification = self.guard.classify(
                 state["question"],
-                state.get("history_text", ""),
+                state.get("guard_history_text", ""),
                 state.get("attachments"),
                 state.get("practice_areas"),
+                persona=Persona(state.get("persona") or Persona.CLIENT.value),
             )
             self._log_node(
                 "intent_guard",
                 f"intent={classification.intent.value} "
                 f"is_reformat_only={classification.is_reformat_only} "
                 f"is_full_history_summary={classification.is_full_history_summary} "
+                f"reformat_answer={classification.reformat_answer} "
                 f"is_greeting={classification.is_greeting} "
+                f"wants_web_search={classification.wants_web_search} "
                 f"language={classification.language} "
                 f"practice_area={classification.practice_area}",
             )
@@ -647,10 +1122,13 @@ class AskService:
                 "intent_status": classification.intent.value,
                 "is_reformat_only": classification.is_reformat_only,
                 "is_full_history_summary": classification.is_full_history_summary,
+                "reformat_answer": classification.reformat_answer,
                 "is_greeting": classification.is_greeting,
                 "language": classification.language,
                 "question_vi": classification.question_vi,
                 "retrieval_query_vi": classification.retrieval_query_vi,
+                "wants_web_search": classification.wants_web_search,
+                "web_query_vi": classification.web_query_vi,
                 "practice_area": classification.practice_area,
                 "token_usage": usage,
             }
@@ -665,8 +1143,6 @@ class AskService:
             # the search query is in a different language than the
             # documents.
             question = state.get("question_vi") or state["question"]
-            history_text = state["history_text"]
-
             # Record each "retrieve" sub-step (rewrite/embed/search/rerank)
             # separately in node_metrics instead of just one lump total —
             # previously this only printed to stdout (the "[latency]
@@ -675,16 +1151,15 @@ class AskService:
             # was taking most of the time. See latency-optimization-notes.md.
             request_id = state.get("request_id", "")
 
+            rewrite_started = time.perf_counter()
             has_image_attachment = any(
                 attachment.mime_type.startswith("image/")
                 for attachment in state.get("attachments") or []
             )
-
-            rewrite_started = time.perf_counter()
             retrieval_query = self._resolve_retrieval_query(
                 question,
-                history_text,
                 state.get("retrieval_query_vi", ""),
+                bool(state.get("history_text", "").strip()),
                 has_image_attachment,
             )
             self.metrics.record(
@@ -716,24 +1191,40 @@ class AskService:
             # exactly retrieval_top_k before it goes into the prompt — the
             # prompt's context size stays the same whether rerank is on or
             # off.
+            # Either way a few more than retrieval_top_k are fetched, so the
+            # validity down-weighting below (expired documents rank lower)
+            # can let an in-force document ranked just below take an
+            # expired one's place; the list is cut back to exactly
+            # retrieval_top_k after it.
             rerank_enabled = self.settings.rerank_enabled
             pool_size = (
                 self.settings.rerank_candidate_pool_size
                 if rerank_enabled
-                else self.settings.retrieval_top_k
+                else max(
+                    self.settings.retrieval_candidate_pool_size,
+                    self.settings.retrieval_top_k,
+                )
             )
 
             search_started = time.perf_counter()
-            hits = self.es_store.hybrid_search(
-                query_vector, retrieval_query, pool_size=pool_size
-            )
+            try:
+                hits = self.es_store.hybrid_search(
+                    query_vector, retrieval_query, pool_size=pool_size
+                )
+            except Exception as exc:
+                # e.g. the index doesn't exist yet on a fresh machine, or
+                # Elasticsearch is down — treat as "no documents" so the
+                # question still gets answered from the web (see
+                # _web_search_node) instead of failing the whole request.
+                print(f"[retrieve] hybrid_search failed, treating as no hits: {exc}")
+                hits = []
             search_elapsed_ms = (time.perf_counter() - search_started) * 1000
             self.metrics.record(request_id, "retrieve.search", search_elapsed_ms)
 
             rerank_elapsed_ms = 0.0
             if rerank_enabled:
                 rerank_started = time.perf_counter()
-                hits = self.reranker.rerank(retrieval_query, hits)
+                hits = self.reranker.rerank(retrieval_query, hits, top_n=len(hits))
                 rerank_elapsed_ms = (time.perf_counter() - rerank_started) * 1000
                 self.metrics.record(request_id, "retrieve.rerank", rerank_elapsed_ms)
 
@@ -748,10 +1239,28 @@ class AskService:
                         (doc, score) for doc, score in hits if score >= min_score
                     ]
 
+            # After the relevance threshold (which uses the raw score), so
+            # the down-weighting only reorders and never filters an
+            # expired document out.
+            hits = apply_validity_weights(
+                hits, self.settings.retrieval_expired_score_factor
+            )[: self.settings.retrieval_top_k]
+
             print(
                 f"[latency] hybrid_search={search_elapsed_ms:.0f}ms "
                 f"rerank={rerank_elapsed_ms:.0f}ms (enabled={rerank_enabled})"
             )
+
+            # Time spent here only (waiting for the background search):
+            # ~0 when it finished during the guard.
+            conditions_started = time.perf_counter()
+            extra_hits, conditions_usage = self._conditions_hits(hits)
+            self.metrics.record(
+                request_id,
+                "retrieve.conditions",
+                (time.perf_counter() - conditions_started) * 1000,
+            )
+            hits = hits + extra_hits
 
             expand_started = time.perf_counter()
             hits = self._expand_hits_to_full_articles(hits)
@@ -767,7 +1276,7 @@ class AskService:
             # needed) is now already counted in self.guard.last_usage in
             # _intent_guard_node (folded into a single Gemini call, see
             # _resolve_retrieval_query).
-            usage = state.get("token_usage", TokenUsage()) + embed_usage
+            usage = state.get("token_usage", TokenUsage()) + embed_usage + conditions_usage
 
             return {
                 "retrieval_query": retrieval_query,
@@ -777,10 +1286,28 @@ class AskService:
             }
 
     def _generate_node(self, state: RAGState) -> dict:
-        with self._timed_node(state, "generate"):
-            self._log_node("generate")
+        return self._generate(state, web=False)
+
+    def _generate_web_node(self, state: RAGState) -> dict:
+        return self._generate(state, web=True)
+
+    def _generate(self, state: RAGState, web: bool) -> dict:
+        decision = self._start_clarify_decision(state)
+        decision_started = time.monotonic()
+        node_name = "generate_web" if web else "generate"
+        with self._timed_node(state, node_name) as metrics:
+            self._log_node(node_name)
+            settled = None
+            if self.settings.clarify_decision_mode == "before":
+                # Decide first; the answer call only runs if it says answer.
+                settled = self._settle_clarify_decision(decision, decision_started)
+                decision = None
+                if settled is not None and settled.question:
+                    return self._clarified_reply(
+                        metrics, settled, state.get("token_usage", TokenUsage())
+                    )
             answer = self.generator.generate_answer(
-                state["question"],
+                self._question_for_answer(state, web),
                 state["history_text"],
                 state["reference_text"],
                 state.get("language", "Vietnamese"),
@@ -788,8 +1315,22 @@ class AskService:
                 state["max_output_tokens"],
                 state.get("style_key"),
                 state.get("attachments"),
+                web=web,
+                clarify_mode=self._clarify_mode(state),
+                thinking_level=state.get("thinking_level"),
             )
+            metrics.update(self._generation_metrics())
             usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
+
+            if decision is not None:
+                settled = self._settle_clarify_decision(decision, decision_started)
+            if settled is not None:
+                if settled.question:
+                    # The answer was written alongside but is dropped: the
+                    # turn asks instead (ask() has no stream to cut short).
+                    return self._clarified_reply(metrics, settled, usage)
+                metrics["clarify_decision_ms"] = round(settled.elapsed_ms)
+                usage = usage + settled.usage
 
             # Even when retrieval found documents above the RRF threshold,
             # the model can still judge for itself that they don't actually
@@ -849,7 +1390,9 @@ class AskService:
                 # transcript/reference-building (see
                 # _format_full_transcript/_build_full_history_reference)
                 # instead of the single-answer path below.
-                transcript = self._format_full_transcript(history)
+                transcript = self._format_full_transcript(
+                    history, state.get("history_summary")
+                )
                 reference_text, reference_citations = (
                     self._build_full_history_reference(history)
                 )
@@ -857,15 +1400,18 @@ class AskService:
                     state["question"], transcript, reference_text
                 )
             else:
-                # A request to just re-present the immediately preceding
-                # legal answer — no new document lookup, just transforming
-                # the existing content. The router (_route_intent) has
-                # already made sure the immediately preceding turn is a
-                # real assistant answer before routing into this node.
-                previous_answer = self._last_assistant_answer(history)
-                reference_citations = self._last_assistant_citations(history)
+                # A request to just re-present one earlier answer (the
+                # latest by default) — no new document lookup, just
+                # transforming the existing content. The router
+                # (_route_intent) has already made sure the immediately
+                # preceding turn is a real assistant answer before routing
+                # into this node.
+                source = self._reformat_source_turn(
+                    history, state.get("reformat_answer", 1)
+                )
+                reference_citations = source.citations if source else []
                 answer = self.generator.reformat_answer(
-                    state["question"], previous_answer
+                    self._reformat_request(state), source.content if source else ""
                 )
 
             usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
@@ -892,30 +1438,154 @@ class AskService:
                 "token_usage": usage,
             }
 
-    def _translate_fixed_fallback(
-        self, state: RAGState, fixed_text: str
-    ) -> tuple[str, TokenUsage]:
-        # These 4 fallbacks (unlike no_context, which is produced mid-
-        # generate — see _extract_no_context_text) are plain Python
-        # constants returned directly, they never go through Gemini so
-        # GENERATION_SYSTEM_PROMPT has no effect on them at all — they must
-        # be translated separately, into the language detected in
-        # intent_guard.
-        language = state.get("language", "Vietnamese")
-        answer = self.generator.translate_fixed_answer(fixed_text, language)
-        usage = state.get("token_usage", TokenUsage()) + self.generator.last_usage
-        return answer, usage
+    def _compose_stream(
+        self, state: RAGState, kind: str, fallback_text: str
+    ) -> Iterator[str]:
+        """Streams a GENERATED reply for a turn that doesn't go through
+        retrieval (unsafe / out of scope / greeting / prompt injection /
+        no data) — replaces the old fixed sentence + translation. The
+        prompt sees the recent history and how many times this session
+        already got this same kind of reply (see _count_previous_status),
+        so a repeated question gets a different, fuller answer.
+        fallback_text (the old fixed sentence) is only used if Gemini fails
+        before writing anything.
+        """
+        yield from self.generator.compose_response_stream(
+            kind,
+            state.get("question", ""),
+            self._format_history_brief(state.get("history", [])),
+            state.get("language") or "Vietnamese",
+            self._count_previous_status(
+                state.get("history", []), COMPOSED_REPLY_STATUS[kind]
+            ),
+            fallback_text,
+            self._practice_area_name(state),
+            persona=state.get("persona") or Persona.CLIENT.value,
+        )
+
+    def _composed_reply(
+        self, state: RAGState, kind: str, fallback_text: str
+    ) -> dict:
+        """Non-streaming _compose_stream, shaped as a node result."""
+        answer = "".join(self._compose_stream(state, kind, fallback_text)).strip()
+        return {
+            "answer": answer,
+            "citations": [],
+            "status": COMPOSED_REPLY_STATUS[kind],
+            "token_usage": state.get("token_usage", TokenUsage())
+            + self.generator.last_usage,
+        }
+
+    def _composed_reply_plan(
+        self, state: RAGState, route: str
+    ) -> tuple[str, str] | None:
+        """Which generated reply (kind, fallback sentence) a route gets, or
+        None for a route that must stay static/LLM-free (keyword-blocked
+        prompt injection, service unavailable) or isn't a composed reply.
+        Shared by the graph nodes and ask_stream so both pick the same.
+        """
+        if route == "khong_an_toan":
+            return "unsafe", UNSAFE_ANSWER
+        if route == "ngoai_pham_vi":
+            if state.get("is_greeting"):
+                return "greeting", GREETING_ANSWER
+            return "out_of_scope", OUT_OF_SCOPE_ANSWER
+        if route == "tan_cong_he_thong" and state.get("language"):
+            # language == "" means the keyword layer blocked it without an
+            # LLM — that branch stays LLM-free, see _security_fallback_node.
+            return "security", SECURITY_ANSWER
+        if route == "khong_co_du_lieu":
+            return "no_context", FALLBACK_ANSWER
+        return None
+
+    def _web_search_node(self, state: RAGState) -> dict:
+        with self._timed_node(state, "web_search"):
+            # web_query_vi (legal terms, typos fixed) first; the query the
+            # document store used is the fallback when it is missing or
+            # finds nothing.
+            fallback_query = (
+                state.get("retrieval_query")
+                or state.get("retrieval_query_vi")
+                or state.get("question_vi")
+                or state.get("question", "")
+            )
+            queries = [
+                q
+                for q in dict.fromkeys(
+                    " ".join(str(q).split())
+                    for q in (state.get("web_query_vi"), fallback_query)
+                )
+                if q
+            ]
+            results = []
+            for query in queries:
+                self._log_node("web_search", query[:80])
+                results = self.web_search.search(query)
+                if results:
+                    break
+            reference_text, citations = self._build_web_reference(results)
+            return {
+                "web_searched": True,
+                "reference_text": reference_text,
+                "citations": citations,
+            }
+
+    def _question_for_answer(self, state: RAGState, web: bool) -> str:
+        """The user's own question, except when it was only a request to
+        search the web ("tìm trên web giúp tôi"): the legal question it
+        points back to (retrieval_query_vi) is added so the answer covers
+        that question instead of the request itself."""
+        question = state["question"]
+        if self._clarify_mode(state) == ClarifyMode.ANSWER_NOW:
+            # The user is answering our clarifying question: point the
+            # answer at the legal question it completes.
+            target = (state.get("retrieval_query_vi") or "").strip()
+            note = "(Đây là câu người dùng trả lời câu hỏi làm rõ của bạn ở lượt trước"
+            if target and target != (state.get("question_vi") or question).strip():
+                note += f". Câu hỏi pháp lý cần trả lời: {target}"
+            return f"{question}\n{note})"
+        if not (web and state.get("wants_web_search")):
+            return question
+        target = (state.get("retrieval_query_vi") or "").strip()
+        if not target or target == (state.get("question_vi") or question).strip():
+            return question
+        return f"{question}\n(Câu hỏi pháp lý cần trả lời: {target})"
+
+    def _build_web_reference(
+        self, results: list[WebResult]
+    ) -> tuple[str, list[Citation]]:
+        """Same shape as _build_reference, for web results: numbered
+        "NGUỒN WEB n" blocks for the prompt (see system_web.md) and
+        matching citations carrying the url/site instead of a document_id.
+        """
+        blocks: list[str] = []
+        citations: list[Citation] = []
+        for index, result in enumerate(results, start=1):
+            kind = "chính thống" if result.official else "khác"
+            blocks.append(
+                f"--- NGUỒN WEB {index} ---\n"
+                f"Tiêu đề: {result.title}\n"
+                f"Trang: {result.site} (Loại: {kind})\n"
+                f"Nội dung: {result.content}\n"
+            )
+            citations.append(
+                Citation(
+                    index=index,
+                    text=f"{result.title} ({result.site})",
+                    content=result.content,
+                    document_title=result.title,
+                    score=result.score,
+                    source_type="web",
+                    url=result.url,
+                    site=result.site,
+                )
+            )
+        return "\n".join(blocks), citations
 
     def _fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "fallback"):
             self._log_node("fallback")
-            answer, usage = self._translate_fixed_fallback(state, FALLBACK_ANSWER)
-            return {
-                "answer": answer,
-                "citations": [],
-                "status": AskStatus.NO_CONTEXT.value,
-                "token_usage": usage,
-            }
+            return self._composed_reply(state, "no_context", FALLBACK_ANSWER)
 
     def _lawyer_lookup_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "lawyer_lookup"):
@@ -926,6 +1596,12 @@ class AskService:
                 state.get("language") or "Vietnamese",
                 state.get("practice_areas", []),
                 state.get("max_output_tokens", 2048),
+                # Only clients book; a lawyer asking about other lawyers
+                # gets the directory without the booking tool, as a
+                # colleague, and without themselves in it; an admin gets it
+                # without the booking tool, as the platform's operator.
+                asker=self._asking_lawyer(state),
+                persona=state.get("persona") or Persona.CLIENT.value,
             )
             return {
                 "answer": result.answer,
@@ -933,6 +1609,43 @@ class AskService:
                 "status": result.status,
                 "lawyers": result.lawyers,
                 "booking": result.booking,
+                "token_usage": state.get("token_usage", TokenUsage())
+                + result.token_usage,
+            }
+
+    def _asking_lawyer(self, state: RAGState) -> AskingLawyer | None:
+        """Who is asking, for _lawyer_lookup_node: None for a client; for a
+        lawyer, their name and slug from /assistant-data/lawyer/me (read
+        with the question's data token) — empty when that fails, which
+        still keeps the booking tool away and the colleague tone."""
+        if state.get("persona", Persona.CLIENT.value) != Persona.LAWYER.value:
+            return None
+        token = state.get("data_token")
+        if token:
+            try:
+                me = StaffDataClient(token).get("/me")
+                return AskingLawyer(name=me.get("name"), slug=me.get("slug"))
+            except Exception as exc:
+                print(f"[lawyer_lookup] asking lawyer unavailable: {exc}")
+        return AskingLawyer(name=None, slug=None)
+
+    def _staff_data_node(self, state: RAGState) -> dict:
+        with self._timed_node(state, "staff_data"):
+            persona = state.get("persona") or Persona.LAWYER.value
+            self._log_node("staff_data", f"persona={persona}")
+            result = self.staff_assistant.answer(
+                state["question"],
+                state.get("history_text", ""),
+                state.get("language") or "Vietnamese",
+                state.get("max_output_tokens", 2048),
+                StaffDataClient(state["data_token"] or "", persona=persona),
+                persona=persona,
+            )
+            return {
+                "answer": result.answer,
+                "citations": [],
+                "status": result.status,
+                "links": result.links,
                 "token_usage": state.get("token_usage", TokenUsage())
                 + result.token_usage,
             }
@@ -945,6 +1658,7 @@ class AskService:
                 state.get("history_text", ""),
                 state.get("language") or "Vietnamese",
                 state.get("max_output_tokens", 2048),
+                persona=state.get("persona") or Persona.CLIENT.value,
             )
             return {
                 "answer": result.answer,
@@ -957,61 +1671,43 @@ class AskService:
     def _safety_fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "safety_fallback"):
             self._log_node("safety_fallback")
-            answer, usage = self._translate_fixed_fallback(state, UNSAFE_ANSWER)
-            return {
-                "answer": answer,
-                "citations": [],
-                "status": AskStatus.UNSAFE.value,
-                "token_usage": usage,
-            }
+            return self._composed_reply(state, "unsafe", UNSAFE_ANSWER)
 
     def _out_of_scope_fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "out_of_scope_fallback"):
             self._log_node("out_of_scope_fallback")
-            fixed_text = (
-                GREETING_ANSWER if state.get("is_greeting") else OUT_OF_SCOPE_ANSWER
-            )
-            answer, usage = self._translate_fixed_fallback(state, fixed_text)
-            return {
-                "answer": answer,
-                "citations": [],
-                "status": AskStatus.OUT_OF_SCOPE.value,
-                "token_usage": usage,
-            }
+            kind, fallback_text = self._composed_reply_plan(state, "ngoai_pham_vi")
+            return self._composed_reply(state, kind, fallback_text)
 
     def _security_fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "security_fallback"):
             self._log_node("security_fallback")
 
-            language = state.get("language", "Vietnamese")
-            if not language:
-                # Blocked by the hardcoded-keyword layer
-                # (intent_guard._has_injection_keyword) -> never went
-                # through the LLM, so there's no reliable "language" to
-                # translate with via Gemini (_translate_fixed_fallback).
-                # Use langdetect (a local, statistical n-gram library, no
-                # network/LLM call) ONLY to PICK one of the pre-written
-                # static translations — not to classify/reason with it, so
-                # it doesn't break this blocking layer's "fully
-                # LLM-independent" guarantee, while also not defaulting to
-                # English for people asking in Vietnamese/Spanish/French/...
-                # (this is a multilingual system).
-                detected = detect_language_offline(state.get("question", ""))
-                answer = SECURITY_ANSWER_TRANSLATIONS.get(detected, SECURITY_ANSWER_EN)
-                return {
-                    "answer": answer,
-                    "citations": [],
-                    "status": AskStatus.PROMPT_INJECTION.value,
-                    "token_usage": state.get("token_usage", TokenUsage()),
-                }
+            if not state.get("language", "Vietnamese"):
+                return self._keyword_blocked_security_reply(state)
 
-            answer, usage = self._translate_fixed_fallback(state, SECURITY_ANSWER)
-            return {
-                "answer": answer,
-                "citations": [],
-                "status": AskStatus.PROMPT_INJECTION.value,
-                "token_usage": usage,
-            }
+            return self._composed_reply(state, "security", SECURITY_ANSWER)
+
+    def _keyword_blocked_security_reply(self, state: RAGState) -> dict:
+        # Blocked by the hardcoded-keyword layer
+        # (intent_guard._has_injection_keyword) -> never went through the
+        # LLM, and this layer must stay fully LLM-independent (it guards
+        # against attacks on the model itself), so no generated reply here.
+        # Use langdetect (a local, statistical n-gram library, no
+        # network/LLM call) ONLY to PICK one of the pre-written static
+        # translations, then one of its variants at random so a repeated
+        # attempt doesn't get the exact same sentence.
+        detected = detect_language_offline(state.get("question", ""))
+        by_language = STAFF_SECURITY_ANSWER_VARIANTS.get(
+            state.get("persona") or Persona.CLIENT.value, SECURITY_ANSWER_VARIANTS
+        )
+        variants = by_language.get(detected, by_language["en"])
+        return {
+            "answer": random.choice(variants),
+            "citations": [],
+            "status": AskStatus.PROMPT_INJECTION.value,
+            "token_usage": state.get("token_usage", TokenUsage()),
+        }
 
     def _service_unavailable_fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "service_unavailable_fallback"):
@@ -1057,12 +1753,41 @@ class AskService:
         if intent_status == AskIntent.GUIDE.value:
             return "huong_dan"
 
+        if intent_status == AskIntent.MY_DATA.value:
+            # Only a lawyer's or an admin's question carries a data token;
+            # the guard is never offered MY_DATA for a client, but a
+            # client's question must not reach the data tools even if it
+            # said so.
+            if state.get("persona") != Persona.CLIENT.value and state.get(
+                "data_token"
+            ):
+                return "du_lieu_cua_toi"
+            return "ngoai_pham_vi"
+
         if state.get("is_reformat_only") and self._last_assistant_answer(
             state.get("history", [])
         ):
             return "dinh_dang_lai"
 
+        if state.get("wants_web_search") and self.web_search.enabled:
+            return "tim_tren_web"
+
         return "hop_le"
+
+    def _route_after_generate(self, state: RAGState) -> str:
+        # Like a retrieval with no hits: web_search finds nothing when it is
+        # off, and the "no data" reply is then the generated one (it knows
+        # who is asking — a lawyer isn't told to find a lawyer), not the
+        # model's fixed NO_CONTEXT sentence.
+        if (
+            state.get("status") == AskStatus.NO_CONTEXT.value
+            and not state.get("web_searched")
+        ):
+            return "tim_tren_web"
+        return "xong"
+
+    def _route_web_search(self, state: RAGState) -> str:
+        return "co_ket_qua" if state.get("citations") else "khong_co_ket_qua"
 
     def _route_retrieval(self, state: RAGState) -> str:
         # A file/image attachment is also enough to go to generate even if
@@ -1093,31 +1818,125 @@ class AskService:
         correct.
         """
         start = time.perf_counter()
+        # Extra fields the node body may fill in (see
+        # _generation_metrics), written on the same metrics row.
+        extra: dict = {}
         try:
-            yield
+            yield extra
         finally:
             duration_ms = (time.perf_counter() - start) * 1000
-            self.metrics.record(state.get("request_id", ""), name, duration_ms)
+            self.metrics.record(state.get("request_id", ""), name, duration_ms, **extra)
 
-    def _format_history(self, history: list[ChatTurn]) -> str:
-        recent_turns = history[-self.settings.chat_history_max_turns :]
+    def _generation_metrics(self) -> dict:
+        """Token counts and finish_reason of the answer call that just
+        finished, for the generate/generate_web metrics row. Thinking
+        tokens show how much of the wait is the model thinking, and
+        cached_tokens whether Gemini's implicit cache hits the system
+        prompt.
+        """
+        usage = self.generator.last_usage
+        return {
+            "prompt_tokens": usage.prompt_tokens,
+            "cached_tokens": getattr(self.generator, "last_cached_tokens", 0),
+            "thinking_tokens": usage.thinking_tokens,
+            "answer_tokens": usage.answer_tokens,
+            "finish_reason": getattr(self.generator, "last_finish_reason", None),
+            # Longest run copied verbatim from the system prompt (logged
+            # only, see prompt_overlap.py).
+            "prompt_overlap": getattr(self.generator, "last_prompt_overlap", 0),
+        }
 
-        lines = [f"{turn.role.value}: {turn.content}" for turn in recent_turns]
+    def _format_history(
+        self, history: list[ChatTurn], summary: str | None = None
+    ) -> str:
+        """The conversation as generate, rewrite, the lawyer assistant and
+        the platform guide see it: the rolling summary of older turns (if
+        the backend sent one), then the recent question/answer pairs
+        verbatim, citation markers removed — see chat_history.py.
 
+        Keeps chat_history_window_pairs pairs, plus chat_history_pending_pairs
+        more when a summary is given: the backend then sends only the
+        turns the summary doesn't cover yet, and the summary is updated in
+        batches, so one older pair can still be waiting for it.
+        """
+        pairs = self.settings.chat_history_window_pairs
+        if summary and summary.strip():
+            pairs += self.settings.chat_history_pending_pairs
+        return build_history_text(summary, format_turns(recent_pairs(history, pairs)))
+
+    def _format_guard_history(
+        self, history: list[ChatTurn], summary: str | None = None
+    ) -> str:
+        """intent_guard's smaller view (it runs on every question): the
+        summary plus the last intent_guard_history_pairs pairs, each answer
+        cut to intent_guard_history_answer_chars.
+        """
+        turns = recent_pairs(history, self.settings.intent_guard_history_pairs)
+        return build_history_text(
+            summary,
+            format_turns(
+                turns,
+                answer_char_limit=self.settings.intent_guard_history_answer_chars,
+            ),
+        )
+
+    def _format_history_brief(self, history: list[ChatTurn]) -> str:
+        """A short view of the latest messages for _compose_stream: enough
+        to notice "I already answered this" and to follow the thread,
+        without paying for whole legal answers. Drops the "[[n]]" citation
+        markers (they mean nothing without the documents).
+        """
+        limit = self.settings.response_composer_history_chars
+        lines = []
+        for turn in history[-self.settings.response_composer_history_messages :]:
+            content = CITATION_MARKER_RE.sub("", turn.content).strip()
+            if len(content) > limit:
+                content = content[:limit].rstrip() + "…"
+            lines.append(f"{turn.role.value}: {content}")
         return "\n".join(lines)
 
-    def _format_full_transcript(self, history: list[ChatTurn]) -> str:
+    def _count_previous_status(self, history: list[ChatTurn], status: str) -> int:
+        """How many past assistant answers in the history NestJS sent ended
+        with this status — e.g. how many times the user was already refused
+        as unsafe. Turns saved before the backend sent a status count as 0.
+        """
+        return sum(
+            1
+            for turn in history
+            if turn.role == ChatRole.ASSISTANT and turn.status == status
+        )
+
+    def _practice_area_name(self, state: RAGState) -> str | None:
+        slug = state.get("practice_area")
+        if not slug:
+            return None
+        for area in state.get("practice_areas", []):
+            if area.slug == slug:
+                return area.name
+        return None
+
+    def _format_full_transcript(
+        self, history: list[ChatTurn], summary: str | None = None
+    ) -> str:
         """Like _format_history, but for AskService._reformat_node's
         "summarize the whole conversation" branch — deliberately NOT capped
-        to chat_history_max_turns (that cap exists to keep the cost of
+        to chat_history_window_pairs (that cap exists to keep the cost of
         EVERY ordinary question small, but a full-conversation summary
         needs to actually see the whole thing). Still capped to
         full_history_summary_max_turns as a hard ceiling so a
         pathologically long session can't blow up the prompt.
+
+        When the backend sent a rolling summary, it only sends the recent
+        turns, so the summary goes first and stands for everything older.
+        The turns keep their "[[n]]" markers here: the recap re-cites them
+        through _build_full_history_reference.
         """
         recent_turns = history[-self.settings.full_history_summary_max_turns :]
         lines = [f"{turn.role.value}: {turn.content}" for turn in recent_turns]
-        return "\n".join(lines)
+        transcript = "\n".join(lines)
+        if summary and summary.strip():
+            return f"{SUMMARY_HEADER}\n{summary.strip()}\n\n{transcript}".rstrip()
+        return transcript
 
     def _build_full_history_reference(
         self, history: list[ChatTurn]
@@ -1145,6 +1964,9 @@ class AskService:
                     citation.article,
                     citation.clause,
                     citation.point,
+                    # Web citations have no document_id — tell them apart
+                    # by their page.
+                    citation.url,
                 )
                 if key not in seen:
                     seen.add(key)
@@ -1190,6 +2012,65 @@ class AskService:
                 merged.append(attachment)
         return merged
 
+    def _reformat_request(self, state: RAGState) -> str:
+        """What a single-answer reformat is asked to do: the user's words,
+        the guard's standalone version when it differs, and the user's two
+        previous messages — "câu trả lời đầu tiên" alone doesn't say
+        "translate it", the turn before did (and the guard's standalone
+        version can miss that too)."""
+        question = state["question"]
+        lines = [question]
+        full = (state.get("retrieval_query_vi") or "").strip()
+        if full and full != (state.get("question_vi") or question).strip():
+            lines.append(f"(Ý đầy đủ của yêu cầu: {full})")
+        earlier = [
+            turn.content.strip()[:REFORMAT_EARLIER_REQUEST_CHARS]
+            for turn in state.get("history", [])
+            if turn.role == ChatRole.USER and turn.content.strip()
+        ][-2:]
+        if earlier:
+            quoted = " | ".join(f'"{text}"' for text in earlier)
+            lines.append(f"(Tin nhắn trước đó của người dùng, cũ → mới: {quoted})")
+        return "\n".join(lines)
+
+    def _reformat_source_turn(
+        self, history: list[ChatTurn], which: int
+    ) -> ChatTurn | None:
+        """The answer a reformat re-presents (IntentClassification.
+        reformat_answer): `which` counts back from the latest real answer
+        (1 = latest), 0 = the oldest one the backend sent — "the first
+        answer" of the conversation, as far as the history window reaches.
+        A count beyond the window stops at the oldest. System-error turns
+        are skipped, as in _last_real_assistant_turn. Its citations go with
+        it: a reformat always works on ONE answer, so their "[[n]]" numbers
+        can't collide with another answer's.
+        """
+        if which == 1:
+            return self._last_real_assistant_turn(history)
+        answers = [
+            turn
+            for turn in history
+            if turn.role == ChatRole.ASSISTANT and not self._is_system_error_turn(turn)
+        ]
+        if not answers:
+            return None
+        if which <= 0:
+            return answers[0]
+        return answers[-min(which, len(answers))]
+
+    def _is_system_error_turn(self, turn: ChatTurn) -> bool:
+        return turn.status in (
+            AskStatus.SERVICE_UNAVAILABLE.value,
+            AskStatus.ERROR.value,
+        ) or any(
+            self._matches_sentinel(turn.content, translation)
+            for translations in (
+                SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS,
+                GENERATION_ERROR_ANSWER_TRANSLATIONS,
+            )
+            for translation in translations.values()
+        )
+
     def _last_real_assistant_turn(self, history: list[ChatTurn]) -> ChatTurn | None:
         """Finds the most recent REAL assistant turn, used as input for a
         reformat request ("put it in a table", "make it shorter"...). If
@@ -1207,15 +2088,7 @@ class AskService:
             last = remaining[-1]
             if last.role != ChatRole.ASSISTANT:
                 return None
-            is_system_error = any(
-                self._matches_sentinel(last.content, translation)
-                for translations in (
-                    SERVICE_UNAVAILABLE_ANSWER_TRANSLATIONS,
-                    GENERATION_ERROR_ANSWER_TRANSLATIONS,
-                )
-                for translation in translations.values()
-            )
-            if is_system_error:
+            if self._is_system_error_turn(last):
                 remaining = remaining[:-2]
                 continue
             return last
@@ -1225,55 +2098,25 @@ class AskService:
         turn = self._last_real_assistant_turn(history)
         return turn.content if turn else None
 
-    def _last_assistant_citations(self, history: list[ChatTurn]) -> list[Citation]:
-        """Citations to re-attach when reformatting the last real assistant
-        answer (see _reformat_node/the streaming reformat branch) — a
-        reformat does its own generation call with NO new retrieval, so
-        without this it would have no citations of its own even though the
-        reformatted text still carries the SAME "[[n]]" markers copied from
-        that original answer. Safe to match by index here because a
-        reformat only ever operates on ONE single source turn (never a
-        combination of several), so there's no risk of two different
-        turns' independently-numbered citation lists colliding.
-        """
-        turn = self._last_real_assistant_turn(history)
-        return turn.citations if turn else []
-
     def _resolve_retrieval_query(
         self,
         question: str,
-        history_text: str,
         retrieval_query_vi: str,
+        has_conversation: bool,
         has_image_attachment: bool = False,
     ) -> str:
-        """`question` here is ALWAYS question_vi (see the call site in
-        _retrieve_node). Same needs_rewrite condition as before (BEHAVIOR
-        of when a rewrite is needed hasn't changed), but this NO LONGER
-        calls generator.rewrite_query itself (a separate Gemini call) — it
-        uses retrieval_query_vi directly, which intent_guard already
-        computed WITHIN THE SAME classification call (see guard.md,
-        IntentGuardService), folding 2 sequential calls into 1. See
-        latency-optimization-notes.md item #10.
-        GenerationService.rewrite_query is still kept around (not deleted)
-        as a fallback path if evals later show this merge is less accurate.
+        """The query used for retrieval and web search — see
+        search_query.pick_search_query. `question` here is ALWAYS
+        question_vi (see the call site in _retrieve_node).
 
-        has_image_attachment also forces retrieval_query_vi to be trusted
-        even without a context-dependent pronoun: guard.md now asks the
-        model to fold legal keywords describing what it SEES in an attached
-        image into retrieval_query_vi (retrieval itself never looks at the
-        image — see the "attachments" field's comment in RAGState), so a
-        vague first-turn question like "ảnh này vi phạm luật gì" still needs
-        that enrichment even though there's no history to rewrite from.
+        retrieval_query_vi used to be trusted only when the question held
+        one of CONTEXT_DEPENDENT_WORDS, which missed follow-ups that just
+        leave the topic out ("Công ty có bị phạt không?") and long first
+        questions — both were searched word for word and found nothing.
         """
-        needs_rewrite = has_image_attachment or (
-            history_text.strip()
-            and any(word in question.lower() for word in CONTEXT_DEPENDENT_WORDS)
+        return pick_search_query(
+            question, retrieval_query_vi, has_conversation, has_image_attachment
         )
-
-        if not needs_rewrite:
-            return question
-
-        return retrieval_query_vi or question
 
     def _maybe_start_speculative_embed(
         self, question: str, history_text: str
@@ -1295,8 +2138,10 @@ class AskService:
            can trust question_vi == question without waiting for
            intent_guard to confirm it.
         2. The question contains no context-dependent keyword
-           (CONTEXT_DEPENDENT_WORDS) — meaning retrieval_query will also
-           == question (_resolve_retrieval_query won't need a rewrite).
+           (CONTEXT_DEPENDENT_WORDS) — a cheap guess that retrieval_query
+           will == question. With a conversation, intent_guard may still
+           fill a missing topic in (see _resolve_retrieval_query); the
+           guess is then just discarded.
 
         _consume_speculative_embed cross-checks the REAL retrieval_query
         (once intent_guard's result is available) against the `question`
@@ -1365,6 +2210,197 @@ class AskService:
         # well-grounded part of the question (a multi-part question where
         # the documents only cover one part).
         return " ".join(answer.strip().split()) == sentinel
+
+    def _clarify_mode(self, state: RAGState) -> str:
+        """ALLOW unless the feature is off or the last answer in history
+        was already a clarifying question — then ANSWER_NOW, so the user is
+        never asked twice in a row (the next turn must answer, stating its
+        assumptions)."""
+        if not self.settings.clarify_enabled:
+            return ClarifyMode.OFF
+        last = next(
+            (
+                turn
+                for turn in reversed(state.get("history", []))
+                if turn.role == ChatRole.ASSISTANT
+            ),
+            None,
+        )
+        if last is not None and last.status == AskStatus.CLARIFY.value:
+            return ClarifyMode.ANSWER_NOW
+        return ClarifyMode.ALLOW
+
+    def _start_clarify_decision(self, state: RAGState) -> Future | None:
+        """Starts GenerationService.decide_clarify on another thread, when
+        this turn may ask a clarifying question — None otherwise:
+        - clarifying is allowed (on, and never two in a row: _clarify_mode);
+        - there are sources to judge from (documents or web results) — with
+          none, the turn goes to the web or the "no data" reply, and asking
+          for a detail first would only delay that;
+        - the user didn't just ask to search the web ("tìm trên web giúp
+          tôi" follows up a question already asked);
+        - no attachments: the facts may be in the file, which only the
+          answer call reads.
+        """
+        if self._clarify_mode(state) != ClarifyMode.ALLOW:
+            return None
+        if not state.get("citations") or not state.get("reference_text"):
+            return None
+        if state.get("wants_web_search") or state.get("attachments"):
+            return None
+        return _CLARIFY_DECISIONS.submit(
+            self.generator.decide_clarify,
+            state["question"],
+            state.get("history_text", ""),
+            state["reference_text"],
+            state.get("language") or "Vietnamese",
+            tuple(_citation_label(c) for c in state["citations"]),
+        )
+
+    def _clarified_reply(
+        self, metrics: dict, settled: ClarifyDecision, usage: TokenUsage
+    ) -> dict:
+        """ask()'s result for a turn that asks settled.question instead of
+        answering; usage = the turn's usage before the decision."""
+        metrics["clarify_decision_ms"] = round(settled.elapsed_ms)
+        metrics["clarified"] = True
+        self._log_node("clarify")
+        return {
+            "answer": settled.question,
+            "citations": [],
+            "status": AskStatus.CLARIFY.value,
+            "token_usage": usage + settled.usage,
+        }
+
+    def _settle_clarify_decision(
+        self, decision: Future | None, started: float
+    ) -> ClarifyDecision | None:
+        """The decision, waiting for it until clarify_decision_timeout_seconds
+        after `started` (time.monotonic()); None when there is none (not
+        started, timed out, or failed)."""
+        if decision is None:
+            return None
+        remaining = self.settings.clarify_decision_timeout_seconds - (
+            time.monotonic() - started
+        )
+        try:
+            return decision.result(timeout=max(remaining, 0))
+        except Exception as exc:  # timeout, or decide_clarify raised
+            print(f"[clarify_decision] no decision in time, answering: {exc!r}")
+            return None
+
+    def _hold_for_clarify_decision(
+        self, answer_stream: Iterator[str], decision: Future | None, outcome: dict
+    ) -> Iterator[str]:
+        """The answer's chunks, released only once the clarify decision is
+        known. If it says ask, nothing is released: outcome["question"] is
+        set, the answer call is dropped, and the caller sends the question.
+        outcome["decision"] holds the decision (for usage/metrics), and
+        outcome["answer_first_chunk_ms"] when the answer model's first words
+        came — to see in node_metrics whether waiting for the decision ever
+        delays an answer.
+
+        The answer is read on its own thread so a quick "ask" decision is
+        sent at once, not after the answer model's first words (~20 s of
+        thinking). Normally the decision arrives well before those, so an
+        answered turn waits for nothing.
+
+        clarify_decision_mode "before": the decision is awaited first and
+        the answer stream (a generator, so its call hasn't started) is only
+        read when it says answer — a clarified turn never calls the answer
+        model.
+        """
+        if decision is None:
+            yield from answer_stream
+            return
+
+        started = time.monotonic()
+        if self.settings.clarify_decision_mode == "before":
+            # The answer generator hasn't been advanced yet, so its Gemini
+            # call hasn't started: wait for the decision first, and only
+            # then start the answer — or never start it.
+            settled = self._settle_clarify_decision(decision, started)
+            outcome["decision"] = settled
+            if settled is not None and settled.question:
+                outcome["question"] = settled.question
+                close = getattr(answer_stream, "close", None)
+                if close is not None:
+                    close()
+                return
+            yield from answer_stream
+            return
+
+        events: queue.Queue = queue.Queue()
+        stop = threading.Event()
+
+        def read_answer() -> None:
+            # The answer generator is only ever advanced and closed on this
+            # thread (a generator can't be closed from another thread while
+            # it runs).
+            try:
+                for chunk in answer_stream:
+                    if stop.is_set():
+                        break
+                    events.put(("chunk", chunk))
+            except BaseException as exc:  # handed to the caller's thread
+                events.put(("error", exc))
+            finally:
+                close = getattr(answer_stream, "close", None)
+                if close is not None:
+                    close()
+                events.put(("end", None))
+
+        threading.Thread(target=read_answer, daemon=True).start()
+        decision.add_done_callback(lambda _: events.put(("decided", None)))
+
+        held: list[str] = []
+        answer_done = False
+        try:
+            while True:
+                remaining = self.settings.clarify_decision_timeout_seconds - (
+                    time.monotonic() - started
+                )
+                try:
+                    kind, value = events.get(timeout=max(remaining, 0))
+                except queue.Empty:
+                    break  # out of time: answer without a decision
+                if kind == "chunk" and isinstance(value, ThoughtSummary):
+                    # Never part of the answer, so never held: shown while
+                    # the decision is still being made.
+                    yield value
+                elif kind == "chunk":
+                    if not held:
+                        outcome["answer_first_chunk_ms"] = round(
+                            (time.monotonic() - started) * 1000
+                        )
+                    held.append(value)
+                elif kind == "end":
+                    answer_done = True
+                elif kind == "error":
+                    raise value
+                else:  # "decided"
+                    break
+
+            # Same deadline: after a timeout this doesn't wait again.
+            settled = self._settle_clarify_decision(decision, started)
+            outcome["decision"] = settled
+            if settled is not None and settled.question:
+                outcome["question"] = settled.question
+                return
+
+            yield from held
+            while not answer_done:
+                kind, value = events.get()
+                if kind == "chunk":
+                    yield value
+                elif kind == "end":
+                    answer_done = True
+                elif kind == "error":
+                    raise value
+        finally:
+            # Asked instead, or the caller stopped reading (e.g. the answer
+            # turned out to be "no context"): let the reader drop the call.
+            stop.set()
 
     def _extract_no_context_text(self, answer: str) -> str | None:
         """None if answer isn't the "no relevant data" case, otherwise
@@ -1465,6 +2501,89 @@ class AskService:
             return citations
 
         return used
+
+    def _maybe_start_conditions_search(self, question: str, history_text: str) -> None:
+        """Starts the conditions search in the background, alongside the
+        intent guard (like _maybe_start_speculative_embed): a lite call
+        writes a query for a condition about the person the question is
+        about (ConditionsQueryService — e.g. "độ tuổi chịu trách nhiệm
+        hình sự"), then that query is embedded and its closest chunks
+        fetched by vector. _conditions_hits picks from them in
+        _retrieve_node. Off when retrieval_conditions_top_k is 0. Never
+        delays or fails a turn: a turn that isn't LEGAL just never reads
+        it; a slow or failed one adds nothing."""
+        self._conditions_search = None
+        limit = self.settings.retrieval_conditions_top_k
+        if limit <= 0 or not question.strip():
+            return
+        result: dict = {"query": "", "found": [], "usage": TokenUsage()}
+
+        def _run() -> None:
+            try:
+                query, usage = self.conditions_query.write(question, history_text)
+                result["query"], result["usage"] = query, usage
+                if not query:
+                    return
+                # Its own EmbeddingService: last_usage is per instance,
+                # and the main thread embeds at the same time.
+                vector = self.conditions_embedder.embed_text(query)
+                result["usage"] = usage + self.conditions_embedder.last_usage
+                # A few more than `limit`: clauses of one article come apart.
+                result["found"] = self.es_store.knn_search(vector, k=limit * 3)
+            except Exception as exc:  # noqa: BLE001 — an extra, never fatal
+                print(f"[retrieve] conditions search failed, skipped: {exc}")
+
+        thread = threading.Thread(target=_run, daemon=True)
+        thread.start()
+        self._conditions_search = {"thread": thread, "result": result}
+
+    def _conditions_hits(
+        self, hits: list[tuple[dict, float]]
+    ) -> tuple[list[tuple[dict, float]], TokenUsage]:
+        """The articles from the conditions search
+        (_maybe_start_conditions_search) to add after the main results, so
+        the decision and the answer see e.g. the age of criminal
+        responsibility next to the article on the act — and its usage.
+
+        Waits for it at most conditions_query_timeout_seconds (it normally
+        finished during the guard). Only the retrieval_conditions_top_k
+        closest articles are looked at (by vector: knn_search's score says
+        how close a chunk is, unlike RRF), each kept only if close enough
+        (retrieval_conditions_min_similarity — the corpus may not have the
+        condition at all) and not already among `hits` (the main search
+        found it: nothing to add, rather than the next, weaker one)."""
+        search = getattr(self, "_conditions_search", None)
+        self._conditions_search = None
+        if search is None:
+            return [], TokenUsage()
+        search["thread"].join(timeout=self.settings.conditions_query_timeout_seconds)
+        if search["thread"].is_alive():
+            print("[retrieve] conditions search still running, skipped")
+            return [], TokenUsage()
+        result = search["result"]
+        query, found = result["query"], result["found"]
+        if not query:
+            return [], result["usage"]
+        limit = self.settings.retrieval_conditions_top_k
+        seen = {_article_key(source) for source, _ in hits}
+        closest: list[tuple[dict, float]] = []
+        for source, score in found:
+            if _article_key(source) not in {_article_key(s) for s, _ in closest}:
+                closest.append((source, score))
+            if len(closest) >= limit:
+                break
+        extra = [
+            (source, score)
+            for source, score in closest
+            if score >= self.settings.retrieval_conditions_min_similarity
+            and _article_key(source) not in seen
+        ]
+        print(
+            f"[retrieve] conditions query={query[:80]!r} closest="
+            f"{[(_article_key(s)[1], round(sc, 3)) for s, sc in closest]} "
+            f"added={[_article_key(s)[1] for s, _ in extra]}"
+        )
+        return extra, result["usage"]
 
     def _expand_hits_to_full_articles(
         self,
@@ -1589,15 +2708,22 @@ class AskService:
     ) -> tuple[str, list[Citation]]:
         reference_blocks: list[str] = []
         citations: list[Citation] = []
+        today = today_in_vietnam()
 
         for index, (source, score) in enumerate(hits, start=1):
             content = source["content"]
             metadata = source["metadata"]
             label = self.citation_formatter.format_label(metadata)
+            # Số hiệu / ngày hiệu lực / tình trạng hiệu lực, when the admin
+            # entered them — see document_validity.py and system.md rule 3a.
+            validity = "".join(
+                f"{line}\n" for line in validity_lines(metadata, today)
+            )
 
             reference_blocks.append(
                 f"--- TÀI LIỆU {index} (điểm: {score:.4f}) ---\n"
                 f"Nguồn: {label}\n"
+                f"{validity}"
                 f"Nội dung: {content}\n"
             )
 
@@ -1614,6 +2740,16 @@ class AskService:
                     document_id=metadata.get("document_id"),
                     score=score,
                     page=metadata.get("page"),
+                    document_number=metadata.get("document_number"),
+                    issued_date=metadata.get("issued_date"),
+                    effective_date=metadata.get("effective_date"),
+                    expired_date=metadata.get("expired_date"),
+                    validity_status=(
+                        effective_status(metadata, today)
+                        if any(metadata.get(key) for key in VALIDITY_METADATA_KEYS)
+                        else None
+                    ),
+                    replaced_by=metadata.get("replaced_by"),
                 )
             )
 

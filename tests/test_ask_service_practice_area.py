@@ -18,7 +18,9 @@ def _service_with_no_retrieval_hits(monkeypatch, intent: AskIntent) -> AskServic
     service = AskService()
     seen = {}
 
-    def _fake_classify(question, history_text="", attachments=None, practice_areas=None):
+    def _fake_classify(
+        question, history_text="", attachments=None, practice_areas=None, persona=None
+    ):
         seen["practice_areas"] = practice_areas
         return IntentClassification(
             intent=intent,
@@ -36,7 +38,11 @@ def _service_with_no_retrieval_hits(monkeypatch, intent: AskIntent) -> AskServic
     monkeypatch.setattr(service, "_retrieve_node", lambda state: {"citations": []})
     monkeypatch.setattr(service, "_route_retrieval", lambda state: "khong_co_du_lieu")
     monkeypatch.setattr(
-        service.generator, "translate_fixed_answer", lambda text, language: text
+        service.generator,
+        "compose_response_stream",
+        lambda kind, question, history_text, language, repeat_count, fallback_text, practice_area_name=None, persona="client": iter(
+            [fallback_text]
+        ),
     )
     service.seen = seen
     return service

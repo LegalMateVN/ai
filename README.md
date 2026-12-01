@@ -37,6 +37,9 @@ Scope of this repo stays narrow:
 
 The service is **stateless per request**: it keeps no conversation memory,
 the backend resends history (with attachments and citations) every turn.
+The backend also keeps a rolling summary of each session's older turns and
+sends it as `history_summary`; prompts read it first, then the last 3
+question/answer pairs verbatim (see [Conversation memory](#conversation-memory)).
 
 ### Alignment with the project spec
 
@@ -87,12 +90,17 @@ class):
 | `POSTGRES_VECTOR_DIMENSIONS` | 768 | pgvector column width, backup chunk store |
 | `ELASTICSEARCH_URL`, `ELASTICSEARCH_INDEX` | `http://localhost:9200` / `legal_hybrid_index` | primary retrieval store (hybrid BM25 + KNN) |
 | `RERANK_ENABLED`, `COHERE_API_KEY`, `RERANK_MODEL`, `RERANK_CANDIDATE_POOL_SIZE`, `RERANK_TIMEOUT_SECONDS`, `RERANK_MIN_RELEVANCE_SCORE` | false / … | optional Cohere reranking pass over retrieved chunks; `COHERE_API_KEY` only required when enabled |
+| `TAVILY_API_KEY`, `WEB_SEARCH_ENABLED`, `WEB_SEARCH_OFFICIAL_DOMAINS`, `WEB_SEARCH_MIN_SCORE`, `WEB_SEARCH_CACHE_TTL_SECONDS` | empty / true / … | web search (Tavily) when the legal document store has nothing for a legal question; off while `TAVILY_API_KEY` is empty (see `ai-upgrade-plan.md`, part 3) |
 | `BACKEND_API_URL`, `BACKEND_API_TIMEOUT_SECONDS`, `LAWYER_ASSISTANT_MAX_TOOL_ROUNDS` | `http://localhost:3000` / 10 / 7 | `fe-be` backend whose **public** lawyer endpoints the lawyer assistant calls as tools (no auth header is ever sent); Docker overrides it to `http://legalai_backend:3000` |
+| `STAFF_ASSISTANT_MAX_TOOL_ROUNDS` | 5 | Gemini calls allowed for one lawyer or admin data question (`staff_data` node), the last one without tools; reads `/assistant-data/lawyer/*` or `/assistant-data/admin/*` on the same `BACKEND_API_URL` with the per-question data token |
 | `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_BUCKET`, `MINIO_SECURE` | localhost:9000 / minioadmin / minioadmin123 / legal-documents / false | **same MinIO bucket `fe-be` uploads to** — this service reads document bytes by `object_key`, it's never sent file contents over HTTP |
 | `DEFAULT_GEMINI_MODEL` | `gemini-3.8-flash` | fallback only, same override pattern as `DEFAULT_GEMINI_PROVIDER` |
 | `GENERATION_TEMPERATURE` | 0.3 | main answer-generation call |
-| `CHAT_HISTORY_MAX_TURNS` | 5 | recent turns included in the prompt |
+| `CHAT_HISTORY_WINDOW_PAIRS`, `CHAT_HISTORY_PENDING_PAIRS` | 3 / 1 | question/answer pairs kept verbatim in the prompt; with a `history_summary`, up to `PENDING` more pairs the summary doesn't cover yet are kept too — see [Conversation memory](#conversation-memory) |
+| `INTENT_GUARD_HISTORY_PAIRS`, `INTENT_GUARD_HISTORY_ANSWER_CHARS` | 2 / 600 | the smaller history view the intent guard gets (summary + last pairs, each answer cut) |
+| `HISTORY_SUMMARY_MAX_WORDS`, `HISTORY_SUMMARY_MAX_OUTPUT_TOKENS` | 500 / 2048 | `/summarize-history` target length and token cap (~1.6 tokens per Vietnamese word, plus the 256 thinking budget) |
 | `RETRIEVAL_TOP_K`, `RETRIEVAL_KNN_K`, `RETRIEVAL_NUM_CANDIDATES`, `RETRIEVAL_RRF_K`, `RETRIEVAL_MIN_RRF_SCORE` | 5 / 10 / 50 / 60 / 0.015 | hybrid-search tuning, see [Retrieval mechanics](#retrieval-mechanics) |
+| `RETRIEVAL_CONDITIONS_TOP_K`, `RETRIEVAL_CONDITIONS_MIN_SIMILARITY`, `CONDITIONS_QUERY_THINKING_BUDGET`, `CONDITIONS_QUERY_TIMEOUT_SECONDS` | 1 / 0.90 / 0 / 4 | extra article for the general condition a case turns on (0 = off), see [Retrieval mechanics](#retrieval-mechanics) |
 | `INTENT_GUARD_MAX_OUTPUT_TOKENS`, `INTENT_GUARD_THINKING_BUDGET`, `REWRITE_MAX_OUTPUT_TOKENS`, `TITLE_MAX_OUTPUT_TOKENS`, `REFORMAT_MAX_OUTPUT_TOKENS`, `TRANSLATE_FIXED_ANSWER_MAX_OUTPUT_TOKENS` | various | token/thinking-budget caps for the smaller, non-main-answer Gemini calls |
 | `NODE_METRICS_ENABLED`, `NODE_METRICS_LOG_PATH`, `NODE_METRICS_MAX_BYTES`, `NODE_METRICS_BACKUP_COUNT` | true / `logs/node_metrics.jsonl` / 5MB / 5 | per-node latency logging (request id + node name + duration only, no question/answer content) — see [scripts/](#debuggingops-scripts) for tools to read it |
 | `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | unset / `legalmate` | **only** used by `evals/run_eval.py` and `scripts/debug_ask.py` — tracing is deliberately never enabled on real traffic (data-privacy decision) |
@@ -156,10 +164,11 @@ Interactive, always-accurate reference: **http://localhost:8000/docs**
 | POST | `/ingestions/documents` | ingest a document already uploaded to MinIO by the backend (`{documentId, objectKey, originalFileName?, title?}`) — runs parse → normalize → chunk → embed → store, returns chunk counts |
 | DELETE | `/ingestions/documents/{document_id}/chunks` | delete all chunks for a document (both stores) |
 | PATCH | `/ingestions/documents/{document_id}/metadata` | update the stored document title on existing chunks (e.g. after a rename) |
-| POST | `/ask` | non-streaming RAG answer (`{question, history, target_words, max_output_tokens, style_key, attachments, gemini_provider?, gemini_model?, practice_areas?}` → `{answer, citations, status, token_usage, language, practice_area, lawyers, booking}`) |
+| POST | `/ask` | non-streaming RAG answer (`{question, history, history_summary?, target_words, max_output_tokens, style_key, attachments, gemini_provider?, gemini_model?, practice_areas?}` → `{answer, citations, status, token_usage, language, practice_area, lawyers, booking}`) |
 | POST | `/ask/stream` | same as `/ask`, but `text/event-stream` (SSE) — see [Streaming](#streaming) |
 | POST | `/titles` | generate a short conversation title from a question+answer pair |
 | POST | `/titles/stream` | streaming variant of `/titles` |
+| POST | `/summarize-history` | fold turns that left a session's recent window into its rolling summary (`{old_summary?, turns, language?, gemini_provider?}` → `{summary, token_usage}`); lite model, 502 when Gemini fails — see [Conversation memory](#conversation-memory) |
 | POST | `/attachments/resolve` | eagerly parse/OCR a chat attachment the moment the user picks it (before Send), so the extracted text is ready without re-downloading at send-time |
 
 ### LLM provider / model selection
@@ -244,6 +253,7 @@ START -> intent_guard -> retrieve -> generate -> END
                        -> reformat -> END
                        -> lawyer_lookup -> END
                        -> platform_guide -> END
+                       -> staff_data -> END   (lawyers and admins only)
                        -> safety_fallback / out_of_scope_fallback /
                           security_fallback / service_unavailable_fallback -> END
 retrieve -> fallback -> END   (no chunks found)
@@ -251,14 +261,20 @@ retrieve -> fallback -> END   (no chunks found)
 
 1. **`intent_guard`** — a keyword blocklist catches obvious prompt-injection
    attempts without calling the LLM; otherwise Gemini classifies the
-   question (JSON mode) into `LEGAL` / `LAWYER` / `GUIDE` / `UNSAFE` / `OUT_OF_SCOPE` /
+   question (JSON mode) into `LEGAL` / `LAWYER` / `GUIDE` / `MY_DATA` (only
+   offered when the asker is a lawyer or an admin, each with their own
+   description of it) / `UNSAFE` / `OUT_OF_SCOPE` /
    `PROMPT_INJECTION` / `SERVICE_UNAVAILABLE` (fails closed after repeated
    Gemini errors), and also returns whether it's reformat-only, a greeting,
    the detected language, and a Vietnamese translation of the question
    (the corpus is Vietnamese-only, so retrieval always searches in
    Vietnamese regardless of the question's language).
-2. **`retrieve`** — optionally rewrites the query (for context-dependent
-   follow-ups like "vậy còn..."), embeds it, runs hybrid search (see
+2. **`retrieve`** — searches with the standalone query the intent guard
+   wrote (`retrieval_query_vi`: a follow-up like "vậy còn..." or "Công ty có
+   bị phạt không?" gets the earlier topic filled in; a long story is
+   condensed to one legal search query, keeping details that decide the law
+   such as age or property value; a short question stays verbatim — the
+   answer itself still reads the user's own question), embeds it, runs hybrid search (see
    below), optionally reranks with Cohere, builds the numbered reference
    block + `Citation` list for the prompt.
 3. **`generate`** — calls Gemini with a system prompt combining a fixed
@@ -297,9 +313,133 @@ retrieve -> fallback -> END   (no chunks found)
    `GET /platform-settings` on every answer, so an admin's change applies at
    once; if it can't be read, the model is told not to state a figure.
    Update the guide whenever `fe-be`'s screens, labels or flows change.
+6b. **`staff_data`** (`MY_DATA` questions of a **lawyer** about their own
+   work — "how many bookings today", "earnings this month against last",
+   "which client came back most", "what did I advise An last time") —
+   `StaffAssistantService` runs Gemini function calling over nine tools
+   backed by `fe-be`'s `GET /assistant-data/lawyer/*` routes
+   (`StaffDataClient`), design in `fe-be/staff-ai-assistant.md`. The backend
+   sends `persona: "lawyer"` and a `data_token` it signed for that account
+   and question (5 minutes, only valid on `/assistant-data`, never the
+   user's login token); the routes take no account id, so the model can
+   only ever read the asker's own data. Read-only: asked to accept a
+   booking or withdraw, it says so and links the page. Status `staff_data`,
+   plus `links` (`{label, href}` portal pages for "Xem chi tiết" cards). A
+   lawyer's `LAWYER` question gets the directory tools without
+   `prepare_booking`. A client never sees the `MY_DATA` label, and a
+   question without a data token can't reach this node.
+   An **admin** (`persona: "admin"`) gets the same node with their own nine
+   tools over `GET /assistant-data/admin/*` (`staff_admin_tools.py`,
+   `prompts/staff_assistant/admin_system.md`): platform overview, finance
+   (the finance screen's figures plus money moved per period), the queues
+   to work through, top lawyers, supply and demand per practice area, one
+   consultation by slug (a pasted page address works), one account by email
+   or name, the document library and the AI question statistics. Each tool
+   says which admin pages its answer links to, so the cards never come from
+   the model.
 7. **`reformat`** handles "restate/shorten/translate the previous answer"
-   without a new retrieval pass, reusing the last real assistant answer
-   from `history`.
+   without a new retrieval pass, reusing a real assistant answer from
+   `history` — any kind (a greeting or a refusal too), the latest by
+   default; the guard's `reformat_answer` picks an older one ("dịch câu
+   trả lời đầu tiên"). Greetings, refusals and "no data" replies for a
+   lawyer add `prompts/responses/audience_lawyer.md`, so a lawyer is never
+   told to find a lawyer. A lawyer's `LAWYER` and `GUIDE` questions get the same care:
+   `lawyer_assistant/asker_lawyer.md` (themselves left out of the search,
+   read from the backend's `/assistant-data/lawyer/me`) and
+   `platform_guide/asker_lawyer.md` (only the lawyer part of the guide).
+   An admin gets the `audience_admin.md`, `lawyer_assistant/asker_admin.md`
+   (public lawyer info, no booking) and `platform_guide/asker_admin.md`
+   (the admin portal's how-to, which the shared guide doesn't have)
+   variants.
+
+### Conversation memory
+
+Each prompt that reads the conversation (`generate`, `generate_web`,
+rewrite, the lawyer assistant, the platform guide) sees it as:
+
+```
+[TÓM TẮT CÁC LƯỢT TRƯỚC]   history_summary, when the backend sent one
+[CÁC LƯỢT GẦN NHẤT]        last CHAT_HISTORY_WINDOW_PAIRS pairs, verbatim
+(current question)
+```
+
+- The window is cut by **pairs**, never starting with an answer whose
+  question was dropped, and `[[n]]` citation markers are removed from past
+  turns (`src/services/chat_history.py`).
+- The intent guard (runs on every question) gets only the summary and the
+  last `INTENT_GUARD_HISTORY_PAIRS` pairs, each answer cut to
+  `INTENT_GUARD_HISTORY_ANSWER_CHARS`.
+- "Summarize the whole conversation" reads the summary, then the turns sent.
+- The backend owns the summary: after an answer, once 2 pairs have left the
+  window unsummarized, it calls `POST /summarize-history` in the background
+  (prompt `generation/summarize_history.md`: internal memory of facts —
+  situation, parties, dates, amounts, places, conclusions, articles cited,
+  what the user wants — merged into the old summary, ≤ ~500 words). Because
+  it summarizes in batches of 2, one pair can wait between the window and
+  the summary; that is what `CHAT_HISTORY_PENDING_PAIRS` keeps.
+- No summary (new or old session, or the background call failed): just the
+  window; the next summary call catches up.
+
+### Clarifying questions
+
+When a missing fact would flip the legal conclusion for the user's own
+situation, the assistant asks back (status `clarify`) instead of answering
+"it depends". The decision model picks what to ask and how many things:
+every fact the YES/NO conclusion needs, with no cap on count or length (ai-upgrade-plan.md F3/F4, steps 4.9–4.10).
+
+- `GenerationService.decide_clarify` is a separate call, by default to the
+  lite `INTENT_GUARD_MODEL` thinking automatically (temperature 0, prompts
+  `generation/clarify_decision.md` + `clarify_decision_input.md`). It reads
+  the same history and source blocks the answer will use and returns JSON
+  `{reason, sources_relevant, own_case_missing_fact, flips_yes_no,
+  question}`: one boolean per condition, and the turn asks only when all
+  three are true. Today's date (Vietnam time) goes into the input, so a
+  birth date gives an age. `reason` is never shown; the log line has its
+  first 200 characters (it retells the user's situation) and the labels of
+  the sources it judged from. The full reason is on `ClarifyDecision`.
+- `CLARIFY_DECISION_MODE=parallel` (default): it starts **alongside** the
+  answer call (`AskService._start_clarify_decision`). The answer is read on
+  its own thread and held until the decision is known
+  (`_hold_for_clarify_decision`): "ask" sends the question at once and drops
+  the answer before anything was shown; "answer" streams as usual. `before`:
+  the decision runs first and the answer call only starts if it says answer.
+- `CLARIFY_DECISION_MODEL` (empty = lite; `answer` = the turn's answer
+  model; or any model name) and `CLARIFY_DECISION_THINKING_BUDGET` (-1 =
+  automatic, default; 0 = none) choose the decider. The lite model was
+  picked on Vertex (ai-upgrade-plan.md F4); automatic thinking since
+  LegalMateVN/ai#36 (the multi-fact prompt): without it the model ignored
+  the narrow common-sense rule; decision ~6 s instead of ~1.5 s, hidden
+  behind the answer when the turn answers.
+- It only runs when clarifying is allowed (`CLARIFY_ENABLED`, and never two
+  clarifications in a row), there are sources (documents or web results),
+  the user didn't ask to search the web, and there are no attachments.
+- Any failure (a Vertex 429 included: no retry), a reply past
+  `CLARIFY_DECISION_TIMEOUT_SECONDS` (30 s from when the decision starts;
+  the Gemini call itself is cut at the same time, so it frees its thread)
+  or a "question" with no "?" (or with "[[n]]") means "answer now", with no
+  fixed reply. `CLARIFY_DECISION_MAX_OUTPUT_TOKENS` (16384) caps its
+  thinking + JSON.
+- A Vietnamese question of 4+ words with no diacritic at all (the model
+  does this now and then) gets them back from one more call, no thinking
+  (`generation/restore_diacritics.md`, ~1 s, within the same 30 s). The
+  result is used only if it is the same text with diacritics added;
+  otherwise the turn answers.
+- The answer prompts (`system.md`, `system_web.md`) carry nothing about
+  clarifying, so the system prompt is byte-identical in every mode and keeps
+  Gemini's implicit prefix cache (step 4.7). On the turn after a
+  clarification, "answer now and state your assumptions" goes into the user
+  turn (`clarify_answer_now.md`).
+- `prompt_overlap.py` logs (never acts on) the longest run an answer copies
+  from its prompts; node_metrics rows for `generate`/`generate_web` carry
+  `prompt_overlap`, `clarify_decision_ms`, `answer_first_chunk_ms` and
+  `clarified`.
+- Measure it with `poetry run python evals/run_clarify_eval.py [--repeat 3]
+  [--workers 4] [--out rows.jsonl]`: clarify rate per group (the held-out
+  cases, never used to tune the prompt, reported apart), time to the first
+  chunk, decision time, errors/timeouts, turn tokens and Vietnamese
+  clarifications without diacritics. The decision
+  settings above are read from the environment, so one run per
+  configuration compares them.
 
 ### Retrieval mechanics
 
@@ -307,6 +447,25 @@ retrieve -> fallback -> END   (no chunks found)
 and a BM25 keyword search in parallel and fuses the two rankings with
 **Reciprocal Rank Fusion** (`score = Σ 1 / (RRF_K + rank)`), then filters
 out anything below `RETRIEVAL_MIN_RRF_SCORE`.
+
+**General conditions.** The main query follows the act or benefit asked
+about, so an article in the general part of a law — the age of criminal
+responsibility (Điều 12 BLHS), the retirement age, criminal or civil
+capacity — rarely makes the top results, although the conclusion for the
+person in the question turns on it. At the start of a turn, alongside the
+intent guard, `AskService._maybe_start_conditions_search` asks the lite
+model (`ConditionsQueryService`, `retrieval/conditions_query.md`, no
+thinking) for a query about such a condition — only when the person may be
+a minor, the question is about a pension, or the story points to lost
+capacity; "" otherwise — then embeds it and fetches its closest chunks by
+vector (`ElasticsearchChunkStore.knn_search`). `_retrieve_node` adds the
+closest `RETRIEVAL_CONDITIONS_TOP_K` (1) article after the main ones, only
+if its similarity is at least `RETRIEVAL_CONDITIONS_MIN_SIMILARITY` (0.90;
+the corpus may not have the condition) and it isn't among the main results
+already. A turn waits for it at most `CONDITIONS_QUERY_TIMEOUT_SECONDS`;
+it normally finishes during the guard. The guard's own prompt is
+unchanged: as a guard field, this query made the lite guard rewrite its
+main query and lose articles. Web search is unchanged.
 
 ### Citations
 
@@ -343,6 +502,24 @@ on it.** Evaluators: `status_matches_expected` (routing correctness),
 
 ```bash
 poetry run python evals/run_eval.py   # requires LANGSMITH_API_KEY in .env
+poetry run python evals/run_eval.py --local --workers 3 --out rows.jsonl   # no LangSmith
+```
+
+`--local` runs the same target and evaluators without LangSmith (which
+only stores and shows the results): one line per case, each evaluator's
+passed / graded, the failed cases, and `--out` keeps every case as a JSON
+line to compare two runs; `--only questions.txt` reruns a list.
+
+`evals/run_search_query_eval.py` checks the search query the intent guard
+writes (`evals/search_query_cases.py`: follow-ups whose topic must be filled
+in, a topic switch that must not drag the old topic along, long first
+questions that must be condensed while keeping the details that decide the
+law — age, property value, alcohol level, injury rate, child's age — short
+questions that must stay verbatim, English questions that must come out in
+Vietnamese) against the real model — no LangSmith needed:
+
+```bash
+poetry run python evals/run_search_query_eval.py vertex_ai 3   # provider, rounds
 ```
 
 ## Shared infrastructure with fe-be

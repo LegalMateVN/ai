@@ -28,6 +28,8 @@ RULES = {
     "reminderBeforeMinutes": 10,
     "scheduleHorizonDays": 14,
     "joinEarlyMinutes": 5,
+    "roomGraceMinutes": 5,
+    "noShowCancelMinutes": 10,
     "earningHoldHours": 72,
     "minWithdrawalAmount": 50000,
     "dailyWithdrawalLimit": 20000000,
@@ -86,6 +88,16 @@ def test_values_read_the_way_the_guide_does():
     assert values["instant_response"] == "90 giây"
     assert values["min_withdrawal"] == "50.000 ₫"
     assert values["max_topup"] == "50.000.000 ₫"
+
+
+def test_the_room_grace_is_quoted_and_left_unsaid_when_missing():
+    assert guide_values(RULES)["room_grace"] == "5 phút"
+    assert guide_values(RULES)["no_show_cancel"] == "10 phút"
+    older = {key: value for key, value in RULES.items() if key != "roomGraceMinutes"}
+    values = guide_values(older)
+    assert values["room_grace"] == UNKNOWN_VALUE
+    # Only that one: the rest of the rules still read.
+    assert values["cancel_cutoff"] == "45 phút"
 
 
 def test_the_guide_quotes_the_live_rules(dummy_settings_env):
@@ -148,3 +160,15 @@ def test_an_empty_answer_counts_as_an_error(dummy_settings_env):
     result = service.answer("làm sao nạp tiền vào ví", "", "Vietnamese", 2048)
 
     assert result.status == AskStatus.ERROR.value
+
+
+def test_a_lawyer_gets_only_the_lawyer_part_and_portal_links(dummy_settings_env):
+    service = _service()
+    service.answer("bật tư vấn ngay thế nào", "", "Vietnamese", 2048, persona="lawyer")
+    lawyer_prompt = _system(service)
+
+    client_service = _service()
+    client_service.answer("bật tư vấn ngay thế nào", "", "Vietnamese", 2048)
+
+    assert "NGƯỜI HỎI LÀ LUẬT SƯ" in lawyer_prompt
+    assert "NGƯỜI HỎI LÀ LUẬT SƯ" not in _system(client_service)

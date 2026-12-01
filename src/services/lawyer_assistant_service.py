@@ -18,8 +18,30 @@ from src.services.language_detection import detect_language_offline
 from src.services.lawyer_directory_client import VIETNAM_TZ, LawyerDirectoryClient
 
 SYSTEM_PROMPT_TEMPLATE = load_prompt("lawyer_assistant/system.md")
+# Added when a lawyer asks about the platform's lawyers, see AskingLawyer.
+ASKER_LAWYER_PROMPT = load_prompt("lawyer_assistant/asker_lawyer.md")
+# Added when an admin asks: they look after the lawyers, they don't hire one.
+ASKER_ADMIN_PROMPT = load_prompt("lawyer_assistant/asker_admin.md")
 
-USER_PROMPT_TEMPLATE = """[LỊCH SỬ HỘI THOẠI]
+
+class AskingLawyer(NamedTuple):
+    """The lawyer asking, when it isn't a client (read from the backend's
+    /assistant-data/lawyer/me with the question's data token): they get no
+    booking tool, are talked to as a colleague, and are left out of the
+    search results. Both fields are None when /me couldn't be read — the
+    rest still applies."""
+
+    name: str | None
+    slug: str | None
+
+# The current time goes in the user turn, not the system prompt: the
+# system prompt stays byte-for-byte the same across requests so Gemini's
+# implicit cache can reuse it (a timestamp near its top changed the prefix
+# every minute).
+USER_PROMPT_TEMPLATE = """[BÂY GIỜ LÀ]
+{now}
+
+[LỊCH SỬ HỘI THOẠI]
 {history_text}
 
 [CÂU HỎI HIỆN TẠI]
@@ -49,7 +71,9 @@ def _vietnam_now_text(now: datetime) -> str:
 
 
 def _tool_declarations(
-    practice_areas: list[PracticeAreaOption], provinces: list[str]
+    practice_areas: list[PracticeAreaOption],
+    provinces: list[str],
+    allow_booking: bool = True,
 ) -> list[types.FunctionDeclaration]:
     # Areas and provinces go in as enums so the model can only ask for
     # values the backend's filters actually match (both are exact-match
@@ -83,7 +107,7 @@ def _tool_declarations(
             "description": "Tỉnh/thành nơi luật sư hành nghề",
         }
 
-    return [
+    declarations = [
         types.FunctionDeclaration(
             name="search_lawyers",
             description=(
@@ -157,6 +181,11 @@ def _tool_declarations(
             },
         ),
     ]
+    # A lawyer asking about other lawyers (persona "lawyer") can't book one:
+    # the booking tool is left out rather than refused after the fact.
+    if not allow_booking:
+        declarations = [d for d in declarations if d.name != "prepare_booking"]
+    return declarations
 
 
 class LawyerAssistantService:
@@ -200,6 +229,9 @@ class LawyerAssistantService:
         practice_areas: list[PracticeAreaOption],
         max_output_tokens: int,
         now: datetime | None = None,
+        allow_booking: bool = True,
+        asker: AskingLawyer | None = None,
+        persona: str = "client",
     ) -> LawyerAnswer:
         usage = TokenUsage()
         # slug -> name of every lawyer a tool returned this turn, to map the
@@ -214,20 +246,30 @@ class LawyerAssistantService:
             print(f"[lawyer_assistant] provinces unavailable: {exc}")
             provinces = []
 
+        if asker is not None or persona == "admin":
+            allow_booking = False
+        system_instruction = SYSTEM_PROMPT_TEMPLATE.format(
+            language=language,
+            practice_areas_text="\n".join(
+                f"- {area.slug}: {area.name}" for area in practice_areas
+            )
+            or "(không có)",
+        )
+        if asker is not None:
+            system_instruction += "\n\n" + ASKER_LAWYER_PROMPT.format(
+                name=f"LS. {asker.name}" if asker.name else ""
+            )
+        elif persona == "admin":
+            system_instruction += "\n\n" + ASKER_ADMIN_PROMPT
         config = types.GenerateContentConfig(
             model_selection_config=self._model_selection_config(),
-            system_instruction=SYSTEM_PROMPT_TEMPLATE.format(
-                now=_vietnam_now_text(now or datetime.now(timezone.utc)),
-                language=language,
-                practice_areas_text="\n".join(
-                    f"- {area.slug}: {area.name}" for area in practice_areas
-                )
-                or "(không có)",
-            ),
+            system_instruction=system_instruction,
             temperature=0.2,
             tools=[
                 types.Tool(
-                    function_declarations=_tool_declarations(practice_areas, provinces)
+                    function_declarations=_tool_declarations(
+                        practice_areas, provinces, allow_booking
+                    )
                 )
             ],
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
@@ -239,6 +281,7 @@ class LawyerAssistantService:
                 parts=[
                     types.Part.from_text(
                         text=USER_PROMPT_TEMPLATE.format(
+                            now=_vietnam_now_text(now or datetime.now(timezone.utc)),
                             history_text=history_text.strip() or "(không có)",
                             question=question,
                         )
@@ -300,7 +343,11 @@ class LawyerAssistantService:
                             types.Part.from_function_response(
                                 name=call.name,
                                 response=self._run_tool(
-                                    call.name, call.args or {}, seen, booking
+                                    call.name,
+                                    call.args or {},
+                                    seen,
+                                    booking,
+                                    asker.slug if asker else None,
                                 ),
                             )
                             for call in calls
@@ -326,6 +373,7 @@ class LawyerAssistantService:
         args: dict[str, Any],
         seen: dict[str, str],
         booking: list[BookingDraft],
+        own_slug: str | None = None,
     ) -> dict[str, Any]:
         print(f"[lawyer_assistant] tool={name} args={args}")
         try:
@@ -339,6 +387,8 @@ class LawyerAssistantService:
                     max_price=args.get("max_price"),
                     sort=args.get("sort"),
                 )
+                # A lawyer asking "who is good at X" isn't shown themselves.
+                lawyers = [lawyer for lawyer in lawyers if lawyer["slug"] != own_slug]
                 seen.update({lawyer["slug"]: lawyer["name"] for lawyer in lawyers})
                 return {"lawyers": lawyers}
             if name == "get_lawyer_profile":
