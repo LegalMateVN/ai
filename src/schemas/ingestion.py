@@ -3,6 +3,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.core.gemini_provider import GeminiProvider
+
 ValidityStatus = Literal["in_force", "expired", "partially_expired"]
 
 
@@ -69,6 +71,10 @@ class IngestDocumentRequest(DocumentValidityFields):
     object_key: str = Field(..., alias="objectKey")
     original_file_name: str | None = Field(default=None, alias="originalFileName")
     title: str | None = None
+    # The provider the admin picked in fe-be (/admin/ai-management), so the
+    # chunks are embedded the way the chat is answered. An older fe-be that
+    # doesn't send it gets DEFAULT_GEMINI_PROVIDER.
+    gemini_provider: GeminiProvider | None = Field(default=None, alias="geminiProvider")
 
 
 class IngestDocumentResponse(BaseModel):
