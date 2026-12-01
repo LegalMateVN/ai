@@ -8,6 +8,7 @@ from datetime import date
 
 from fastapi.testclient import TestClient
 
+from src.core.gemini_provider import GeminiProvider
 from src.schemas.ingestion import IngestDocumentRequest, UpdateDocumentMetadataRequest
 from src.services.ask_service import AskService
 from src.services.document_validity import (
@@ -160,6 +161,10 @@ def test_update_request_only_set_keeps_explicit_nulls_and_skips_missing():
 
 class _FakeIngestion:
     calls: list[tuple] = []
+    providers: list = []
+
+    def __init__(self, gemini_provider=None):
+        _FakeIngestion.providers.append(gemini_provider)
 
     def update_document_metadata(self, document_id, fields):
         _FakeIngestion.calls.append(("update", document_id, fields))
@@ -188,6 +193,7 @@ def _client(monkeypatch) -> TestClient:
     import src.api.ingestion as ingestion_api
 
     _FakeIngestion.calls = []
+    _FakeIngestion.providers = []
     monkeypatch.setattr(ingestion_api, "IngestionService", _FakeIngestion)
     from src.main import app
 
@@ -243,6 +249,56 @@ def test_ingest_passes_only_given_validity_fields(dummy_settings_env, monkeypatc
     assert _FakeIngestion.calls == [
         ("ingest", 7, {"validity_status": "expired", "replaced_by": "Luật Đất đai 2024"})
     ]
+    # An fe-be that doesn't send the provider: DEFAULT_GEMINI_PROVIDER.
+    assert _FakeIngestion.providers == [None]
+
+
+def test_ingest_embeds_with_the_provider_fe_be_sends(dummy_settings_env, monkeypatch):
+    client = _client(monkeypatch)
+    response = client.post(
+        "/ingestions/documents",
+        json={
+            "documentId": 7,
+            "objectKey": "documents/x.pdf",
+            "title": "BLHS",
+            "geminiProvider": "vertex_ai",
+        },
+    )
+    assert response.status_code == 200
+    assert _FakeIngestion.providers == [GeminiProvider.VERTEX_AI]
+
+
+def test_ingest_rejects_unknown_provider(dummy_settings_env, monkeypatch):
+    client = _client(monkeypatch)
+    response = client.post(
+        "/ingestions/documents",
+        json={
+            "documentId": 7,
+            "objectKey": "documents/x.pdf",
+            "geminiProvider": "openai",
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_ingestion_service_hands_the_provider_to_the_embedder(
+    dummy_settings_env, monkeypatch
+):
+    import src.services.ingestion_service as ingestion_module
+
+    built: list = []
+
+    class _Embedder:
+        def __init__(self, provider=None):
+            built.append(provider)
+
+    monkeypatch.setattr(ingestion_module, "EmbeddingService", _Embedder)
+    for name in ("PostgresChunkStore", "ElasticsearchChunkStore", "MinioService"):
+        monkeypatch.setattr(ingestion_module, name, lambda: object())
+
+    ingestion_module.IngestionService(GeminiProvider.VERTEX_AI)
+    ingestion_module.IngestionService()
+    assert built == [GeminiProvider.VERTEX_AI, None]
 
 
 # --- reference block + retrieval ---------------------------------------------------
