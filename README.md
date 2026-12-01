@@ -161,7 +161,7 @@ Interactive, always-accurate reference: **http://localhost:8000/docs**
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/health` | liveness/readiness check |
-| POST | `/ingestions/documents` | ingest a document already uploaded to MinIO by the backend (`{documentId, objectKey, originalFileName?, title?}`) — runs parse → normalize → chunk → embed → store, returns chunk counts |
+| POST | `/ingestions/documents` | ingest a document already uploaded to MinIO by the backend (`{documentId, objectKey, originalFileName?, title?, geminiProvider?}` plus the validity fields) — runs parse → normalize → chunk → embed → store, returns chunk counts |
 | DELETE | `/ingestions/documents/{document_id}/chunks` | delete all chunks for a document (both stores) |
 | PATCH | `/ingestions/documents/{document_id}/metadata` | update the stored document title on existing chunks (e.g. after a rename) |
 | POST | `/ask` | non-streaming RAG answer (`{question, history, history_summary?, target_words, max_output_tokens, style_key, attachments, gemini_provider?, gemini_model?, practice_areas?}` → `{answer, citations, status, token_usage, language, practice_area, lawyers, booking}`) |
@@ -180,6 +180,10 @@ The NestJS backend resolves these from its own admin-configurable
 take effect immediately, no restart/redeploy of this service needed.
 `DEFAULT_GEMINI_PROVIDER`/`DEFAULT_GEMINI_MODEL` in `.env` are only a
 fallback for callers that omit these fields (e.g. `scripts/debug_ask.py`).
+Ingestion follows the same choice: the backend sends `geminiProvider` with
+`POST /ingestions/documents`, and the chunks are embedded with it (before
+fe-be #136 / ai #50 embeddings always used `DEFAULT_GEMINI_PROVIDER`, so an
+admin on Vertex still embedded through an out-of-credit AI Studio key).
 
 ### "Thinking level"
 

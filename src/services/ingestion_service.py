@@ -3,6 +3,7 @@ from typing import Any, Callable
 
 from src.schemas.ingestion import ParsedDocument
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
+from src.core.gemini_provider import GeminiProvider
 from src.services.embedding_service import EmbeddingService
 from src.services.legal_chunker import LegalChunker
 from src.services.legal_text_normalizer import LegalTextNormalizer
@@ -19,10 +20,11 @@ class IngestionCancelledException(Exception):
 
 
 class IngestionService:
-    def __init__(self) -> None:
+    def __init__(self, gemini_provider: GeminiProvider | None = None) -> None:
         self.normalizer = LegalTextNormalizer()
         self.chunker = LegalChunker()
-        self.embedder = EmbeddingService()
+        # None = DEFAULT_GEMINI_PROVIDER (scripts, an older fe-be).
+        self.embedder = EmbeddingService(gemini_provider)
         self.postgres_store = PostgresChunkStore()
         self.elasticsearch_store = ElasticsearchChunkStore()
         self.minio_service = MinioService()
