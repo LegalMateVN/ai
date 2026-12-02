@@ -1,0 +1,37 @@
+name: deploy
+
+# Continuous deployment (fe-be/deploy.md §7.9): whatever reaches main goes
+# on the server. main only moves by release PRs from develop, whose tests
+# have run (tests.yml); "Run workflow" on the Actions tab deploys again by
+# hand. The server's forced command (fe-be/backend/deploy/ci-deploy.sh) pulls
+# both repos and runs deploy.sh, so a push to either one deploys both.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One deploy of this repo at a time; the server also queues one from the
+# other repo behind it.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Deploy on the server
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          TARGET: ${{ secrets.DEPLOY_TARGET }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # The key can only run the forced command: no command is sent.
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
+            "$TARGET"
