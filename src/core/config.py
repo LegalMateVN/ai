@@ -120,6 +120,12 @@ class Settings(BaseSettings):
     # How long the turn waits for the decision (from when it starts); past
     # it the turn answers without one.
     clarify_decision_timeout_seconds: float = 30.0
+    # Default HTTP timeout of every Gemini call (the shared genai.Client).
+    # For a streamed answer it bounds each wait between two chunks, so a
+    # stalled stream ends with the usual error answer instead of leaving
+    # the user on a spinner. Calls that set their own timeout (the clarify
+    # decision, the conditions query) keep it.
+    gemini_request_timeout_seconds: float = 120.0
     chat_history_pending_pairs: int = 1
     # intent_guard runs on every question, so it only gets the summary and
     # the last few pairs, each answer cut short.
@@ -176,9 +182,11 @@ class Settings(BaseSettings):
     # Empty model = reuse intent_guard_model (a fast "lite" model: these
     # replies are short and need no retrieval). A higher temperature than
     # the legal answers so a repeated question doesn't get a word-for-word
-    # repeat of the last reply.
+    # repeat of the last reply. 0.8 gave the lite model typos and stray
+    # English words ("nhưng ng sad là…", "hợp hợp pháp") in live tests;
+    # 0.5 still varies the wording.
     response_composer_model: str = ""
-    response_composer_temperature: float = 0.8
+    response_composer_temperature: float = 0.5
     response_composer_max_output_tokens: int = 1024
     # The lite model rejects thinking_budget=0 (400 INVALID_ARGUMENT), so
     # use the same small budget as intent_guard — well under the output

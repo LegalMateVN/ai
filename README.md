@@ -86,6 +86,7 @@ class):
 | `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS` | `gemini-embedding-001` / 768 | must match the `dense_vector`/`vector(N)` dimensions already configured in Elasticsearch/Postgres — don't change without re-indexing |
 | `EMBEDDING_MAX_RETRIES`, `EMBEDDING_INITIAL_RETRY_SECONDS` | 5 / 20 | backoff on embedding-call 429/503 |
 | `GUARD_MAX_RETRIES`, `GUARD_INITIAL_RETRY_SECONDS` | 3 / 5 | backoff on the intent-guard Gemini call |
+| `GEMINI_REQUEST_TIMEOUT_SECONDS` | 120 | default HTTP timeout of every Gemini call; for a streamed answer, the longest wait between two chunks before the turn ends with the error answer |
 | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | localhost / **5433** / legalmate / postgres / postgres | **must point at the same Postgres instance/DB as `fe-be/backend`** (5433 is fe-be's host-mapped port, not Postgres's default 5432) — this service writes ingestion-progress fields directly into the backend's `documents` table, see [Shared infrastructure](#shared-infrastructure-with-fe-be) |
 | `POSTGRES_VECTOR_DIMENSIONS` | 768 | pgvector column width, backup chunk store |
 | `ELASTICSEARCH_URL`, `ELASTICSEARCH_INDEX` | `http://localhost:9200` / `legal_hybrid_index` | primary retrieval store (hybrid BM25 + KNN) |
