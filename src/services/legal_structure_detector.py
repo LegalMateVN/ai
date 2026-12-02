@@ -21,6 +21,14 @@ class LegalHeading:
     title: str | None = None
 
 
+@dataclass(frozen=True)
+class ArticleCandidate:
+    number: int
+    suffix: str
+    title: str | None
+    strict: bool
+
+
 class LegalStructureDetector:
     def detect(self, line: str) -> LegalHeading | None:
         text = line.strip()
@@ -69,14 +77,29 @@ class LegalStructureDetector:
     # by "." or ":" ("Điều 173."), and a part/chapter/section number must end
     # the line or be followed by "." / ":" / "-" or a capitalised title.
     _HEADING_NUMBER_END = (
-        r"(?:\s*$|\s*[.:\-–]\s*(?P<title_sep>.*)$|\s+(?P<title>[A-ZÀ-Ỹ].*)$)"
+        r"(?:\s*$|\s*[.:\-–]\s*(?P<title_sep>.*)$|\s+(?P<title>\S.*)$)"
+    )
+    # "Mục 2 Chương này", "Chương XIII Bộ luật này", "Phần I Điều 5": a
+    # reference to another division, not a title. The words are capitalised
+    # too, so the capital letter alone doesn't tell them from a title.
+    _REFERENCE_TITLE = re.compile(
+        r"^(?:Phần|Chương|Mục|Tiểu mục|Điều|Khoản)\s+(?:\d|[IVXLCDM]+\b|này|thứ)"
+        r"|^(?:Bộ luật|Luật|Nghị định|Nghị quyết|Pháp lệnh|Thông tư)\s+(?:này|số|\d)"
     )
 
     def _match_division(self, keywords: str, number: str, text: str):
-        return re.match(
+        match = re.match(
             rf"^(?:{keywords})\s+(?P<number>{number}){self._HEADING_NUMBER_END}",
             text,
         )
+        if not match:
+            return None
+        title = match.group("title")
+        # isupper(), not a "[A-ZÀ-Ỹ]" range: that range also holds the
+        # lowercase accented letters ("Chương II được áp dụng…").
+        if title and (not title[0].isupper() or self._REFERENCE_TITLE.match(title)):
+            return None
+        return match
 
     @staticmethod
     def _division_title(match: re.Match) -> str | None:
@@ -152,6 +175,39 @@ class LegalStructureDetector:
             raw_text=text,
             number=match.group(1).strip(),
             title=match.group(2).strip() or None,
+        )
+
+    # An article heading as OCR may have written it: "Diều 234. …",
+    # "Điền 155. …", "Điều 149, Tội…", "Điều 5 Giải thích từ ngữ". Too loose on its own —
+    # LegalChunker only accepts one that continues the article numbering.
+    _LOOSE_ARTICLE = re.compile(
+        r"^[^\w“\"'‘’«]{0,4}[ĐDÐ][iíì][êềếễểệeéèẻẽẹ][un]['’\s]\s*(\d+)\s*([a-zđ])?\s*[.,:;]?\s+(.+)$"
+    )
+
+    def article_candidate(self, line: str) -> ArticleCandidate | None:
+        """The article this line may start, or None. `strict`: written
+        exactly as a heading ("Điều 12." / "Điều 12: …")."""
+        text = line.strip()
+        heading = self._detect_article(text)
+        if heading:
+            number = re.match(r"(\d+)([a-zA-Z]?)", heading.number)
+            return ArticleCandidate(
+                number=int(number.group(1)),
+                suffix=number.group(2),
+                title=heading.title,
+                strict=True,
+            )
+        match = self._LOOSE_ARTICLE.match(text)
+        if not match:
+            return None
+        title = match.group(3)
+        if not title[0].isupper() or self._REFERENCE_TITLE.match(title):
+            return None
+        return ArticleCandidate(
+            number=int(match.group(1)),
+            suffix=match.group(2) or "",
+            title=title,
+            strict=False,
         )
 
     def _detect_clause(self, text: str) -> LegalHeading | None:

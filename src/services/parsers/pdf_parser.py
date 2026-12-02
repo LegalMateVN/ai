@@ -5,10 +5,15 @@ from typing import Callable
 
 import pytesseract
 from pdf2image import convert_from_bytes
-from pypdf import PdfReader
+from pypdf import PageObject, PdfReader
 
 from src.core.config import get_settings
 from src.schemas.ingestion import ParsedDocument, ParsedPage
+
+
+# A page image at least this many pixels on both sides is a scan of the
+# page, not a logo or a stamp (a scanned A4 page at 100 dpi is ~830x1170).
+SCAN_MIN_PIXELS = 800
 
 
 class PdfParser:
@@ -38,7 +43,7 @@ class PdfParser:
 
             text = self._extract_page_text(document_bytes, index)
 
-            if len(text.strip()) < self.settings.pdf_text_min_chars:
+            if self._needs_ocr(text, reader.pages[index - 1]):
                 ocr_text = self._ocr_page(document_bytes, index)
                 if ocr_text.strip():
                     text = ocr_text
@@ -57,6 +62,16 @@ class PdfParser:
             text=full_text,
             pages=pages,
         )
+
+    def _needs_ocr(self, text: str, page: PageObject) -> bool:
+        """No text layer, or a scan whose only text is something stamped on
+        it: the first page of a digitally signed scan has the signature's
+        text ("Ký bởi: Cổng Thông tin điện tử Chính phủ…"), and taking that
+        for the page's text lost the page — "Điều 1" included."""
+        length = len(text.strip())
+        if length < self.settings.pdf_text_min_chars:
+            return True
+        return length < self.settings.pdf_scan_text_max_chars and _has_page_scan(page)
 
     # pypdf's PageObject.extract_text() (used previously) has a known bug:
     # with certain fonts/kerning tables (including fonts common in
@@ -99,3 +114,30 @@ class PdfParser:
             images[0],
             lang=self.settings.ocr_lang,
         )
+
+
+def _has_page_scan(page: PageObject) -> bool:
+    """Whether the page draws a page-sized image. Reads the image sizes
+    only, nothing is decoded; a malformed page counts as having none."""
+    try:
+        return _holds_scan(page.get("/Resources"), depth=0)
+    except Exception as exc:
+        print(f"[pdf_parser] could not read the page's images: {exc}")
+        return False
+
+
+def _holds_scan(resources, depth: int) -> bool:
+    if resources is None or depth > 3:
+        return False
+    objects = resources.get_object().get("/XObject")
+    if objects is None:
+        return False
+    for reference in objects.get_object().values():
+        item = reference.get_object()
+        subtype = item.get("/Subtype")
+        if subtype == "/Image":
+            if min(int(item["/Width"]), int(item["/Height"])) >= SCAN_MIN_PIXELS:
+                return True
+        elif subtype == "/Form" and _holds_scan(item.get("/Resources"), depth + 1):
+            return True
+    return False
