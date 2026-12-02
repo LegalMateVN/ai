@@ -289,3 +289,89 @@ def test_asking_to_search_the_web_routes_the_graph_to_web_search(web_env, monkey
     assert service._route_intent(state) == "tim_tren_web"
     state["wants_web_search"] = False
     assert service._route_intent(state) == "hop_le"
+
+
+# --- A file attached, and no legal basis anywhere ---------------------------
+
+
+def _with_attachment(monkeypatch, service):
+    from src.services.attachment_service import ResolvedAttachment
+
+    contract = ResolvedAttachment(
+        file_name="hop-dong.txt",
+        mime_type="text/plain",
+        image_bytes=None,
+        extracted_text="Hợp đồng thuê nhà",
+    )
+    monkeypatch.setattr(
+        service.attachment_service, "resolve", lambda attachments: [contract]
+    )
+
+
+def test_attachment_is_answered_when_neither_documents_nor_web_apply(
+    web_env, monkeypatch
+):
+    service, calls = _service(
+        monkeypatch,
+        [],
+        [
+            [NO_CONTEXT_MARKER, " Không có tài liệu."],
+            ["Hợp đồng ghi giá thuê cố định 12 tháng."],
+        ],
+    )
+    _with_attachment(monkeypatch, service)
+    monkeypatch.setattr(
+        service, "_retrieve_node", lambda state: {"citations": [], "reference_text": ""}
+    )
+
+    events = list(service.ask_stream("hợp đồng này có hợp lệ không", []))
+
+    assert [c["web"] for c in calls] == [False, False]
+    chunks = "".join(e["text"] for e in events if e["type"] == "chunk")
+    assert chunks == "Hợp đồng ghi giá thuê cố định 12 tháng."
+    assert events[-1]["status"] == AskStatus.ANSWERED.value
+
+
+def test_unrelated_attachment_still_ends_after_one_more_try(web_env, monkeypatch):
+    service, calls = _service(
+        monkeypatch,
+        [],
+        [
+            [NO_CONTEXT_MARKER, " Không có tài liệu."],
+            [NO_CONTEXT_MARKER, " Tôi không tìm thấy thông tin."],
+        ],
+    )
+    _with_attachment(monkeypatch, service)
+    monkeypatch.setattr(
+        service, "_retrieve_node", lambda state: {"citations": [], "reference_text": ""}
+    )
+
+    events = list(service.ask_stream("nuôi chim yến", []))
+
+    assert len(calls) == 2
+    chunks = "".join(e["text"] for e in events if e["type"] == "chunk")
+    assert NO_CONTEXT_MARKER not in chunks
+    assert events[-1]["status"] == AskStatus.NO_CONTEXT.value
+
+
+def test_graph_answers_the_attachment_too(web_env, monkeypatch):
+    service, _ = _service(monkeypatch, [], [])
+    _with_attachment(monkeypatch, service)
+    monkeypatch.setattr(
+        service, "_retrieve_node", lambda state: {"citations": [], "reference_text": ""}
+    )
+    answers = [f"{NO_CONTEXT_MARKER} Không có.", "Hợp đồng ghi giá cố định."]
+    questions: list[str] = []
+
+    def _fake_answer(question, *args, **kwargs):
+        questions.append(question)
+        return answers.pop(0)
+
+    monkeypatch.setattr(service.generator, "generate_answer", _fake_answer)
+    service.app = service._build_graph()
+
+    response = service.ask("hợp đồng này có hợp lệ không", [])
+
+    assert response.answer == "Hợp đồng ghi giá cố định."
+    assert response.status == AskStatus.ANSWERED
+    assert len(questions) == 2 and "file/ảnh đính kèm" in questions[1]

@@ -53,7 +53,8 @@ def _get_or_create_client(provider: GeminiProvider) -> genai.Client:
     """
     settings = get_settings()
     http_options = types.HttpOptions(
-        timeout=int(settings.gemini_request_timeout_seconds * 1000)
+        timeout=int(settings.gemini_request_timeout_seconds * 1000),
+        headers={"X-Server-Timeout": str(settings.gemini_server_timeout_seconds)},
     )
     if provider == GeminiProvider.VERTEX_AI:
         return genai.Client(

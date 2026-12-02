@@ -167,6 +167,15 @@ CONTEXT_DEPENDENT_WORDS = [
 _CLARIFY_DECISIONS = ThreadPoolExecutor(
     max_workers=16, thread_name_prefix="clarify-decision"
 )
+# Added to the question when the answer can only come from the attachments:
+# the documents and the web had nothing (see _route_web_search).
+ATTACHMENT_ONLY_NOTE = (
+    "(Hệ thống đã tìm trong cơ sở dữ liệu và trên web nhưng không có quy định "
+    "áp dụng được. Hãy trả lời phần dựa được vào file/ảnh đính kèm, và nói ngắn "
+    "gọn phần nào chưa có căn cứ pháp luật, nên hỏi luật sư. Chỉ dùng mã không "
+    "có dữ liệu khi file/ảnh đính kèm cũng hoàn toàn không liên quan tới câu hỏi.)"
+)
+
 # Translating thought-summary headings for the stream's status line (see
 # ThoughtStatuses): off the answer's path, so a slow translation never
 # holds back the answer's text.
@@ -845,7 +854,7 @@ class AskService:
                     checked_marker = True
                     if display_buffer.startswith(NO_CONTEXT_MARKER):
                         is_no_context = True
-                        if not web:
+                        if not web and not state.get("web_searched"):
                             # The documents found don't answer the
                             # question — nothing has been shown yet, so
                             # stop here and answer from the web instead,
@@ -984,8 +993,12 @@ class AskService:
         if self.web_search.enabled:
             yield {"type": "status", "text": status_text("web", state.get("language"))}
         state.update(self._web_search_node(state))
-        if self._route_web_search(state) == "co_ket_qua":
+        route = self._route_web_search(state)
+        if route == "co_ket_qua":
             yield from self._stream_generate(state, web=True)
+            return
+        if route == "chi_co_tep":
+            yield from self._stream_generate(state)
             return
         yield from self._stream_composed_reply(
             state, "khong_co_du_lieu", "no_context", FALLBACK_ANSWER
@@ -1083,7 +1096,11 @@ class AskService:
         workflow.add_conditional_edges(
             "web_search",
             self._route_web_search,
-            {"co_ket_qua": "generate_web", "khong_co_ket_qua": "fallback"},
+            {
+                "co_ket_qua": "generate_web",
+                "chi_co_tep": "generate",
+                "khong_co_ket_qua": "fallback",
+            },
         )
         workflow.add_edge("generate_web", END)
         workflow.add_edge("reformat", END)
@@ -1547,6 +1564,9 @@ class AskService:
             if target and target != (state.get("question_vi") or question).strip():
                 note += f". Câu hỏi pháp lý cần trả lời: {target}"
             return f"{question}\n{note})"
+        if not web and state.get("web_searched"):
+            # Second try, on the attachments alone (_route_web_search).
+            return f"{question}\n{ATTACHMENT_ONLY_NOTE}"
         if not (web and state.get("wants_web_search")):
             return question
         target = (state.get("retrieval_query_vi") or "").strip()
@@ -1794,7 +1814,12 @@ class AskService:
         return "xong"
 
     def _route_web_search(self, state: RAGState) -> str:
-        return "co_ket_qua" if state.get("citations") else "khong_co_ket_qua"
+        if state.get("citations"):
+            return "co_ket_qua"
+        # Neither the document store nor the web has a legal basis, but the
+        # user attached a file: answer what the file itself says rather
+        # than "no data" (see _question_for_answer).
+        return "chi_co_tep" if state.get("attachments") else "khong_co_ket_qua"
 
     def _route_retrieval(self, state: RAGState) -> str:
         # A file/image attachment is also enough to go to generate even if
