@@ -56,6 +56,10 @@ def test_real_headings_are_detected(line, kind, number):
         "phần kết hợp trên thị trường liên quan 30% trở lên thuộc một trong các trường",
         "Chương XIII, Chương XXVI, khoản 3 và khoản 4 Điều 353, khoản 3 và khoản 4",
         "chương này",
+        "Chương II được áp dụng theo quy định",
+        "Chương XIII Bộ luật này",
+        "Mục 2 Chương này quy định",
+        "Phần I Điều 5",
         "mục 2 Chương này",
         # an amended article quoted by an amending law
         "“Điều 341. Tội làm giả con dấu, tài liệu của cơ quan, tổ chức",
@@ -158,3 +162,178 @@ def test_unclosed_quote_ends_at_the_next_amending_item():
     )
 
     assert {chunk.metadata["article"] for chunk in chunks} == {"Điều 1", "Điều 2"}
+
+
+# --- OCR'd scans (lines copied from tesseract's output) ---------------------
+
+
+def _articles(chunks):
+    return list(dict.fromkeys(chunk.metadata.get("article") for chunk in chunks))
+
+
+def _all_text(chunks):
+    return "\n".join(chunk.content for chunk in chunks)
+
+
+def test_misread_article_headings_are_found_by_their_place_in_the_sequence():
+    chunks = _chunk(
+        "Điều 148. Tội lây truyền HIV cho người khác\n"
+        "1. Người nào biết mình bị nhiễm HIV mà cố ý lây truyền.\n"
+        "Điều 149, Tội cổ ý truyền HIV cho người khác\n"
+        "1. Người nào cố ý truyền HIV cho người khác.\n"
+        "Điền 150. Tội mua bán người\n"
+        "1. Người nào dùng vũ lực để mua bán người.\n"
+        "Điều'151: Tội mua bán người dưới 16 tuổi\n"
+        "1. Người nào mua bán người dưới 16 tuổi.\n"
+        "Diều 152. Tội đánh tráo người dưới 01 tuổi\n"
+        "1. Người nào đánh tráo người dưới 01 tuổi.\n"
+    )
+
+    assert _articles(chunks) == [f"Điều {n}" for n in range(148, 153)]
+
+
+def test_repeated_article_number_is_the_one_before():
+    chunks = _chunk(
+        "Điều 422. Tội chống loài người\n1. Người nào trong thời bình.\n"
+        "Điều 424. Tội phạm chiến tranh\n1. Người nào trong chiến tranh.\n"
+        "Điều 424. Tội tuyển mộ lính đánh thuê\n1. Người nào tuyển mộ.\n"
+        "Điều 425. Tội làm lính đánh thuê\n1. Người nào làm lính.\n"
+    )
+
+    assert _articles(chunks) == ["Điều 422", "Điều 423", "Điều 424", "Điều 425"]
+
+
+def test_wrapped_reference_written_like_a_heading_is_body_text():
+    chunks = _chunk(
+        "Điều 12. Tuổi chịu trách nhiệm hình sự\n"
+        "1. Người từ đủ 14 tuổi chịu trách nhiệm về tội quy định tại\n"
+        "Điều 173. Người dưới 14 tuổi không phải chịu trách nhiệm.\n"
+        "Điều 13. Phạm tội do dùng rượu, bia\n"
+        "Người phạm tội vẫn phải chịu trách nhiệm hình sự.\n"
+    )
+
+    assert _articles(chunks) == ["Điều 12", "Điều 13"]
+
+
+def test_stray_quote_does_not_swallow_the_articles_after_it():
+    articles = "".join(
+        f"Điều {n}. Tội thứ {n}\n1. Người nào phạm tội này thì bị phạt tù.\n"
+        for n in range(415, 427)
+    )
+    chunks = _chunk(
+        "Điều 414. Tội làm mất vũ khí quân dụng\n"
+        "2. Phạm tội gây hậu quả rất nghiêm trọng.\n"
+        "302 “\n" + articles
+    )
+
+    assert _articles(chunks) == [f"Điều {n}" for n in range(414, 427)]
+
+
+def test_text_that_looks_like_a_chapter_heading_does_not_cut_the_article():
+    body = "".join(f"{n}. Nội dung khoản {n} của điều này.\n" for n in range(2, 14))
+    chunks = _chunk(
+        "Chương I\nNHỮNG QUY ĐỊNH CHUNG\n"
+        "Điều 1. Phạm vi\n1. Áp dụng cho các tội quy định tại\nChương XIII\n" + body
+    )
+
+    assert _articles(chunks) == ["Điều 1"]
+    assert chunks[0].metadata["chapter"] == "Chương I"
+    assert "khoản 13" in _all_text(chunks)
+
+
+OCR_AMENDING_LAW = (
+    "Luật số: 12/2017/QH14\n"
+    "Điều 1. Sửa đỗi, bd sung, bãi bỏ một số điều của Bộ luật Hình sự SỐ\n"
+    "100/2015/QH13\n"
+    "1. Sửa đổi, bổ sung Điều 3 như sau:\n"
+    "a) Sửa đổi, bd sung điểm d khoản 1 Điều 3 như sau:\n"
+    "“đ) Nghiêm trị người phạm tội dùng thủ đoạn xảo quyệt.”;\n"
+    "_ 2. Stra déi, bd sung Điều 134 như saut.\n"
+    "“Điều 134. Tội cố ý gây thương tích\n"
+    "1. Người nào cố ý gây thương tích, thì bị phạt cải tạo không giam giữ đến\n"
+    "03 năm hoặc phạt tù từ 06 tháng đến 03 năm" + " x" * 700 + ":\n"
+    "a) Dùng vũ khí, vật liệu nổ, hung khí nguy hiểm\n"
+    "2. Phạm tội thuộc một trong các trường hợp sau đây, thì bị phạt tù từ 02\n"
+    "năm đến 06 năm:\n"
+    "a) Gây thương tích mà tỷ lệ tổn thương cơ thể từ 11% đến 30%.\n"
+    # the next quoted article lost its opening quote
+    "3. Sửa aii, bỗ sung Điều 135 như sau:\n"
+    "Điều 135. Tội cố ý gây thương tích trong trạng thái bị kích động\n"
+    "1. Người nào gây thương tích do bị kích động, theo quy định tại\n"
+    "Điều 110 của Bộ luật này, thì bị phạt tiền.”.\n"
+    "4. Bé sung Điều 217a như sau:\n"
+    "“Điều 217a. Tội vi phạm quy định về kinh doanh đa cấp\n"
+    "1. Người nào tổ chức kinh doanh đa cấp.”\n"
+    "Điều 2. Hiệu lực thi hành\n"
+    "Luật này có hiệu lực thi hành từ ngày 01 tháng 01 năm 2018.\n"
+)
+
+
+def test_ocr_amending_law_is_chunked_item_by_item():
+    chunks = _chunk(OCR_AMENDING_LAW)
+
+    assert _articles(chunks) == ["Điều 1", "Điều 2"]
+    items = {
+        clause: [c for c in chunks if c.metadata["clause"] == clause]
+        for clause in dict.fromkeys(
+            c.metadata["clause"] for c in chunks if c.metadata["article"] == "Điều 1"
+        )
+    }
+    assert list(items) == ["Khoản 1", "Khoản 2", "Khoản 3", "Khoản 4"]
+    # The sentence range of one quoted clause stays with the article it is in.
+    penalty = next(c for c in items["Khoản 2"] if "02\nnăm đến 06 năm" in c.content)
+    assert "“Điều 134. Tội cố ý gây thương tích" in penalty.content
+    assert "Điều 110 của Bộ luật này" in _all_text(items["Khoản 3"])
+
+
+def test_each_amending_item_is_its_own_unit():
+    # The answer reads back every chunk sharing a parent_id
+    # (AskService._expand_hits_to_full_articles): one per item, not the law.
+    chunks = [c for c in _chunk(OCR_AMENDING_LAW) if c.metadata["article"] == "Điều 1"]
+
+    by_parent = {}
+    for chunk in chunks:
+        by_parent.setdefault(chunk.metadata["parent_id"], set()).add(
+            chunk.metadata["clause"]
+        )
+    assert len(by_parent) == 4
+    assert all(len(clauses) == 1 for clauses in by_parent.values())
+
+
+def test_amending_law_without_its_first_page_keeps_its_text():
+    lost = "".join(
+        f"{n}. Sửa đổi, bổ sung khoản 1 Điều {n} như sau:\n"
+        f"“1. Nội dung mới của điều {n}, " + "từ " * 60 + "”\n"
+        for n in range(5, 25)
+    )
+    chunks = _chunk(
+        lost + "Điều 2. Hiệu lực thi hành\nLuật này có hiệu lực từ ngày ký.\n"
+    )
+
+    text = _all_text(chunks)
+    assert all(f"Nội dung mới của điều {n}," in text for n in range(5, 25))
+    assert "Điều 2" in _articles(chunks)
+
+
+def test_title_page_before_the_first_article_is_not_a_chunk():
+    chunks = _chunk("QUỐC HỘI\nLuật số: 1/2026\nĐiều 1. Phạm vi\nLuật này quy định.\n")
+
+    assert _articles(chunks) == ["Điều 1"]
+
+
+def test_amending_heading_in_an_ordinary_law_keeps_its_clauses():
+    body = "".join(f"{n}. Nội dung khoản {n} " + "x " * 400 + "\n" for n in (1, 2, 3))
+    chunks = _chunk(
+        "Điều 20. Sửa đổi, bổ sung quyết định theo pháp luật\n" + body
+    )
+
+    assert [c.metadata["clause"] for c in chunks] == ["Khoản 1", "Khoản 2", "Khoản 3"]
+
+
+def test_no_chunk_is_longer_than_the_embedding_model_reads():
+    lines = "".join(f"Dòng nội dung số {n} của khoản này\n" for n in range(400))
+    chunks = _chunk("Điều 1. Phạm vi\n1. Khoản dài\n" + lines)
+
+    assert max(len(c.content) for c in chunks) <= 3500
+    assert all(c.content.startswith("Điều 1. Phạm vi") for c in chunks)
+    assert "Dòng nội dung số 399 " in _all_text(chunks)
