@@ -20,3 +20,29 @@ def detect_language_offline(text: str) -> str:
         return detect(text)
     except LangDetectException:
         return "en"
+
+
+# langdetect codes -> the language names the rest of the pipeline uses
+# (what intent_guard reports and NestJS stores with the answer).
+_LANGUAGE_NAMES = {
+    "vi": "Vietnamese",
+    "en": "English",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "zh-cn": "Chinese",
+    "zh-tw": "Chinese",
+    "fr": "French",
+    "de": "German",
+    "es": "Spanish",
+    "ru": "Russian",
+    "th": "Thai",
+}
+
+
+def detect_language_name_offline(text: str) -> str:
+    """detect_language_offline as a language name ("Vietnamese"), for the
+    branches that answer without intent_guard (which is what normally
+    names the language) — so the stored answer isn't labelled English
+    just because the guard was skipped. Falls back to English.
+    """
+    return _LANGUAGE_NAMES.get(detect_language_offline(text), "English")

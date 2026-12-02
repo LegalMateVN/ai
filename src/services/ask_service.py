@@ -49,7 +49,10 @@ from src.services.generation_service import (
     ThoughtSummary,
 )
 from src.services.intent_guard_service import IntentGuardService
-from src.services.language_detection import detect_language_offline
+from src.services.language_detection import (
+    detect_language_name_offline,
+    detect_language_offline,
+)
 from src.services.lawyer_assistant_service import AskingLawyer, LawyerAssistantService
 from src.services.platform_guide_service import PlatformGuideService
 from src.services.staff_assistant_service import StaffAssistantService
@@ -1705,6 +1708,8 @@ class AskService:
         return {
             "answer": random.choice(variants),
             "citations": [],
+            "language": state.get("language")
+            or detect_language_name_offline(state.get("question", "")),
             "status": AskStatus.PROMPT_INJECTION.value,
             "token_usage": state.get("token_usage", TokenUsage()),
         }
@@ -1726,6 +1731,8 @@ class AskService:
             return {
                 "answer": answer,
                 "citations": [],
+                "language": state.get("language")
+                or detect_language_name_offline(state.get("question", "")),
                 "status": AskStatus.SERVICE_UNAVAILABLE.value,
                 "token_usage": state.get("token_usage", TokenUsage()),
             }

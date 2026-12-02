@@ -100,6 +100,12 @@ GUIDE:
   nạp tiền vào ví", "huỷ lịch hẹn thế nào, có được hoàn tiền không", "tôi là
   luật sư muốn đăng ký thì làm gì", "LegalMateVN có những tính năng gì",
   "quên mật khẩu thì sao").
+- Khiếu nại, phản ánh một luật sư đã tư vấn (tư vấn không tốt, không đúng
+  cam kết, không vào buổi hẹn, muốn được hoàn tiền) là GUIDE: người dùng đang
+  ở trên LegalMateVN, nền tảng có chức năng khiếu nại buổi tư vấn (vd "luật
+  sư tư vấn không tốt thì tôi khiếu nại ở đâu", "luật sư không trả lời tin
+  nhắn thì phải làm sao"). Chỉ là LEGAL khi hỏi rõ thủ tục theo pháp luật
+  ngoài nền tảng (vd "khiếu nại luật sư lên Đoàn luật sư thế nào").
 - THỦ TỤC PHÁP LÝ ngoài đời (thủ tục ly hôn, đăng ký kinh doanh, xin cấp sổ
   đỏ...) là LEGAL, không phải GUIDE — GUIDE chỉ nói về thao tác trên
   LegalMateVN.
