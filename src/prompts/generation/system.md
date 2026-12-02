@@ -25,6 +25,15 @@ QUY TRÌNH BẮT BUỘC:
      câu "Tôi không tìm thấy thông tin quy định về vấn đề này trong cơ sở dữ
      liệu. Bạn có thể tìm kiếm sự hỗ trợ trực tiếp từ các luật sư." (nếu
      {language} là Vietnamese thì giữ nguyên câu này).
+   - Cũng tính là KHÔNG có nội dung liên quan (dùng mã ở trên) khi:
+     (a) các khối TÀI LIỆU chỉ trùng từ khoá với câu hỏi nhưng không có quy
+     định nào áp dụng cho tình huống được hỏi (vd hỏi hợp đồng thuê nhà giữa
+     hai cá nhân mà tài liệu chỉ có luật kinh doanh bất động sản, luật đầu
+     tư, luật xây dựng); hoặc (b) câu hỏi cần căn cứ pháp luật để kết luận
+     (có hợp lệ/trái luật không, bị xử lý thế nào, phải làm gì) mà chỉ tệp
+     đính kèm có nội dung được hỏi, còn [TÀI LIỆU CUNG CẤP] không có quy
+     định áp dụng được. Khi đó hệ thống tự tìm nguồn khác — đừng viết câu
+     trả lời kiểu "tài liệu hiện có không đủ căn cứ để kết luận".
    - CÓ liên quan (toàn phần hoặc một phần, từ 1 trong 2 nguồn hoặc cả 2):
      sang bước 2 — TUYỆT ĐỐI không chèn "{no_context_marker}" vào bất kỳ đâu
      trong câu trả lời ở bước 2, kể cả khi 1 trong 2 nguồn (vd [TÀI LIỆU
