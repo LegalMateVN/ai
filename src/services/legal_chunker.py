@@ -1,10 +1,25 @@
+import re
 from pathlib import Path
 
 from src.schemas.ingestion import LegalChunk, ParsedDocument
 from src.services.legal_structure_detector import (
+    LegalHeading,
     LegalHeadingType,
     LegalStructureDetector,
 )
+
+OPENING_QUOTES = ("“", '"')
+CLOSING_QUOTES = ("”", '"')
+# A line of an amending law that starts its next item ("127. Sửa đổi, bổ
+# sung Điều 342 như sau:") — ends a quoted passage even when OCR lost its
+# closing quote, so one missing "”" can't swallow the rest of the document.
+AMENDMENT_ITEM_RE = re.compile(
+    r"^\d+[.,]\s+(Sửa đổi|Bổ sung|Bãi bỏ|Thay thế|Thay cụm|Bỏ cụm)",
+    re.IGNORECASE,
+)
+# Safety cap on a quoted passage, in lines (the longest amended article is
+# well under this).
+MAX_QUOTED_LINES = 400
 
 
 class LegalChunker:
@@ -63,9 +78,7 @@ class LegalChunker:
             if not current_article_lines or not current_article_metadata:
                 return
 
-            article_text = "\n".join(
-                line for line, _ in current_article_lines
-            ).strip()
+            article_text = "\n".join(line for line, _ in current_article_lines).strip()
 
             if len(article_text) < 20:
                 current_article_lines = []
@@ -79,9 +92,9 @@ class LegalChunker:
             current_article_lines = []
             current_article_metadata = None
 
-        for line, page_number in tagged_lines:
-            heading = self.detector.detect(line)
+        headings = self._detect_headings([line for line, _ in tagged_lines])
 
+        for (line, page_number), heading in zip(tagged_lines, headings):
             if heading and heading.type == LegalHeadingType.PART:
                 flush_current_article()
                 current["part"] = line
@@ -146,6 +159,51 @@ class LegalChunker:
 
         return child_chunks
 
+    def _detect_headings(self, lines: list[str]) -> list[LegalHeading | None]:
+        """The heading each line starts, or None — and always None for a
+        line inside a quoted passage. An amending law quotes the new text
+        of every article it changes (“Điều 341. Tội làm giả… 1. Người
+        nào…”.); those quoted "Điều" / "1." lines belong to the amending
+        item that quotes them, not to the amending law's own structure, so
+        they must not open a new article, clause or point.
+        """
+        headings: list[LegalHeading | None] = []
+        inside_quote = False
+        quoted_lines = 0
+
+        for line in lines:
+            if inside_quote and (
+                AMENDMENT_ITEM_RE.match(line) or quoted_lines >= MAX_QUOTED_LINES
+            ):
+                inside_quote = False
+
+            if inside_quote:
+                headings.append(None)
+                quoted_lines += 1
+                if line.endswith(CLOSING_QUOTES) or any(
+                    q in line for q in ("”.", "”;", "”,", '".')
+                ):
+                    inside_quote = False
+                continue
+
+            if line.startswith(OPENING_QUOTES):
+                headings.append(None)
+                rest = line[1:]
+                if not any(q in rest for q in CLOSING_QUOTES):
+                    inside_quote = True
+                    quoted_lines = 0
+                continue
+
+            headings.append(self.detector.detect(line))
+            # "…như sau: “Điều 341. …" — a quote opened mid-line and still
+            # open at its end covers the following lines.
+            opened_at = line.rfind("“")
+            if opened_at != -1 and "”" not in line[opened_at:]:
+                inside_quote = True
+                quoted_lines = 0
+
+        return headings
+
     def _split_article_into_child_chunks(
         self,
         parent_metadata: dict,
@@ -203,9 +261,7 @@ class LegalChunker:
             child_meta["chunk_level"] = "clause"
             child_meta["parent_id"] = parent_id
             child_meta["clause"] = (
-                f"Khoản {current_clause_number}"
-                if current_clause_number
-                else None
+                f"Khoản {current_clause_number}" if current_clause_number else None
             )
             child_meta["point"] = None
             child_meta["page"] = (
@@ -229,9 +285,9 @@ class LegalChunker:
 
             current_lines = []
 
-        for text, page_number in body_lines:
-            heading = self.detector.detect(text)
+        clause_headings = self._detect_headings([text for text, _ in body_lines])
 
+        for (text, page_number), heading in zip(body_lines, clause_headings):
             if heading and heading.type == LegalHeadingType.CLAUSE:
                 flush_current_clause()
                 current_clause_number = heading.number
@@ -305,9 +361,7 @@ class LegalChunker:
             point_meta = clause_meta.copy()
             point_meta["chunk_level"] = "point"
             point_meta["point"] = (
-                f"Điểm {current_point_number}"
-                if current_point_number
-                else None
+                f"Điểm {current_point_number}" if current_point_number else None
             )
             point_meta["page"] = (
                 current_point_page
@@ -324,9 +378,9 @@ class LegalChunker:
 
             current_lines = []
 
-        for text, page_number in body_lines:
-            heading = self.detector.detect(text)
+        point_headings = self._detect_headings([text for text, _ in body_lines])
 
+        for (text, page_number), heading in zip(body_lines, point_headings):
             if heading and heading.type == LegalHeadingType.POINT:
                 flush_current_point()
                 current_point_number = heading.number
