@@ -529,3 +529,68 @@ def test_a_place_named_like_a_person_goes_too():
     assert _scrub("thuê nhà ở Hồ Chí Minh có cần công chứng", "Quận 3, TP Hồ Chí Minh") == (
         "thuê nhà ở có cần công chứng"
     )
+
+
+def test_a_file_from_an_earlier_turn_is_still_looked_for(web_env, monkeypatch):
+    from src.schemas.ask import AttachmentInput, ChatRole, ChatTurn
+
+    service, _ = _service(monkeypatch, WEB, [["*Từ web.*\n\nTheo luật.[[1]]"]])
+    _classify_as(
+        monkeypatch,
+        service,
+        wants_web_search=True,
+        web_query_vi="hợp đồng của Nguyễn Văn An giá 9.500.000 đồng có hợp lệ không",
+    )
+    seen = []
+    monkeypatch.setattr(service.web_search, "search", lambda q: seen.append(q) or WEB)
+    history = [
+        ChatTurn(
+            role=ChatRole.USER,
+            content="tóm tắt hợp đồng",
+            attachments=[
+                AttachmentInput(
+                    objectKey="k", fileName="a.txt", mimeType="text/plain",
+                    resolvedText=CONTRACT,
+                )
+            ],
+        ),
+        ChatTurn(role=ChatRole.ASSISTANT, content="Bên A là Nguyễn Văn An."),
+    ]
+
+    # Nothing attached this turn.
+    list(service.ask_stream("tìm trên web giúp tôi", history))
+
+    assert len(seen) == 1 and "hợp lệ" in seen[0]
+    assert "Nguyễn" not in seen[0] and "9.500.000" not in seen[0]
+
+
+SUMMARY = (
+    "Người dùng gửi hợp đồng giữa Nguyễn Văn An và Trần Thị Bình, căn nhà số 12 "
+    "ngõ 34, điện thoại 0912 345 678, email an@x.vn."
+)
+
+
+def test_a_file_only_the_summary_remembers_is_looked_for_too(web_env, monkeypatch):
+    service, _ = _service(monkeypatch, WEB, [["x"]])
+    seen = []
+    monkeypatch.setattr(service.web_search, "search", lambda q: seen.append(q) or WEB)
+
+    service._web_search_node(
+        {
+            "question": "có hợp lệ không",
+            "web_query_vi": "hợp đồng của nguyễn văn an số 12 ngõ 34 sđt 0912 345 678 "
+            "an@x.vn tiền cọc 15 triệu có hợp lệ không",
+            "history_summary": SUMMARY,
+        }
+    )
+
+    for secret in ("nguyễn", "số 12", "ngõ 34", "0912", "an@x.vn"):
+        assert secret not in seen[0]
+    assert "15 triệu" in seen[0] and "hợp lệ" in seen[0]
+
+
+def test_what_the_user_types_now_is_kept_with_a_summary():
+    from src.services.private_details import scrub_summary_details
+
+    query = "trộm 15.000.000 đồng của Nguyễn Văn An"
+    assert scrub_summary_details(query, SUMMARY, f"Tôi {query} thì sao") == query

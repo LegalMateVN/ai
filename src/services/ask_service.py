@@ -60,7 +60,7 @@ from src.services.platform_guide_service import PlatformGuideService
 from src.services.staff_assistant_service import StaffAssistantService
 from src.services.staff_data_client import StaffDataClient
 from src.services.node_metrics_service import NodeMetricsRecorder
-from src.services.private_details import scrub_private_details
+from src.services.private_details import scrub_private_details, scrub_summary_details
 from src.services.reranker_service import RerankerService
 from src.services.document_validity import (
     VALIDITY_METADATA_KEYS,
@@ -1596,6 +1596,18 @@ class AskService:
                     scrubbed
                     for q in queries
                     if (scrubbed := scrub_private_details(q, state["attachments"]))
+                ]
+            if state.get("history_summary"):
+                # A file too far back to be sent again may still be told in
+                # the summary (nearer ones are in "attachments").
+                queries = [
+                    scrubbed
+                    for q in queries
+                    if (
+                        scrubbed := scrub_summary_details(
+                            q, state["history_summary"], state.get("question", "")
+                        )
+                    )
                 ]
             results = []
             for query in queries:
