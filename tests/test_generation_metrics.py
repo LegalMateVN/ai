@@ -6,6 +6,8 @@ reach the JSONL file and the aggregate report.
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from src.core.config import get_settings
 from src.schemas.ask import AskIntent
 from src.schemas.token_usage import TokenUsage
@@ -132,3 +134,46 @@ def test_streamed_web_answer_records_first_chunk_and_tokens(dummy_settings_env, 
     assert extra["prompt_tokens"] == 2000
     assert extra["cached_tokens"] == 1024
     assert extra["finish_reason"] == "STOP"
+
+
+@pytest.mark.parametrize(
+    ("finish", "thoughts", "cut"),
+    [("MAX_TOKENS", 7863, True), ("STOP", 7863, True), ("STOP", 2000, False)],
+)
+def test_streamed_answer_notes_cut_off_thinking(dummy_settings_env, finish, thoughts, cut):
+    get_settings.cache_clear()
+    generator = GenerationService()
+
+    def chunk(text, reason=None, usage=None):
+        part = SimpleNamespace(text=text, thought=None)
+        return SimpleNamespace(
+            candidates=[
+                SimpleNamespace(
+                    content=SimpleNamespace(parts=[part]),
+                    finish_reason=SimpleNamespace(name=reason) if reason else None,
+                )
+            ],
+            usage_metadata=usage,
+            model_version="gemini",
+        )
+
+    usage = SimpleNamespace(
+        prompt_token_count=10,
+        candidates_token_count=20,
+        thoughts_token_count=thoughts,
+        total_token_count=30 + thoughts,
+        cached_content_token_count=0,
+    )
+    stream = [chunk("Điều "), chunk("173."), chunk("", finish, usage)]
+    generator.client = SimpleNamespace(
+        models=SimpleNamespace(generate_content_stream=lambda **kwargs: iter(stream))
+    )
+
+    text = "".join(
+        generator.generate_answer_stream(
+            "q", "", "TÀI LIỆU 1", max_output_tokens=8192, thinking_level="medium"
+        )
+    )
+
+    assert text == "Điều 173."
+    assert generator.last_thinking_cut is cut
