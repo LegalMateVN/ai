@@ -92,6 +92,41 @@ class IntentClassification(NamedTuple):
     # answer qualifies, not only legal ones ("dịch câu chào ban nãy").
     # See AskService._reformat_source_turn.
     reformat_answer: int = 1
+    # What the attachment is: "none", "private_document", "public_event" (news
+    # about a case) or "other" (a scene). Anything unclear is
+    # "private_document": only "public_event" lets a name reach the web.
+    attachment_kind: str = "private_document"
+    # What the question wants to know about the case in the attachment:
+    # "search" (look it up), "ask_name" (nothing in the picture names it) or
+    # "none". See AskService._event_request.
+    event_request: str = "none"
+    # Names in the queries or the question, with the role of who bears them
+    # (see private_details.PUBLIC_ROLES).
+    event_names: tuple[tuple[str, str], ...] = ()
+    # What an "ask_name" picture shows apart from its people.
+    event_scene: str = ""
+
+
+ATTACHMENT_KINDS = frozenset({"none", "private_document", "public_event", "other"})
+EVENT_REQUESTS = frozenset({"none", "search", "ask_name"})
+
+
+def _one_of(raw: object, allowed: frozenset[str], default: str) -> str:
+    return raw if isinstance(raw, str) and raw in allowed else default
+
+
+def _event_names(raw: object) -> tuple[tuple[str, str], ...]:
+    if not isinstance(raw, list):
+        return ()
+    names = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = " ".join(str(item.get("name") or "").split())
+        if name:
+            names.append((name, str(item.get("role") or "").strip()))
+    return tuple(names)
+
 
 # This keyword group is kept as a hard LLM-independent blocking layer for a
 # reason: these are questions deliberately targeting the classifier itself
@@ -343,6 +378,18 @@ class IntentGuardService:
                         else None
                     ),
                     reformat_answer=_reformat_answer(data.get("reformat_answer")),
+                    attachment_kind=_one_of(
+                        data.get("attachment_kind"),
+                        ATTACHMENT_KINDS,
+                        "private_document",
+                    ),
+                    event_request=(
+                        _one_of(data.get("event_request"), EVENT_REQUESTS, "none")
+                        if intent == AskIntent.LEGAL
+                        else "none"
+                    ),
+                    event_names=_event_names(data.get("event_names")),
+                    event_scene=str(data.get("event_scene") or "").strip(),
                 )
 
             except Exception as exc:
