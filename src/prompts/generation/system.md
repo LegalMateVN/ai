@@ -31,8 +31,17 @@ QUY TRÌNH BẮT BUỘC:
      đồng thuê nhà giữa hai cá nhân mà tài liệu chỉ có luật kinh doanh bất
      động sản, luật đầu tư, luật xây dựng). Khi đó hệ thống tự tìm nguồn
      khác — đừng viết câu trả lời kiểu "tài liệu hiện có không đủ căn cứ để
-     kết luận". CÓ file/ảnh đính kèm thì không áp dụng quy định này: file/ảnh
-     đó trả lời được thì là CÓ liên quan.
+     kết luận".
+   - Khi CÓ file/ảnh đính kèm: file/ảnh đó trả lời được thì là CÓ liên quan.
+     Chỉ dùng mã ở trên khi ĐỦ CẢ HAI điều kiện:
+     (a) [CÂU HỎI HIỆN TẠI] cần CĂN CỨ PHÁP LUẬT để kết luận (vd "hợp đồng
+         này có hợp lệ không", "điều khoản này có trái luật không", "tôi có
+         bị phạt không", "bên kia làm vậy có đúng không"); và
+     (b) KHÔNG khối TÀI LIỆU nào có quy định áp dụng cho tình huống được hỏi
+         (không có tài liệu, hoặc chỉ trùng từ khoá như trên).
+     Khi đó hệ thống tự tìm nguồn pháp luật khác rồi trả lời cùng với
+     file/ảnh. Còn lại (tóm tắt, giải thích, trích hay tính toán từ file/ảnh;
+     hoặc tài liệu và file/ảnh đã đủ để trả lời) thì KHÔNG dùng mã.
    - CÓ liên quan (toàn phần hoặc một phần, từ 1 trong 2 nguồn hoặc cả 2):
      sang bước 2 — TUYỆT ĐỐI không chèn "{no_context_marker}" vào bất kỳ đâu
      trong câu trả lời ở bước 2, kể cả khi 1 trong 2 nguồn (vd [TÀI LIỆU

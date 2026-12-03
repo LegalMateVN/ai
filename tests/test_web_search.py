@@ -110,6 +110,8 @@ def _service(monkeypatch, web_results, generated):
 
     def _fake_stream(*args, web=False, **kwargs):
         calls.append({"web": web, "reference_text": args[2]})
+        if len(args) > 7 and args[7]:
+            calls[-1]["attachments"] = args[7]
         return iter(generated.pop(0))
 
     monkeypatch.setattr(service, "_maybe_start_speculative_embed", lambda *a: None)
@@ -289,3 +291,163 @@ def test_asking_to_search_the_web_routes_the_graph_to_web_search(web_env, monkey
     assert service._route_intent(state) == "tim_tren_web"
     state["wants_web_search"] = False
     assert service._route_intent(state) == "hop_le"
+
+
+# --- A file attached -------------------------------------------------------
+
+
+CONTRACT = """HỢP ĐỒNG THUÊ NHÀ Ở
+Bên A (cho thuê): Nguyễn Văn An. Bên B (thuê): Trần Thị Bình.
+Căn nhà số 12 đường Hoa Mai, Quận 3. Điện thoại 0912 345 678.
+Giá thuê 9.500.000 đồng/tháng. Ngày 01/03/2026."""
+
+
+def _with_attachment(monkeypatch, service, text=CONTRACT, mime="text/plain"):
+    from src.services.attachment_service import ResolvedAttachment
+
+    contract = ResolvedAttachment("hop-dong.txt", mime, None, text)
+    monkeypatch.setattr(service.attachment_service, "resolve", lambda attachments: [contract])
+    return contract
+
+
+def _documents(monkeypatch, service, citations=(), text=""):
+    monkeypatch.setattr(
+        service,
+        "_retrieve_node",
+        lambda state: {"citations": list(citations), "reference_text": text},
+    )
+
+
+def test_attachment_with_no_documents_is_answered_from_the_web_and_the_file(
+    web_env, monkeypatch
+):
+    service, calls = _service(
+        monkeypatch,
+        WEB,
+        [
+            [NO_CONTEXT_MARKER, " Không có tài liệu."],
+            ["Hợp đồng ghi 24 tháng, theo quy định.[[1]]"],
+        ],
+    )
+    _with_attachment(monkeypatch, service)
+    _documents(monkeypatch, service)
+
+    events = list(service.ask_stream("hợp đồng này có hợp lệ không", []))
+
+    assert [c["web"] for c in calls] == [False, True]
+    # The file goes to the web answer too.
+    assert calls[1]["attachments"]
+    assert events[-1]["status"] == AskStatus.ANSWERED.value
+
+
+def test_attachment_is_answered_when_neither_documents_nor_web_apply(
+    web_env, monkeypatch
+):
+    service, calls = _service(
+        monkeypatch,
+        [],
+        [
+            [NO_CONTEXT_MARKER, " Không có tài liệu."],
+            ["Hợp đồng ghi giá thuê cố định 12 tháng."],
+        ],
+    )
+    _with_attachment(monkeypatch, service)
+    _documents(monkeypatch, service)
+
+    events = list(service.ask_stream("hợp đồng này có hợp lệ không", []))
+
+    assert [c["web"] for c in calls] == [False, False]
+    chunks = "".join(e["text"] for e in events if e["type"] == "chunk")
+    assert chunks == "Hợp đồng ghi giá thuê cố định 12 tháng."
+    assert events[-1]["status"] == AskStatus.ANSWERED.value
+
+
+def test_documents_found_are_kept_when_the_web_has_nothing(web_env, monkeypatch):
+    citation = Citation(
+        index=1, text="Luật Nhà ở 2023 - Điều 163", content="x", document_title="Luật Nhà ở", score=0.5
+    )
+    service, calls = _service(
+        monkeypatch,
+        [],
+        [[NO_CONTEXT_MARKER, " Không có."], ["Theo Điều 163.[[1]]"]],
+    )
+    _with_attachment(monkeypatch, service)
+    _documents(monkeypatch, service, [citation], "--- TÀI LIỆU 1")
+
+    events = list(service.ask_stream("hợp đồng này có hợp lệ không", []))
+
+    assert calls[1]["reference_text"] == "--- TÀI LIỆU 1"
+    sent = next(e for e in events if e["type"] == "citations")["citations"]
+    assert [c["text"] for c in sent] == ["Luật Nhà ở 2023 - Điều 163"]
+
+
+def test_unrelated_attachment_still_ends_after_one_more_try(web_env, monkeypatch):
+    service, calls = _service(
+        monkeypatch,
+        [],
+        [
+            [NO_CONTEXT_MARKER, " Không có tài liệu."],
+            [NO_CONTEXT_MARKER, " Tôi không tìm thấy thông tin."],
+        ],
+    )
+    _with_attachment(monkeypatch, service)
+    _documents(monkeypatch, service)
+
+    events = list(service.ask_stream("nuôi chim yến", []))
+
+    assert len(calls) == 2
+    chunks = "".join(e["text"] for e in events if e["type"] == "chunk")
+    assert NO_CONTEXT_MARKER not in chunks
+    assert events[-1]["status"] == AskStatus.NO_CONTEXT.value
+
+
+def test_without_an_attachment_nothing_changes(web_env, monkeypatch):
+    service, calls = _service(monkeypatch, [], [])
+    _documents(monkeypatch, service)
+
+    events = list(service.ask_stream("nuôi chim yến", []))
+
+    assert calls == []
+    assert events[-1]["status"] == AskStatus.NO_CONTEXT.value
+
+
+def test_web_query_carries_no_private_details(web_env, monkeypatch):
+    service, _ = _service(monkeypatch, WEB, [["x"], ["y"]])
+    contract = _with_attachment(monkeypatch, service)
+    seen = []
+    monkeypatch.setattr(service.web_search, "search", lambda q: seen.append(q) or WEB)
+
+    service._web_search_node(
+        {
+            "question": "q",
+            "web_query_vi": "hợp đồng thuê nhà của Nguyễn Văn An ở Hoa Mai giá 9.500.000 đồng "
+            "ngày 01/03/2026 sđt 0912 345 678 email an@x.vn có hợp lệ không theo Luật Nhà ở 2023",
+            "retrieval_query": "hợp đồng này có hợp lệ không",
+            "attachments": [contract],
+        }
+    )
+
+    assert "Luật Nhà ở 2023" in seen[0] and "hợp lệ" in seen[0]
+    for secret in ("Nguyễn", "Hoa Mai", "9.500.000", "01/03", "0912", "an@x.vn"):
+        assert secret not in seen[0]
+
+
+def test_web_query_without_attachments_is_left_alone(web_env, monkeypatch):
+    service, _ = _service(monkeypatch, WEB, [["x"]])
+    seen = []
+    monkeypatch.setattr(service.web_search, "search", lambda q: seen.append(q) or WEB)
+    query = "vượt quá 9.500.000 đồng ngày 01/03/2026"
+
+    service._web_search_node({"question": "q", "web_query_vi": query})
+
+    assert seen == [query]
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["khoản 2 Điều 134 Bộ luật Hình sự 2015", "Nghị định 100/2019/NĐ-CP nồng độ cồn", "Luật số 12/2017/QH14"],
+)
+def test_laws_and_articles_survive_the_scrub(query):
+    from src.services.private_details import scrub_private_details
+
+    assert scrub_private_details(query, []) == query
