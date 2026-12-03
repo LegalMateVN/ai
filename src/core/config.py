@@ -14,6 +14,9 @@ class Settings(BaseSettings):
 
     ocr_lang: str = "vie+eng"
     pdf_text_min_chars: int = 20
+    # A scanned page with less text than this is OCRed anyway: its text
+    # layer is only what was stamped on it (a digital signature is ~150).
+    pdf_scan_text_max_chars: int = 500
     tesseract_cmd: str | None = None
     poppler_path: str | None = None
 
@@ -120,12 +123,16 @@ class Settings(BaseSettings):
     # How long the turn waits for the decision (from when it starts); past
     # it the turn answers without one.
     clarify_decision_timeout_seconds: float = 30.0
-    # Default HTTP timeout of every Gemini call (the shared genai.Client).
-    # For a streamed answer it bounds each wait between two chunks, so a
-    # stalled stream ends with the usual error answer instead of leaving
-    # the user on a spinner. Calls that set their own timeout (the clarify
-    # decision, the conditions query) keep it.
+    # Default HTTP timeout of every Gemini call (the shared genai.Client):
+    # the longest wait for data. For a streamed answer that is the wait
+    # between two chunks, so a stalled stream ends with the usual error
+    # answer instead of leaving the user on a spinner. Calls that set their
+    # own timeout (the clarify decision, the conditions query) keep it.
     gemini_request_timeout_seconds: float = 120.0
+    # How long Gemini itself may take for a whole call. The SDK otherwise
+    # sends the timeout above as this deadline too (X-Server-Timeout), and
+    # an answer still being written was cut off with a 504 at 120 s.
+    gemini_server_timeout_seconds: int = 600
     chat_history_pending_pairs: int = 1
     # intent_guard runs on every question, so it only gets the summary and
     # the last few pairs, each answer cut short.
@@ -272,6 +279,14 @@ class Settings(BaseSettings):
     # without it — it normally finishes during the intent guard.
     conditions_query_thinking_budget: int = 0
     conditions_query_timeout_seconds: float = 4.0
+
+    # Items of amending laws added next to the articles they change, at
+    # most (amendment_resolver.py), not counting those the search found
+    # itself. 0 = off.
+    retrieval_amendments_max_units: int = 8
+    # The other way round: original articles fetched for the amending
+    # items the search found, at most.
+    retrieval_amendments_max_articles: int = 3
 
     # Disabled by default (opt-in) — turn on with RERANK_ENABLED=true once
     # COHERE_API_KEY is set and quality/latency testing is done.
