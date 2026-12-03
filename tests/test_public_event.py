@@ -8,7 +8,7 @@ import json
 import pytest
 
 from src.core.config import get_settings
-from src.schemas.ask import AskIntent, AskStatus, ChatRole, ChatTurn
+from src.schemas.ask import AskIntent, AskStatus, AttachmentInput, ChatRole, ChatTurn
 from src.services import web_search_service
 from src.services.ask_service import AskService
 from src.services.attachment_service import ResolvedAttachment
@@ -174,10 +174,25 @@ def _service(monkeypatch, **fields):
 
 
 ASKED_BACK = [
-    ChatTurn(role=ChatRole.USER, content="vụ án trong ảnh thế nào"),
+    ChatTurn(
+        role=ChatRole.USER,
+        content="vụ án trong ảnh thế nào",
+        attachments=[
+            AttachmentInput(objectKey="k", fileName="anh.jpg", mimeType="image/jpeg")
+        ],
+    ),
     ChatTurn(
         role=ChatRole.ASSISTANT,
         content="Bạn cho biết tên vụ án.",
+        status=AskStatus.CLARIFY.value,
+    ),
+]
+# The usual clarifying question: no file yet.
+CLARIFIED = [
+    ChatTurn(role=ChatRole.USER, content="tôi bị sa thải"),
+    ChatTurn(
+        role=ChatRole.ASSISTANT,
+        content="Hợp đồng loại gì?",
         status=AskStatus.CLARIFY.value,
     ),
 ]
@@ -235,6 +250,75 @@ def test_the_name_given_next_is_searched(web_env, monkeypatch):
     events = list(service.ask_stream("Đoàn Văn Sáng", ASKED_BACK))
     assert seen["queries"] == ["vụ án Đoàn Văn Sáng"]
     assert events[-1]["status"] == AskStatus.ANSWERED.value
+
+
+def test_a_name_after_a_usual_clarification_is_not_searched(web_env, monkeypatch):
+    service, seen = _service(
+        monkeypatch,
+        attachment_kind="other",
+        event_request="search",
+        web_query_vi="vụ án Đoàn Văn Sáng",
+        event_names=(("Đoàn Văn Sáng", "nguoi_dung_neu"),),
+    )
+    state = {
+        "question": "Đoàn Văn Sáng",
+        "attachments": [IMAGE],
+        "history": CLARIFIED,
+    }
+    state.update(service._intent_guard_node(state))
+    assert service._route_intent(state) == "hop_le"
+
+
+def test_the_image_is_still_there_when_the_name_is_given(web_env, monkeypatch):
+    service, seen = _service(
+        monkeypatch,
+        attachment_kind="other",
+        event_request="search",
+        web_query_vi="vụ án Đoàn Văn Sáng sđt 0912 345 678",
+        event_names=(("Đoàn Văn Sáng", "nguoi_dung_neu"),),
+    )
+    resolved = []
+    monkeypatch.setattr(
+        service.attachment_service,
+        "resolve",
+        lambda attachments: resolved.extend(attachments) or [IMAGE],
+    )
+    list(service.ask_stream("Đoàn Văn Sáng", ASKED_BACK))
+    assert [a.object_key for a in resolved] == ["k"]
+    assert seen["queries"] == ["vụ án Đoàn Văn Sáng sđt"]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "tìm vụ của bé Nguyễn Thị Ánh",
+        "vụ cháu Nguyễn Thị Ánh thế nào",
+        "nạn nhân là Nguyễn Thị Ánh",
+        "vụ em gái Nguyễn Thị Ánh",
+        "vợ: nguyễn thị ánh",
+    ],
+)
+@pytest.mark.parametrize("attachments", [[], [IMAGE]])
+def test_a_protected_word_before_a_name_wins_over_the_models_role(question, attachments):
+    result = scrub_private_details(
+        "vụ án Nguyễn Thị Ánh",
+        attachments,
+        (("Nguyễn Thị Ánh", "nguoi_dung_neu"),),
+        public_event=bool(attachments),
+        question=question,
+    )
+    assert "Ánh" not in result
+
+
+def test_a_defendant_with_no_such_word_stays():
+    result = scrub_private_details(
+        "vụ án Đoàn Văn Sáng",
+        [IMAGE],
+        (("Đoàn Văn Sáng", "nguoi_dung_neu"),),
+        public_event=True,
+        question="bị cáo Đoàn Văn Sáng",
+    )
+    assert result == "vụ án Đoàn Văn Sáng"
 
 
 def test_a_victims_name_given_next_is_not_searched(web_env, monkeypatch):
