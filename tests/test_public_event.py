@@ -9,7 +9,7 @@ import pytest
 
 from src.core.config import get_settings
 from src.schemas.ask import AskIntent, AskStatus, AttachmentInput, ChatRole, ChatTurn
-from src.services import web_search_service
+from src.services import ask_service, web_search_service
 from src.services.ask_service import AskService
 from src.services.attachment_service import ResolvedAttachment
 from src.services.intent_guard_service import IntentClassification, IntentGuardService
@@ -303,6 +303,13 @@ def test_the_usual_clarification_is_never_asked_with_a_file(web_env, monkeypatch
     assert state["attachments"]
     assert service._start_clarify_decision(state) is None
     assert decided == []
+
+    # Only the file made the difference.
+    monkeypatch.setattr(ask_service, "_citation_label", lambda c: "c")
+    future = service._start_clarify_decision({**state, "attachments": []})
+    assert future is not None
+    future.result()
+    assert len(decided) == 1
 
 
 def test_the_image_is_still_there_when_the_name_is_given(web_env, monkeypatch):
