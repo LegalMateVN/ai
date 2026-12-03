@@ -50,7 +50,7 @@ from src.services.generation_service import (
     GenerationService,
     ThoughtSummary,
 )
-from src.services.intent_guard_service import IntentGuardService
+from src.services.intent_guard_service import IntentClassification, IntentGuardService
 from src.services.language_detection import (
     detect_language_name_offline,
     detect_language_offline,
@@ -60,7 +60,7 @@ from src.services.platform_guide_service import PlatformGuideService
 from src.services.staff_assistant_service import StaffAssistantService
 from src.services.staff_data_client import StaffDataClient
 from src.services.node_metrics_service import NodeMetricsRecorder
-from src.services.private_details import scrub_private_details
+from src.services.private_details import PUBLIC_ROLES, scrub_private_details
 from src.services.reranker_service import RerankerService
 from src.services.document_validity import (
     VALIDITY_METADATA_KEYS,
@@ -85,6 +85,7 @@ OUT_OF_SCOPE_ANSWER = load_prompt("messages/out_of_scope_answer.md")
 # topic, so we reply warmly instead of a hard refusal (see
 # AskService._out_of_scope_fallback_node and GUARD_PROMPT_TEMPLATE).
 GREETING_ANSWER = load_prompt("messages/greeting_answer.md")
+EVENT_NAME_ANSWER = load_prompt("messages/event_name_answer.md")
 
 # Pre-written static translations (hand-written once, NEVER call Gemini at
 # runtime) — so the hardcoded-keyword blocking branch in intent_guard
@@ -142,6 +143,8 @@ COMPOSED_REPLY_STATUS: dict[str, str] = {
     "greeting": AskStatus.OUT_OF_SCOPE.value,
     "security": AskStatus.PROMPT_INJECTION.value,
     "no_context": AskStatus.NO_CONTEXT.value,
+    # A question back: the next turn answers it (see _clarify_mode).
+    "event_name": AskStatus.CLARIFY.value,
 }
 
 # Words that usually mean a question leans on an earlier turn. Only a cheap
@@ -368,6 +371,11 @@ class RAGState(TypedDict, total=False):
     # See IntentClassification.wants_web_search / web_query_vi.
     wants_web_search: bool
     web_query_vi: str
+    # See IntentClassification.event_* and _event_request: "search" looks the
+    # case in the attachment up on the web, "ask_name" asks what it is called.
+    event_request: str
+    event_names: tuple[tuple[str, str], ...]
+    event_scene: str
     # Who asks and, for a lawyer, the data token their own data is read
     # with (AskRequest.persona / data_token), and the pages a staff_data
     # answer links to — see StaffAssistantService.
@@ -1053,6 +1061,7 @@ class AskService:
             "ngoai_pham_vi": "out_of_scope_fallback",
             "tan_cong_he_thong": "security_fallback",
             "khong_co_du_lieu": "fallback",
+            "hoi_ten_vu_an": "ask_event_name",
         }[route]
         yield {"type": "citations", "citations": []}
         with self._timed_node(state, node_name):
@@ -1084,6 +1093,7 @@ class AskService:
         workflow.add_node("generate_web", self._generate_web_node)
         workflow.add_node("reformat", self._reformat_node)
         workflow.add_node("fallback", self._fallback_node)
+        workflow.add_node("ask_event_name", self._ask_event_name_node)
         workflow.add_node("lawyer_lookup", self._lawyer_lookup_node)
         workflow.add_node("platform_guide", self._platform_guide_node)
         workflow.add_node("staff_data", self._staff_data_node)
@@ -1103,6 +1113,7 @@ class AskService:
                 "hop_le": "retrieve",
                 "dinh_dang_lai": "reformat",
                 "tim_tren_web": "web_search",
+                "hoi_ten_vu_an": "ask_event_name",
                 "luat_su": "lawyer_lookup",
                 "huong_dan": "platform_guide",
                 "du_lieu_cua_toi": "staff_data",
@@ -1141,6 +1152,7 @@ class AskService:
         workflow.add_edge("generate_web", END)
         workflow.add_edge("reformat", END)
         workflow.add_edge("fallback", END)
+        workflow.add_edge("ask_event_name", END)
         workflow.add_edge("lawyer_lookup", END)
         workflow.add_edge("platform_guide", END)
         workflow.add_edge("staff_data", END)
@@ -1170,6 +1182,8 @@ class AskService:
                 f"reformat_answer={classification.reformat_answer} "
                 f"is_greeting={classification.is_greeting} "
                 f"wants_web_search={classification.wants_web_search} "
+                f"attachment_kind={classification.attachment_kind} "
+                f"event_request={classification.event_request} "
                 f"language={classification.language} "
                 f"practice_area={classification.practice_area}",
             )
@@ -1185,6 +1199,9 @@ class AskService:
                 "retrieval_query_vi": classification.retrieval_query_vi,
                 "wants_web_search": classification.wants_web_search,
                 "web_query_vi": classification.web_query_vi,
+                "event_request": self._event_request(state, classification),
+                "event_names": classification.event_names,
+                "event_scene": classification.event_scene,
                 "practice_area": classification.practice_area,
                 "token_usage": usage,
             }
@@ -1533,6 +1550,11 @@ class AskService:
             self._practice_area_name(state),
             persona=state.get("persona") or Persona.CLIENT.value,
             asker_name=state.get("asker_name"),
+            **(
+                {"scene": state.get("event_scene") or ""}
+                if kind == "event_name"
+                else {}
+            ),
         )
 
     def _composed_reply(
@@ -1568,6 +1590,8 @@ class AskService:
             return "security", SECURITY_ANSWER
         if route == "khong_co_du_lieu":
             return "no_context", FALLBACK_ANSWER
+        if route == "hoi_ten_vu_an":
+            return "event_name", EVENT_NAME_ANSWER
         return None
 
     def _web_search_node(self, state: RAGState) -> dict:
@@ -1589,13 +1613,20 @@ class AskService:
                 )
                 if q
             ]
-            if state.get("attachments"):
+            if state.get("attachments") or state.get("event_names"):
                 # Their content is the user's own, and only its topic may
                 # leave: guard.md tells the model so, this makes sure.
                 queries = [
                     scrubbed
                     for q in queries
-                    if (scrubbed := scrub_private_details(q, state["attachments"]))
+                    if (
+                        scrubbed := scrub_private_details(
+                            q,
+                            state.get("attachments") or [],
+                            state.get("event_names") or (),
+                            public_event=state.get("event_request") == "search",
+                        )
+                    )
                 ]
             results = []
             for query in queries:
@@ -1761,6 +1792,11 @@ class AskService:
                 + result.token_usage,
             }
 
+    def _ask_event_name_node(self, state: RAGState) -> dict:
+        with self._timed_node(state, "ask_event_name"):
+            self._log_node("ask_event_name")
+            return self._composed_reply(state, "event_name", EVENT_NAME_ANSWER)
+
     def _safety_fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "safety_fallback"):
             self._log_node("safety_fallback")
@@ -1866,8 +1902,15 @@ class AskService:
         ):
             return "dinh_dang_lai"
 
-        if state.get("wants_web_search") and self.web_search.enabled:
+        event_request = state.get("event_request")
+        if (
+            state.get("wants_web_search") or event_request == "search"
+        ) and self.web_search.enabled:
             return "tim_tren_web"
+
+        # Asking for a name is only worth it when it can be looked up.
+        if event_request == "ask_name" and self.web_search.enabled:
+            return "hoi_ten_vu_an"
 
         return "hop_le"
 
@@ -1904,6 +1947,47 @@ class AskService:
         )
 
     # --- Helpers --------------------------------------------------------------
+
+    def _event_request(
+        self, state: RAGState, classification: IntentClassification
+    ) -> str:
+        """What the turn does about the case in its attachment: "search"
+        (straight to the web), "ask_name" or "none". The guard proposes; a
+        private paper never qualifies; a picture without a source only does
+        when the user names the case, in the question or as the answer to
+        our asking for it."""
+        request = classification.event_request
+        if not state.get("attachments") or classification.attachment_kind not in (
+            "public_event",
+            "other",
+        ):
+            return "none"
+        just_asked = self._last_assistant_status(state) == AskStatus.CLARIFY.value
+        if request == "search":
+            typed = state.get("question", "").lower()
+            named = any(
+                role in PUBLIC_ROLES and name.lower() in typed
+                for name, role in classification.event_names
+            )
+            return (
+                request
+                if classification.attachment_kind == "public_event"
+                or just_asked
+                or named
+                else "none"
+            )
+        # Never asked twice in a row.
+        return request if request == "ask_name" and not just_asked else "none"
+
+    def _last_assistant_status(self, state: RAGState) -> str | None:
+        return next(
+            (
+                turn.status
+                for turn in reversed(state.get("history", []))
+                if turn.role == ChatRole.ASSISTANT
+            ),
+            None,
+        )
 
     def _log_node(self, name: str, detail: str = "") -> None:
         suffix = f" ({detail})" if detail else ""
