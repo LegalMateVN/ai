@@ -269,6 +269,42 @@ def test_a_name_after_a_usual_clarification_is_not_searched(web_env, monkeypatch
     assert service._route_intent(state) == "hop_le"
 
 
+def test_a_private_paper_asked_about_is_never_a_case(web_env, monkeypatch):
+    """A contract, a clarifying question, then a name: the paper's kind alone
+    keeps the name off the web, even if that question had been ours."""
+    service, _ = _service(
+        monkeypatch,
+        attachment_kind="private_document",
+        event_request="search",
+        web_query_vi="vụ án Đoàn Văn Sáng",
+        event_names=(("Đoàn Văn Sáng", "nguoi_dung_neu"),),
+    )
+    state = {"question": "Đoàn Văn Sáng", "attachments": [IMAGE], "history": ASKED_BACK}
+    state.update(service._intent_guard_node(state))
+    assert service._route_intent(state) == "hop_le"
+
+
+def test_the_usual_clarification_is_never_asked_with_a_file(web_env, monkeypatch):
+    """What _just_asked_event_name rests on: with a file in the conversation,
+    attached now or earlier, only our own question has status CLARIFY. Change
+    that rule and that method must tell the two apart another way."""
+    service, _ = _service(monkeypatch)
+    decided = []
+    monkeypatch.setattr(
+        service.generator, "decide_clarify", lambda *a, **k: decided.append(a)
+    )
+    state = {
+        "question": "có hợp lệ không",
+        "history": [],
+        "citations": ["c"],
+        "reference_text": "TÀI LIỆU 1",
+        "attachments": service._merge_attachments(None, ASKED_BACK[:1]),
+    }
+    assert state["attachments"]
+    assert service._start_clarify_decision(state) is None
+    assert decided == []
+
+
 def test_the_image_is_still_there_when_the_name_is_given(web_env, monkeypatch):
     service, seen = _service(
         monkeypatch,
