@@ -13,15 +13,27 @@ names and article numbers stay.
   as it is written in the file, so that a heading ("Căn Hộ Chung Cư") doesn't
   take the topic out of the query.
 
-Limits: an image has no text to compare names with (only the patterns apply),
-and a name the user types in the question is not the file's and is not looked
-for.
+A question about a public case (news in the attachment, see
+AskService._event_request) keeps the names the guard gave a PUBLIC_ROLES role;
+every other name in the query is taken out, an image's included. A name with
+any other role (a victim's, the user's own) is taken out of every query,
+whoever typed it.
+
+Limits: an image that is not news has no text to compare names with (only the
+patterns apply), and a name the user types in the question is not the file's
+and is not looked for, unless the guard gave it a role.
 """
 
 import re
 import unicodedata
 
 from src.services.attachment_service import ResolvedAttachment
+
+# Roles of intent_guard/guard.md's "event_names".
+PUBLIC_ROLES = frozenset({"ten_vu", "bi_can_bi_cao", "quan_chuc", "nguoi_dung_neu"})
+_PROTECTED_ROLES = frozenset(
+    {"bi_hai", "nhan_chung", "duoi_18", "nguoi_than", "chinh_nguoi_hoi"}
+)
 
 _EMAIL = re.compile(r"\S+@\S+\.\S+")
 _DATE = re.compile(r"\b\d{1,2}\s*[/.-]\s*\d{1,2}\s*[/.-]\s*\d{2,4}\b")
@@ -115,18 +127,68 @@ def _names_in(text: str) -> tuple[set[str], set[str]]:
     return people, others
 
 
-def scrub_private_details(query: str, attachments: list[ResolvedAttachment]) -> str:
-    """`query` without the private details of `attachments`."""
+def _without(text: str, name: str, *, any_case: bool = True) -> str:
+    flags = re.IGNORECASE if any_case else 0
+    return re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " ", text, flags=flags)
+
+
+def scrub_private_details(
+    query: str,
+    attachments: list[ResolvedAttachment],
+    event_names: tuple[tuple[str, str], ...] = (),
+    public_event: bool = False,
+) -> str:
+    """`query` without the private details of `attachments`, and without the
+    names `event_names` says must never be searched. `public_event`: the
+    names with a public role stay, and no other person's."""
     text = " ".join(unicodedata.normalize("NFC", query).split())
     original = text
-    for pattern in (_EMAIL, _DATE, _MONEY, _LONG_NUMBER, _ADDRESS):
-        text = pattern.sub(" ", text)
+    names = [
+        (" ".join(unicodedata.normalize("NFC", name).split()), role)
+        for name, role in event_names
+    ]
+    # Anything that is not a known public role counts as never, so that a role
+    # the model made up does not let a name through.
+    # (A law or an authority the model listed anyway is no one's name.)
+    never = {
+        name
+        for name, role in names
+        if role not in PUBLIC_ROLES
+        and (role in _PROTECTED_ROLES or name.split()[0].lower() not in _LEGAL_START)
+    }
+    for name in sorted(never, key=len, reverse=True):
+        text = _without(text, name)
+    if attachments:
+        for pattern in (_EMAIL, _DATE, _MONEY, _LONG_NUMBER, _ADDRESS):
+            text = pattern.sub(" ", text)
+
+    kept: list[str] = []
+    if public_event:
+        never_lower = {name.lower() for name in never}
+        for name, role in sorted(names, key=lambda item: len(item[0]), reverse=True):
+            if role not in PUBLIC_ROLES or name.lower() in never_lower:
+                continue
+            # Out of the way of the names below ("Tân Hoàng Minh" holds one).
+            marked = re.sub(
+                rf"(?<!\w){re.escape(name)}(?!\w)",
+                f"\x00{len(kept)}\x00",
+                text,
+                flags=re.IGNORECASE,
+            )
+            if marked != text:
+                text = marked
+                kept.append(name)
+        for name in sorted(_names_in(text)[0], key=len, reverse=True):
+            text = _without(text, name)
     for attachment in attachments:
         people, others = _names_in(attachment.extracted_text or "")
-        for name in sorted(others, key=len, reverse=True):
-            text = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " ", text)
+        if not public_event:
+            for name in sorted(others, key=len, reverse=True):
+                text = _without(text, name, any_case=False)
         for name in sorted(people, key=len, reverse=True):
-            text = re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " ", text, flags=re.IGNORECASE)
+            text = _without(text, name)
+    for index, name in enumerate(kept):
+        text = text.replace(f"\x00{index}\x00", name)
     text = " ".join(text.split()).strip(" ,;:-")
     if text != original:
         # What was taken out is not logged.

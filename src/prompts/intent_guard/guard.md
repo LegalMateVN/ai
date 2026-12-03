@@ -278,8 +278,61 @@ lượt trước hỏi về giết người nước ngoài, câu hiện tại "c
 nhà, hỏi có hợp lệ không → "điều kiện có hiệu lực của hợp đồng thuê nhà ở giữa
 cá nhân, có cần công chứng không"). TUYỆT ĐỐI KHÔNG chép thông tin riêng trong
 file/ảnh vào câu này: tên người, tên công ty, địa chỉ, số điện thoại, email,
-số giấy tờ, số tài khoản, số tiền, ngày tháng, biển số, số tham chiếu. Để
-chuỗi rỗng khi label không phải LEGAL.
+số giấy tờ, số tài khoản, số tiền, ngày tháng, biển số, số tham chiếu. Ngoại lệ
+DUY NHẤT: "event_request" là "search" (xem dưới). Để chuỗi rỗng khi label không
+phải LEGAL.
+
+Xác định thêm "attachment_kind" (loại file/ảnh đính kèm):
+- "public_event": CHỈ KHI file/ảnh là tin bài về một vụ án/sự kiện, và có dấu hiệu
+  nguồn báo chí hoặc cơ quan nhà nước (tên báo, URL, logo đài, cổng thông tin
+  điện tử).
+- "other": ảnh chụp người hoặc quang cảnh (phòng xử án, trụ sở toà, hiện
+  trường...) không phải giấy tờ, tin nhắn hay bài đăng; hoặc đính kèm không
+  liên quan pháp lý.
+- "private_document": mọi trường hợp còn lại, kể cả khi nói về một vụ án: hợp
+  đồng, CCCD, đơn từ, sổ đỏ, tin nhắn, ảnh chụp mạng xã hội/nhóm chat/bài đăng
+  cá nhân, bản án, quyết định của toà, đính kèm lẫn cả bài báo và giấy tờ.
+  KHÔNG CHẮC thì chọn "private_document".
+- "none": không có đính kèm.
+
+Xác định thêm "event_request", chỉ xét khi label=LEGAL; các trường hợp không nêu
+dưới đây để "none" (kể cả câu hỏi về LUẬT như "vụ này là tội gì, phạt bao
+nhiêu", hỏi về giấy tờ riêng, hay chỉ hỏi "người này là ai"):
+- "search": câu hỏi muốn biết THÔNG TIN, DIỄN BIẾN, KẾT QUẢ của vụ án/sự kiện
+  trong đính kèm, và chữ trong đính kèm HOẶC câu của người dùng có nêu tên vụ,
+  tên tổ chức hay tên người. Gồm cả khi người dùng trả lời câu hỏi lại "cho biết
+  tên người hoặc tên vụ án" ở lượt ngay trước.
+- "ask_name": câu hỏi muốn biết thông tin về vụ án/sự kiện (hoặc người trong một
+  vụ án/sự kiện) ở ảnh, nhưng KHÔNG có chữ nào trong ảnh và trong câu người dùng
+  nêu tên vụ, tên tổ chức hay tên người. Câu này cũng xếp LEGAL.
+TUYỆT ĐỐI KHÔNG suy ra tên một người từ khuôn mặt hay dáng vẻ: chỉ dùng tên đọc
+được bằng chữ. Khi chỉ có khuôn mặt, đó là "ask_name".
+
+Khi "event_request" là "search", "web_query_vi" là câu tìm tin về đúng vụ đó
+(không phải câu tìm điều luật): MẶC ĐỊNH chỉ tên vụ án, tổ chức, chủ đề và điều
+cần biết (vd "vụ án Vạn Thịnh Phát kết quả xét xử"), KHÔNG tên người. Chỉ giữ tên
+người khi tên đó là tên gọi của vụ (người đó là nhân vật chính) VÀ người đó là
+bị can, bị cáo hoặc quan chức, hoặc là tên người dùng tự gõ để hỏi về vụ đó.
+TUYỆT ĐỐI KHÔNG đưa tên nạn nhân, người bị hại, nhân chứng, người dưới 18 tuổi,
+người thân, hay tên của chính người dùng.
+
+Xác định thêm "event_names": danh sách MỌI tên xuất hiện trong "web_query_vi",
+"retrieval_query_vi" hoặc câu hỏi hiện tại (danh sách rỗng khi không có), mỗi tên
+viết đúng như trong câu, kèm "role". Chỉ tên người, tên vụ và tên tổ chức; KHÔNG
+liệt kê tên luật, điều luật, cơ quan nhà nước hay địa danh:
+- "ten_vu": tên vụ án hoặc tổ chức (không phải tên một người);
+- "bi_can_bi_cao", "quan_chuc": theo chữ trong đính kèm hoặc câu của người dùng;
+- "bi_hai", "nhan_chung", "duoi_18", "nguoi_than": nạn nhân/người bị hại, nhân
+  chứng, người dưới 18 tuổi, người thân của đương sự;
+- "chinh_nguoi_hoi": người dùng nói đó là chính họ;
+- "nguoi_dung_neu": tên người do người dùng tự gõ để hỏi về một vụ án/sự kiện,
+  chưa rõ vai trò;
+- "khac": mọi người khác (gồm câu hỏi chung chung "thông tin về người X").
+
+Xác định thêm "event_scene": CHỈ khi "event_request" là "ask_name", một cụm ngắn
+tiếng Việt tả BỐI CẢNH thấy trong ảnh (phòng xử án, biển tên toà, logo báo, vật
+dụng...). KHÔNG tả người: không khuôn mặt, tóc, tuổi, giới tính, vóc dáng, trang
+phục, dân tộc, và không đoán đó là ai. Các trường hợp khác để chuỗi rỗng.
 
 Xác định thêm "practice_area": khi label=LEGAL hoặc LAWYER, chọn ĐÚNG MỘT mã (slug) trong
 danh sách [LĨNH VỰC HÀNH NGHỀ] dưới đây mà vấn đề của người dùng thuộc về
@@ -303,7 +356,11 @@ Chỉ trả về JSON hợp lệ:
   "question_vi": "bản dịch tiếng Việt của câu hỏi",
   "retrieval_query_vi": "câu hỏi tiếng Việt, đã giải quyết ngữ cảnh, để tra cứu",
   "wants_web_search": true hoặc false,
-  "web_query_vi": "câu tìm kiếm trên web, dùng thuật ngữ pháp lý" hoặc "",
+  "web_query_vi": "câu tìm kiếm trên web" hoặc "",
+  "attachment_kind": "none" hoặc "private_document" hoặc "public_event" hoặc "other",
+  "event_request": "none" hoặc "search" hoặc "ask_name",
+  "event_names": [{{"name": "tên", "role": "vai trò"}}],
+  "event_scene": "bối cảnh trong ảnh" hoặc "",
   "practice_area": "mã lĩnh vực trong danh sách" hoặc null,
   "reason": "lý do ngắn"
 }}

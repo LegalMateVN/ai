@@ -1,0 +1,302 @@
+"""A question about a public case in an attachment: who may be named in the
+web query, when the turn goes straight to the web, and when it asks what the
+case is called (nothing in the picture names it — no one is recognised by
+their face). Uses dummy_settings_env (conftest.py), no real key."""
+
+import json
+
+import pytest
+
+from src.core.config import get_settings
+from src.schemas.ask import AskIntent, AskStatus, ChatRole, ChatTurn
+from src.services import web_search_service
+from src.services.ask_service import AskService
+from src.services.attachment_service import ResolvedAttachment
+from src.services.intent_guard_service import IntentClassification, IntentGuardService
+from src.services.private_details import scrub_private_details
+from src.services.web_search_service import WebResult
+
+IMAGE = ResolvedAttachment("anh.jpg", "image/jpeg", b"x", None)
+WEB = [WebResult("Tin", "https://vnexpress.net/a", "Nội dung", 0.9, "vnexpress.net", False)]
+
+
+@pytest.fixture
+def web_env(dummy_settings_env, monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+    get_settings.cache_clear()
+    web_search_service._CACHE.clear()
+    yield
+    web_search_service._CACHE.clear()
+
+
+def _news(text: str) -> ResolvedAttachment:
+    return ResolvedAttachment("bao.txt", "text/plain", None, text)
+
+
+# --- The query ----------------------------------------------------------------
+
+
+def test_the_defendant_the_case_is_named_after_stays_and_no_one_else():
+    query = "vụ án Đoàn Văn Sáng và Trần Thị Bình kết quả xét xử"
+    names = (("Đoàn Văn Sáng", "bi_can_bi_cao"), ("Trần Thị Bình", "bi_hai"))
+
+    for attachment in (IMAGE, _news("Bị cáo Đoàn Văn Sáng, nạn nhân Trần Thị Bình")):
+        result = scrub_private_details(query, [attachment], names, public_event=True)
+        assert "Đoàn Văn Sáng" in result
+        assert "Trần" not in result and "Bình" not in result
+
+
+def test_a_name_the_guard_did_not_list_goes_from_a_news_picture():
+    result = scrub_private_details(
+        "vụ án Vạn Thịnh Phát Nguyễn Văn An",
+        [IMAGE],
+        (("Vạn Thịnh Phát", "ten_vu"),),
+        public_event=True,
+    )
+    assert result == "vụ án Vạn Thịnh Phát"
+
+
+def test_a_case_name_holding_a_surname_is_kept_whole():
+    result = scrub_private_details(
+        "vụ Tân Hoàng Minh", [IMAGE], (("Tân Hoàng Minh", "ten_vu"),), public_event=True
+    )
+    assert result == "vụ Tân Hoàng Minh"
+
+
+def test_the_same_name_listed_twice_takes_the_stricter_role():
+    result = scrub_private_details(
+        "vụ án Trần Thị Bình",
+        [IMAGE],
+        (("Trần Thị Bình", "nguoi_dung_neu"), ("Trần Thị Bình", "bi_hai")),
+        public_event=True,
+    )
+    assert "Bình" not in result
+
+
+@pytest.mark.parametrize(
+    "role",
+    ["bi_hai", "nhan_chung", "duoi_18", "nguoi_than", "chinh_nguoi_hoi", "khac", "la_la", ""],
+)
+@pytest.mark.parametrize("attachments", [[], [IMAGE]])
+def test_these_roles_never_reach_the_web_whoever_typed_them(role, attachments):
+    result = scrub_private_details(
+        "tranh chấp của trần thị bình về đất đai",
+        attachments,
+        (("Trần Thị Bình", role),),
+    )
+    assert result == "tranh chấp của về đất đai"
+
+
+def test_a_public_role_means_nothing_for_a_private_paper():
+    result = scrub_private_details(
+        "hợp đồng của Nguyễn Văn An",
+        [_news("Bên A: Nguyễn Văn An")],
+        (("Nguyễn Văn An", "bi_can_bi_cao"),),
+        public_event=False,
+    )
+    assert "Nguyễn" not in result
+
+
+def test_a_law_listed_as_a_name_is_not_taken_out():
+    query = "mức phạt theo Bộ luật Hình sự"
+    assert scrub_private_details(query, [], (("Bộ luật Hình sự", "khac"),)) == query
+
+
+def test_numbers_and_addresses_go_from_a_news_article_too():
+    result = scrub_private_details(
+        "vụ án Đoàn Văn Sáng số 12 ngõ 34 sđt 0912 345 678",
+        [IMAGE],
+        (("Đoàn Văn Sáng", "bi_can_bi_cao"),),
+        public_event=True,
+    )
+    assert result.startswith("vụ án Đoàn Văn Sáng")
+    assert "12" not in result and "0912" not in result
+
+
+# --- What the turn does -------------------------------------------------------
+
+
+def _service(monkeypatch, **fields):
+    service = AskService()
+    seen: dict = {"queries": [], "composed": []}
+
+    def _classify(question, *args, **kwargs):
+        base = dict(
+            intent=AskIntent.LEGAL,
+            is_reformat_only=False,
+            is_full_history_summary=False,
+            is_greeting=False,
+            language="Vietnamese",
+            question_vi=question,
+            retrieval_query_vi=question,
+        )
+        return IntentClassification(**{**base, **fields})
+
+    def _compose(kind, *args, **kwargs):
+        seen["composed"].append((kind, kwargs.get("scene")))
+        return iter(["Bạn cho biết tên người hoặc tên vụ án."])
+
+    monkeypatch.setattr(service, "_maybe_start_speculative_embed", lambda *a: None)
+    monkeypatch.setattr(service.guard, "classify", _classify)
+    monkeypatch.setattr(
+        service.attachment_service, "resolve", lambda attachments: [IMAGE]
+    )
+    monkeypatch.setattr(
+        service, "_retrieve_node", lambda state: {"citations": [], "reference_text": ""}
+    )
+    monkeypatch.setattr(
+        service.web_search, "search", lambda q: seen["queries"].append(q) or WEB
+    )
+    monkeypatch.setattr(
+        service.generator,
+        "generate_answer_stream",
+        lambda *a, **k: iter(["*Từ web.*\n\nTheo nguồn.[[1]]"]),
+    )
+    monkeypatch.setattr(service.generator, "compose_response_stream", _compose)
+    return service, seen
+
+
+ASKED_BACK = [
+    ChatTurn(role=ChatRole.USER, content="vụ án trong ảnh thế nào"),
+    ChatTurn(
+        role=ChatRole.ASSISTANT,
+        content="Bạn cho biết tên vụ án.",
+        status=AskStatus.CLARIFY.value,
+    ),
+]
+
+
+def test_news_goes_straight_to_the_web(web_env, monkeypatch):
+    service, seen = _service(
+        monkeypatch,
+        attachment_kind="public_event",
+        event_request="search",
+        web_query_vi="vụ án Đoàn Văn Sáng",
+        event_names=(("Đoàn Văn Sáng", "bi_can_bi_cao"),),
+    )
+    events = list(service.ask_stream("thông tin vụ án trong ảnh", []))
+    assert seen["queries"] == ["vụ án Đoàn Văn Sáng"]
+    assert events[-1]["status"] == AskStatus.ANSWERED.value
+
+
+@pytest.mark.parametrize("kind", ["private_document", "none", "other"])
+def test_anything_else_keeps_the_usual_path(web_env, monkeypatch, kind):
+    service, seen = _service(
+        monkeypatch, attachment_kind=kind, event_request="search", web_query_vi="vụ án X"
+    )
+    state = {"question": "thông tin vụ này", "attachments": [IMAGE]}
+    state.update(service._intent_guard_node(state))
+    assert service._route_intent(state) == "hop_le"
+
+
+def test_nothing_names_the_case_so_it_is_asked(web_env, monkeypatch):
+    service, seen = _service(
+        monkeypatch,
+        attachment_kind="other",
+        event_request="ask_name",
+        event_scene="phòng xử án",
+    )
+    events = list(service.ask_stream("thông tin vụ án trong ảnh", []))
+    assert seen["queries"] == []
+    assert seen["composed"] == [("event_name", "phòng xử án")]
+    assert events[-1]["status"] == AskStatus.CLARIFY.value
+    assert events[-1]["language"] == "Vietnamese"
+
+    response = service.ask("thông tin vụ án trong ảnh", [])
+    assert response.status == AskStatus.CLARIFY.value
+    assert "tên vụ án" in response.answer
+
+
+def test_the_name_given_next_is_searched(web_env, monkeypatch):
+    service, seen = _service(
+        monkeypatch,
+        attachment_kind="other",
+        event_request="search",
+        web_query_vi="vụ án Đoàn Văn Sáng",
+        event_names=(("Đoàn Văn Sáng", "nguoi_dung_neu"),),
+    )
+    events = list(service.ask_stream("Đoàn Văn Sáng", ASKED_BACK))
+    assert seen["queries"] == ["vụ án Đoàn Văn Sáng"]
+    assert events[-1]["status"] == AskStatus.ANSWERED.value
+
+
+def test_a_victims_name_given_next_is_not_searched(web_env, monkeypatch):
+    service, seen = _service(
+        monkeypatch,
+        attachment_kind="other",
+        event_request="search",
+        web_query_vi="vụ án cướp tiệm vàng Trần Thị Bình",
+        event_names=(("Trần Thị Bình", "bi_hai"),),
+    )
+    list(service.ask_stream("nạn nhân Trần Thị Bình", ASKED_BACK))
+    assert seen["queries"] and all("Bình" not in q for q in seen["queries"])
+
+
+def test_the_case_named_in_the_question_needs_no_asking(web_env, monkeypatch):
+    service, seen = _service(
+        monkeypatch,
+        attachment_kind="other",
+        event_request="search",
+        web_query_vi="vụ Vạn Thịnh Phát",
+        event_names=(("Vạn Thịnh Phát", "ten_vu"),),
+    )
+    list(service.ask_stream("ảnh này là vụ Vạn Thịnh Phát, kết quả thế nào", []))
+    assert seen["queries"] == ["vụ Vạn Thịnh Phát"]
+
+
+def test_never_asked_twice_in_a_row(web_env, monkeypatch):
+    service, _ = _service(monkeypatch, attachment_kind="other", event_request="ask_name")
+    state = {"question": "không biết", "attachments": [IMAGE], "history": ASKED_BACK}
+    state.update(service._intent_guard_node(state))
+    assert service._route_intent(state) == "hop_le"
+
+
+def test_not_asked_when_the_web_is_off(dummy_settings_env, monkeypatch):
+    get_settings.cache_clear()
+    service, _ = _service(monkeypatch, attachment_kind="other", event_request="ask_name")
+    monkeypatch.setattr(service.web_search.settings, "tavily_api_key", "")
+    state = {"question": "vụ này", "attachments": [IMAGE]}
+    state.update(service._intent_guard_node(state))
+    assert service._route_intent(state) == "hop_le"
+
+
+# --- The guard's answer -------------------------------------------------------
+
+
+def _parsed(**fields):
+    class _Usage:
+        prompt_token_count = candidates_token_count = 1
+        thoughts_token_count = 0
+        total_token_count = 2
+
+    class _Models:
+        def generate_content(self, **kwargs):
+            class _Response:
+                text = json.dumps({"label": "LEGAL", "language": "Vietnamese", **fields})
+                usage_metadata = _Usage()
+                model_version = "m"
+
+            return _Response()
+
+    service = IntentGuardService()
+    service.client = type("C", (), {"models": _Models()})()
+    return service.classify("q")
+
+
+def test_unclear_fields_fall_on_the_private_side(dummy_settings_env):
+    for fields in ({}, {"attachment_kind": "bao", "event_request": 1, "event_names": "x"}):
+        parsed = _parsed(**fields)
+        assert parsed.attachment_kind == "private_document"
+        assert parsed.event_request == "none"
+        assert parsed.event_names == ()
+
+
+def test_fields_are_read(dummy_settings_env):
+    parsed = _parsed(
+        attachment_kind="public_event",
+        event_request="search",
+        event_names=[{"name": " Đoàn  Văn Sáng ", "role": "bi_can_bi_cao"}, {"name": ""}, 3],
+    )
+    assert parsed.attachment_kind == "public_event"
+    assert parsed.event_request == "search"
+    assert parsed.event_names == (("Đoàn Văn Sáng", "bi_can_bi_cao"),)

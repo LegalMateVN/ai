@@ -382,6 +382,19 @@ found and the file. Only the file's *topic* goes into the search query:
 account numbers, e-mails and, for a text file, the names it spells out (an
 image has no text to compare names with).
 
+**A public case in the attachment.** The guard says what the attachment is
+(`attachment_kind`; unclear means `private_document`) and what the question wants
+about the case (`event_request`). `AskService._event_request` has the last word:
+- `search`: news from a press or state source, or a case the user names
+  themselves, goes straight to the web. This is the one exception to "topic
+  only": the case's name, and the person it is named after when they are a
+  defendant, an official or a name the user typed, may be in the query. Victims,
+  witnesses, minors, relatives and the user themselves never are, whoever typed
+  the name (`private_details.py`, `event_names`).
+- `ask_name`: nothing in the picture or the question names the case, so the turn
+  asks (`ask_event_name`, status `clarify`) and the next turn searches for the
+  name given. No one is recognised by their face or described.
+
 ### Conversation memory
 
 Each prompt that reads the conversation (`generate`, `generate_web`,
