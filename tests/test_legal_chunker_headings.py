@@ -337,3 +337,91 @@ def test_no_chunk_is_longer_than_the_embedding_model_reads():
     assert max(len(c.content) for c in chunks) <= 3500
     assert all(c.content.startswith("Điều 1. Phạm vi") for c in chunks)
     assert "Dòng nội dung số 399 " in _all_text(chunks)
+
+
+def _law_16(heading_41: str) -> str:
+    return (
+        "Điều 40. Hội nghị, hội thảo của tổ chức tôn giáo\n"
+        "1. Tổ chức tôn giáo có trách nhiệm thông báo theo khoản 2 Điều 41 của Luật này.\n"
+        "2. Tổ chức tôn giáo tổ chức hội thảo gửi văn bản đề nghị.\n"
+        f"{heading_41}\n"
+        "chức được cấp chứng nhận đăng ký hoạt động tôn giáo\n"
+        "1. Tổ chức tôn giáo gửi hồ sơ đề nghị đến cơ quan có thẩm quyền.\n"
+        "2. Thẩm quyền chấp thuận được quy định như sau.\n"
+        "Điều 42. Cuộc lễ, giảng đạo ngoài cơ sở tôn giáo\n"
+        "1. Tổ chức tôn giáo thông báo trước khi tổ chức cuộc lễ.\n"
+    )
+
+
+def test_article_number_read_as_letters_is_the_one_missing():
+    chunks = _chunk(_law_16("Điều al. Đại hội của té chức tôn giáo, tổ chức tôn giáo trực thuộc, tô"))
+
+    assert _articles(chunks) == ["Điều 40", "Điều 41", "Điều 42"]
+    by_article = {c.metadata["article"]: c.content for c in chunks}
+    assert "Thẩm quyền chấp thuận" in by_article["Điều 41"]
+    assert "Thẩm quyền chấp thuận" not in by_article["Điều 40"]
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "Đại hội của tổ chức tôn giáo, tổ chức tôn giáo trực thuộc, tô",  # no heading at all
+        "Điều này. Đại hội của tổ chức tôn giáo",  # a word, not a number
+        "điều al. đại hội của tổ chức tôn giáo",
+    ],
+)
+def test_missing_article_is_not_guessed(heading, capsys):
+    chunks = _chunk(_law_16(heading))
+
+    assert "Điều 41" not in _articles(chunks)
+    assert "Điều 41 is missing" in capsys.readouterr().out
+    assert "Thẩm quyền chấp thuận" in _all_text(chunks)
+
+
+def test_two_unreadable_headings_are_not_guessed():
+    text = _law_16("Điều al. Đại hội của tổ chức tôn giáo, tổ chức tôn giáo trực thuộc, tô")
+    text = text.replace(
+        "Điều 42.", "Điều bl. Hội đoàn của tổ chức tôn giáo\n1. Quy định khác.\nĐiều 42."
+    )
+
+    assert "Điều 41" not in _articles(_chunk(text))
+
+
+ANNEXED_LAW = (
+    "Điều 51. Hiệu lực thi hành\nLuật này có hiệu lực thi hành từ ngày ký ban hành.\n"
+    "Điều 52. Điều khoản chuyển tiếp\n"
+    "1. Nhà đầu tư đã được cấp Giấy phép đầu tư tiếp tục thực hiện theo\n"
+    "Phụ lục IV và trình Quốc hội sửa đổi, bổ sung Điều này.\n"
+    "2. Dự án được tiếp tục thực hiện theo quy định.\n"
+    "CHỦ TỊCH QUỐC HỘI\n"
+    "Phụ lục I\n"
+    "CÁC CHẤT MA TÚY CẤM ĐẦU TƯ KINH DOANH\n"
+    "(Ban hành kèm theo Luật Đầu tư số 143/2025/QH15)\n"
+    + "".join(f"{n} Chất số {n} trong danh mục này có tên dài\n" for n in range(1, 120))
+    + "Phụ lục II\nDANH MỤC HÓA CHẤT, KHOÁNG VẬT CẤM\n1 Amiang\n"
+)
+
+
+def test_annexes_are_not_part_of_the_last_article():
+    chunks = _chunk(ANNEXED_LAW)
+
+    last = [c for c in chunks if c.metadata.get("article") == "Điều 52"]
+    assert "Giấy phép đầu tư" in _all_text(last)
+    assert "Chất số" not in _all_text(last)
+    # Text that only starts like an annex heading stays.
+    assert "Phụ lục IV và trình Quốc hội" in _all_text(last)
+
+    first = [c for c in chunks if c.metadata.get("section") == "Phụ lục I"]
+    assert len(first) > 1
+    assert all(c.content.startswith("Phụ lục I") for c in first)
+    assert all(c.metadata.get("article") is None for c in first)
+    assert all("parent_id" not in c.metadata for c in first)
+    assert "Amiang" in _all_text(
+        [c for c in chunks if c.metadata.get("section") == "Phụ lục II"]
+    )
+
+
+def test_annex_text_is_all_kept():
+    text = _all_text(_chunk(ANNEXED_LAW))
+
+    assert all(line in text for line in ANNEXED_LAW.splitlines())
