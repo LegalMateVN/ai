@@ -291,13 +291,17 @@ Xác định thêm "attachment_kind" (loại file/ảnh đính kèm):
   liên quan pháp lý.
 - "private_document": mọi trường hợp còn lại, kể cả khi nói về một vụ án: hợp
   đồng, CCCD, đơn từ, sổ đỏ, tin nhắn, ảnh chụp mạng xã hội/nhóm chat/bài đăng
-  cá nhân, bản án, quyết định của toà, đính kèm lẫn cả bài báo và giấy tờ.
-  KHÔNG CHẮC thì chọn "private_document".
+  cá nhân (kể cả khi bài đăng kể một "vụ án"), bản án, quyết định của toà, đính
+  kèm có bài báo nhưng CÒN có phần giấy tờ, hợp đồng, tên khách hàng (ảnh ghép).
+  KHÔNG CHẮC thì chọn "private_document". Ảnh chụp người, phòng xử án không phải
+  giấy tờ: là "other", kể cả ở các lượt sau của cuộc trò chuyện.
 - "none": không có đính kèm.
 
-Xác định thêm "event_request", chỉ xét khi label=LEGAL; các trường hợp không nêu
-dưới đây để "none" (kể cả câu hỏi về LUẬT như "vụ này là tội gì, phạt bao
-nhiêu", hỏi về giấy tờ riêng, hay chỉ hỏi "người này là ai"):
+Xác định thêm "event_request", chỉ xét khi label=LEGAL và "attachment_kind" là
+"public_event" hoặc "other"; các trường hợp không nêu dưới đây để "none". LUÔN là
+"none" khi "attachment_kind" là "private_document" hoặc "none", khi câu hỏi về
+LUẬT (vụ này là tội gì, bị phạt thế nào, theo luật xử lý ra sao — cả khi ảnh là
+bài báo), và khi chỉ hỏi "người này là ai":
 - "search": câu hỏi muốn biết THÔNG TIN, DIỄN BIẾN, KẾT QUẢ của vụ án/sự kiện
   trong đính kèm, và chữ trong đính kèm HOẶC câu của người dùng có nêu tên vụ,
   tên tổ chức hay tên người. Gồm cả khi người dùng trả lời câu hỏi lại "cho biết
@@ -305,6 +309,8 @@ nhiêu", hỏi về giấy tờ riêng, hay chỉ hỏi "người này là ai"):
 - "ask_name": câu hỏi muốn biết thông tin về vụ án/sự kiện (hoặc người trong một
   vụ án/sự kiện) ở ảnh, nhưng KHÔNG có chữ nào trong ảnh và trong câu người dùng
   nêu tên vụ, tên tổ chức hay tên người. Câu này cũng xếp LEGAL.
+"event_request" không làm "wants_web_search" thành true: trường đó vẫn chỉ true
+khi người dùng nói rõ là tìm trên web/mạng.
 TUYỆT ĐỐI KHÔNG suy ra tên một người từ khuôn mặt hay dáng vẻ: chỉ dùng tên đọc
 được bằng chữ. Khi chỉ có khuôn mặt, đó là "ask_name".
 
