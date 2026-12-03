@@ -2009,29 +2009,47 @@ class AskService:
             "other",
         ):
             return "none"
-        just_asked = self._last_assistant_status(state) == AskStatus.CLARIFY.value
         if request == "search":
             typed = state.get("question", "").lower()
+            # A bare person's name ("nguoi_dung_neu") is no case by itself.
             named = any(
-                role in PUBLIC_ROLES and name.lower() in typed
+                role in PUBLIC_ROLES - {"nguoi_dung_neu"} and name.lower() in typed
                 for name, role in classification.event_names
             )
             return (
                 request
                 if classification.attachment_kind == "public_event"
-                or just_asked
+                or self._just_asked_event_name(state)
                 or named
                 else "none"
             )
-        # Never asked twice in a row.
-        return request if request == "ask_name" and not just_asked else "none"
+        # Never asked twice in a row, whatever the first question was.
+        history = state.get("history", [])
+        last = self._last_assistant_index(history)
+        clarified = (
+            last is not None and history[last].status == AskStatus.CLARIFY.value
+        )
+        return request if request == "ask_name" and not clarified else "none"
 
-    def _last_assistant_status(self, state: RAGState) -> str | None:
+    def _just_asked_event_name(self, state: RAGState) -> bool:
+        """Whether the last answer asked what the case is called. It and the
+        usual clarifying question share the status CLARIFY (all fe-be keeps),
+        but the usual one is never asked with a file in the conversation
+        (_start_clarify_decision), and this one only with a file."""
+        history = state.get("history", [])
+        last = self._last_assistant_index(history)
+        return (
+            last is not None
+            and history[last].status == AskStatus.CLARIFY.value
+            and any(turn.attachments for turn in history[:last])
+        )
+
+    def _last_assistant_index(self, history: list[ChatTurn]) -> int | None:
         return next(
             (
-                turn.status
-                for turn in reversed(state.get("history", []))
-                if turn.role == ChatRole.ASSISTANT
+                index
+                for index in range(len(history) - 1, -1, -1)
+                if history[index].role == ChatRole.ASSISTANT
             ),
             None,
         )

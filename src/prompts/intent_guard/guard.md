@@ -337,7 +337,10 @@ liệt kê tên luật, điều luật, cơ quan nhà nước hay địa danh:
   chứng, người dưới 18 tuổi, người thân của đương sự;
 - "chinh_nguoi_hoi": người dùng nói đó là chính họ;
 - "nguoi_dung_neu": tên người do người dùng tự gõ để hỏi về một vụ án/sự kiện,
-  chưa rõ vai trò;
+  khi KHÔNG có gì cho thấy người đó thuộc các vai trò bảo vệ ở trên. Người được
+  gọi là "bé", "cháu", "em", "con", hoặc có tuổi dưới 18, hoặc được kể là người
+  bị xâm hại, bị lừa, bị đánh, bị giết, mất tích thì LUÔN là vai trò bảo vệ
+  ("duoi_18", "bi_hai", "nguoi_than"), kể cả khi câu không nói rõ vai trò;
 - "khac": mọi người khác (gồm câu hỏi chung chung "thông tin về người X").
 
 Xác định thêm "event_scene": CHỈ khi "event_request" là "ask_name", một cụm ngắn
