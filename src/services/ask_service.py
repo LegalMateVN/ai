@@ -60,7 +60,11 @@ from src.services.platform_guide_service import PlatformGuideService
 from src.services.staff_assistant_service import StaffAssistantService
 from src.services.staff_data_client import StaffDataClient
 from src.services.node_metrics_service import NodeMetricsRecorder
-from src.services.private_details import PUBLIC_ROLES, scrub_private_details
+from src.services.private_details import (
+    PUBLIC_ROLES,
+    scrub_private_details,
+    scrub_summary_details,
+)
 from src.services.reranker_service import RerankerService
 from src.services.document_validity import (
     VALIDITY_METADATA_KEYS,
@@ -1636,6 +1640,26 @@ class AskService:
                             state.get("event_names") or (),
                             public_event=state.get("event_request") == "search",
                             question=state.get("question", ""),
+                        )
+                    )
+                ]
+            if state.get("history_summary"):
+                # A file too far back to be sent again may still be told in
+                # the summary (nearer ones are in "attachments"). A public case's
+                # own names stay, as above.
+                kept = [state.get("question", "")]
+                if state.get("event_request") == "search":
+                    kept += [
+                        name
+                        for name, role in state.get("event_names") or ()
+                        if role in PUBLIC_ROLES
+                    ]
+                queries = [
+                    scrubbed
+                    for q in queries
+                    if (
+                        scrubbed := scrub_summary_details(
+                            q, state["history_summary"], "\n".join(kept)
                         )
                     )
                 ]
