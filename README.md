@@ -380,7 +380,10 @@ answer then uses both: facts from the file, law from the web
 found and the file. Only the file's *topic* goes into the search query:
 `guard.md` says so and `private_details.py` takes out amounts, dates, phone and
 account numbers, e-mails and, for a text file, the names it spells out (an
-image has no text to compare names with).
+image has no text to compare names with). A file from an earlier turn
+is sent again and treated the same; one only the conversation's summary still
+tells has its names and numbers taken out too, unless the user types them in
+the current question.
 
 **A public case in the attachment.** The guard says what the attachment is
 (`attachment_kind`; unclear means `private_document`) and what the question wants

@@ -212,3 +212,26 @@ def scrub_private_details(
         # What was taken out is not logged.
         print("[web_search] private details taken out of the query")
     return text
+
+
+def scrub_summary_details(query: str, summary: str, question: str) -> str:
+    """`query` without the names and numbers that can only come from the
+    conversation's `summary`, where an earlier file may be told. What the user
+    typed in this `question` stays; so do amounts and dates in words ("15
+    triệu"), which can decide the law that applies."""
+    text = " ".join(unicodedata.normalize("NFC", query).split())
+    original = text
+    typed = unicodedata.normalize("NFC", question).lower()
+    for pattern in (_EMAIL, _LONG_NUMBER, _ADDRESS):
+        text = pattern.sub(
+            lambda m: m.group() if m.group().lower() in typed else " ", text
+        )
+    for name in sorted(_names_in(summary)[0], key=len, reverse=True):
+        if name.lower() not in typed:
+            text = re.sub(
+                rf"(?<!\w){re.escape(name)}(?!\w)", " ", text, flags=re.IGNORECASE
+            )
+    text = " ".join(text.split()).strip(" ,;:-")
+    if text != original:
+        print("[web_search] private details taken out of the query")
+    return text
