@@ -17,6 +17,9 @@ class RerankerService:
     def __init__(self) -> None:
         self.settings = get_settings()
         self._client: cohere.ClientV2 | None = None
+        # The last rerank() failed and gave back the candidates as they
+        # were, still with their own (RRF) scores.
+        self.last_failed = False
 
     def _get_client(self) -> cohere.ClientV2:
         if self._client is None:
@@ -35,6 +38,7 @@ class RerankerService:
         """Returns at most `top_n` candidates (default retrieval_top_k),
         best first."""
         top_n = top_n or self.settings.retrieval_top_k
+        self.last_failed = False
         # Not worth calling Cohere if there's nothing to reorder.
         if len(candidates) <= 1:
             return candidates[:top_n]
@@ -47,9 +51,13 @@ class RerankerService:
                 top_n=top_n,
             )
         except Exception as exc:
+            # One line: Cohere's error text carries all the response headers.
+            reason = " ".join(str(getattr(exc, "status_code", "") or exc).split())
             print(
-                f"Lỗi rerank Cohere, fallback về thứ tự RRF gốc: {exc}"
+                f"[rerank] fallback to the search's own order: "
+                f"{type(exc).__name__} {reason[:120]}"
             )
+            self.last_failed = True
             return candidates[:top_n]
 
         # response.results is already sorted descending by relevance_score

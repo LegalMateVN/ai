@@ -1260,7 +1260,12 @@ class AskService:
                 rerank_started = time.perf_counter()
                 hits = self.reranker.rerank(retrieval_query, hits, top_n=len(hits))
                 rerank_elapsed_ms = (time.perf_counter() - rerank_started) * 1000
-                self.metrics.record(request_id, "retrieve.rerank", rerank_elapsed_ms)
+                self.metrics.record(
+                    request_id,
+                    "retrieve.rerank",
+                    rerank_elapsed_ms,
+                    fallback=self.reranker.last_failed,
+                )
 
                 # Filter by COHERE's relevance_score (0-1 scale, different
                 # from the raw RRF scale already filtered in
@@ -1268,7 +1273,9 @@ class AskService:
                 # the "DOCUMENT n" numbering doesn't drift away from the
                 # index in citations.
                 min_score = self.settings.rerank_min_relevance_score
-                if min_score > 0:
+                # After a failed call the scores are RRF's (at most ~0.03):
+                # the threshold would drop every source.
+                if min_score > 0 and not self.reranker.last_failed:
                     hits = [
                         (doc, score) for doc, score in hits if score >= min_score
                     ]
