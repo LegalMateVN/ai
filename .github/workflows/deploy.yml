@@ -16,11 +16,39 @@ concurrency:
   group: deploy-production
   cancel-in-progress: false
 
+# Records each run as a GitHub deployment to "production", shown under
+# "Deployments" on the repo page. Done through the Deployments API: the
+# `environment:` key needs a paid plan while the repo is private.
+permissions:
+  contents: read
+  deployments: write
+
+env:
+  SITE_URL: https://legalmatevn.id.vn
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      - name: Start the GitHub deployment
+        id: deployment
+        # Only bookkeeping: a GitHub API hiccup must not stop the deploy.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(jq -n --arg ref "$GITHUB_SHA" '{ref: $ref,
+                environment: "production", production_environment: true,
+                auto_merge: false, required_contexts: [],
+                description: "Deploy to the server"}' |
+            gh api "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" \
+            -f state=in_progress \
+            -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            > /dev/null
+
       - name: Deploy on the server
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -35,3 +63,16 @@ jobs:
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
             "$TARGET"
+
+      - name: Finish the GitHub deployment
+        if: always() && steps.deployment.outputs.id
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ steps.deployment.outputs.id }}
+          STATE: ${{ job.status == 'success' && 'success' || 'failure' }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/deployments/$ID/statuses" \
+            -f state="$STATE" -f environment_url="$SITE_URL" \
+            -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            -F auto_inactive=true > /dev/null
