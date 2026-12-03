@@ -22,6 +22,7 @@ def ask(payload: AskRequest) -> AskResponse:
         persona=payload.persona,
         data_token=payload.data_token,
         thinking_level=payload.requested_thinking_level,
+        asker_name=payload.asker_name,
     )
 
 
@@ -42,6 +43,7 @@ def ask_stream(payload: AskRequest) -> StreamingResponse:
             payload.persona,
             payload.data_token,
             payload.requested_thinking_level,
+            payload.asker_name,
         ):
             yield format_sse_event(event)
 

@@ -11,6 +11,7 @@ from src.core.gemini_provider import GeminiProvider
 from src.core.genai_client import build_genai_client
 from src.prompts import load_prompt, load_prompt_dir
 from src.schemas.token_usage import TokenUsage, usage_from_response
+from src.services.asker_context import asker_block
 from src.services.document_validity import today_in_vietnam
 from src.services.attachment_service import (
     ResolvedAttachment,
@@ -881,6 +882,7 @@ class GenerationService:
         fallback_text: str,
         practice_area_name: str | None = None,
         persona: str = "client",
+        asker_name: str | None = None,
     ) -> Iterator[str]:
         """Streams a freshly GENERATED reply for a turn that doesn't go
         through retrieval — kind is one of RESPONSE_PROMPT_TEMPLATES
@@ -932,7 +934,8 @@ class GenerationService:
                     system_instruction=RESPONSE_SYSTEM_PROMPT.format(
                         language=language or "Vietnamese"
                     )
-                    + RESPONSE_AUDIENCE.get(persona, ""),
+                    + RESPONSE_AUDIENCE.get(persona, "")
+                    + asker_block(asker_name, persona),
                     temperature=self.settings.response_composer_temperature,
                     # Small fixed budget, not 0: the lite model rejects 0
                     # (see response_composer_thinking_budget).
