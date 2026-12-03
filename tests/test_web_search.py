@@ -451,3 +451,74 @@ def test_laws_and_articles_survive_the_scrub(query):
     from src.services.private_details import scrub_private_details
 
     assert scrub_private_details(query, []) == query
+
+
+def _scrub(query, text):
+    from src.services.attachment_service import ResolvedAttachment
+    from src.services.private_details import scrub_private_details
+
+    return scrub_private_details(
+        query, [ResolvedAttachment("a.txt", "text/plain", None, text)]
+    )
+
+
+@pytest.mark.parametrize(
+    "file_text",
+    [
+        "BÊN A: NGUYỄN VĂN AN, sinh năm 1980",
+        "ÔNG NGUYỄN VĂN AN - BÊN CHO THUÊ",
+        "Bên A (cho thuê): Nguyễn Văn An. Bên B",
+        "Người thuê Nguyễn Văn An Bên B",
+    ],
+)
+def test_a_persons_name_goes_however_the_file_writes_it(file_text):
+    query = "hợp đồng thuê nhà của Nguyễn Văn An có hợp lệ không"
+    assert _scrub(query, file_text) == "hợp đồng thuê nhà của có hợp lệ không"
+    assert "NGUYỄN" not in _scrub(query.replace("Nguyễn Văn An", "NGUYỄN VĂN AN"), file_text)
+
+
+def test_a_name_ending_in_a_letter():
+    assert "Nguyễn" not in _scrub("hợp đồng của Nguyễn Văn A có hợp lệ", "Bên A: Nguyễn Văn A")
+
+
+@pytest.mark.parametrize(
+    ("query", "file_text"),
+    [
+        # Headings and legal words of the file don't take the topic out.
+        ("điều kiện mua bán căn hộ chung cư", "HỢP ĐỒNG MUA BÁN CĂN HỘ CHUNG CƯ\nCăn Hộ Chung Cư"),
+        ("hồ sơ vay vốn ngân hàng", "HỒ SƠ VAY VỐN\nHồ Sơ Vay Vốn"),
+        ("quy định về vũ khí", "VŨ KHÍ\nVũ Khí Quân Dụng"),
+        ("thủ tục hợp đồng lao động", "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\nHỢP ĐỒNG LAO ĐỘNG"),
+        ("lưu trữ lý do cao tầng", "LƯU TRỮ LÝ DO CAO TẦNG"),
+        ("bộ luật lao động điều 35", "Bộ Luật Lao Động Điều 35"),
+    ],
+)
+def test_the_topic_is_not_taken_out(query, file_text):
+    assert _scrub(query, file_text) == query
+
+
+def test_a_street_or_company_goes_as_the_file_writes_it():
+    text = "Căn nhà đường Hoa Mai, Công ty Ánh Dương Xanh"
+    assert _scrub("thuê nhà đường Hoa Mai của Ánh Dương Xanh", text) == "thuê nhà đường của"
+
+
+@pytest.mark.parametrize("address", ["số 12 ngõ 34", "số nhà 12A", "hẻm 5/6", "căn hộ 1203", "tổ 3"])
+def test_house_numbers_go(address):
+    assert _scrub(f"tranh chấp {address} phường này", "x") == "tranh chấp phường này"
+
+
+def test_a_name_the_user_typed_is_not_looked_for():
+    # A limit: only the file's names are known.
+    assert "Nguyễn Văn An" in _scrub("Nguyễn Văn An có phải bồi thường không", "không có tên")
+
+
+def test_taking_out_is_logged_without_what_was_taken(capsys):
+    _scrub("thuê nhà của Nguyễn Văn An", "Nguyễn Văn An")
+    out = capsys.readouterr().out
+    assert "private details" in out and "Nguyễn" not in out
+
+
+def test_a_company_written_in_capitals_goes():
+    text = "BÊN A: CÔNG TY TNHH SAO MAI. BÊN B"
+    assert _scrub("công ty Sao Mai sa thải trái luật", text) == "công ty sa thải trái luật"
+    assert _scrub("công ty cổ phần thành lập thế nào", text) == "công ty cổ phần thành lập thế nào"
