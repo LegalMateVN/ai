@@ -17,11 +17,8 @@ round, and keeps the text that applies today:
   really does come after Điều 410);
 - a law not yet in force, or without an effective date, replaces nothing.
 
-A question that names a time before the rewriting law took effect ("tháng 3
-năm 2017") gets the original too: the old text may apply (Điều 7 BLHS). A
-question that doesn't, about such an act, only gets the date in the note.
-
-Not done: an item that
+Not done: questions about acts before the amendment took effect (the old
+text may apply, Điều 7 BLHS) — the note gives the date. An item that
 changes several laws at once names none (amendment_reader.read_law) and is
 only used when its document amends a single law. A later amendment of an
 article that an amending law added (Điều 217a) is not linked to it.
@@ -194,37 +191,8 @@ def _base_note(base: _Base) -> str:
     )
 
 
-# The year in a law's name or number is not when something happened: "Điều
-# 134 Bộ luật Hình sự (năm) 2015", "Luật số 12/2017/QH14".
-_LAW_YEAR = re.compile(
-    r"\d{1,3}/\d{4}/\S+"
-    r"|\b(?:luat|blhs|bltths|blds|bltds|blld|hien phap|nghi dinh|nghi quyet|thong tu|phap lenh"
-    r"|quyet dinh|vbhn)\b(?:(?!\b(?:thang|ngay|vao|hoi|luc|khi|tu|truoc|sau|cuoi|dau|trong)\b)"
-    r"[^,.;?!\d]){0,70}?(?:nam\s+)?(?:19|20)\d{2}\b(?:\s*,?\s*(?:sua doi|bo sung)[^\d?.;]{0,30}(?:19|20)\d{2})*"
-)
-_DAY = re.compile(
-    r"\b(?:ngay\s+)?\d{1,2}\s*[/.-]\s*(\d{1,2})\s*[/.-]\s*((?:19|20)\d{2})\b"
-    r"|\b(?:thang\s+)?(\d{1,2})\s*(?:/|-|\s+nam\s+|,\s*nam\s+)\s*((?:19|20)\d{2})\b"
-    r"|\b()((?:19|20)\d{2})\b"
-)
-
-
-def asked_about(question: str, today: date) -> date:
-    """The earliest time the question names (its first day), or today."""
-    text = _LAW_YEAR.sub(" ", " ".join(fold(question).split()))
-    found = [today]
-    for match in _DAY.finditer(text):
-        groups = match.groups()
-        month = next((g for g in (groups[0], groups[2]) if g), "1")
-        year = next(g for g in (groups[1], groups[3], groups[5]) if g)
-        if 1 <= int(month) <= 12:
-            found.append(date(int(year), int(month), 1))
-    return min(found)
-
-
-def _choose(base: _Base, candidates: list[dict], today: date, as_of: date) -> None:
-    """Fills `base` with the amendments that apply, newest first. Text a
-    law of after `as_of` rewrote is kept beside it."""
+def _choose(base: _Base, candidates: list[dict], today: date) -> None:
+    """Fills `base` with the amendments that apply, newest first."""
     article = base.metadata["article"]
     applying = [u for u in candidates if _applies(_metadata(u), today)]
     dates = sorted(
@@ -244,8 +212,8 @@ def _choose(base: _Base, candidates: list[dict], today: date, as_of: date) -> No
         base.units.extend(same_day)
         rewritten = any(WHOLE in _scopes(u, article) for u in same_day)
         # Without a date it can't be told to be the one in force.
-        base.replaced = rewritten and date.min < effective <= as_of
-        if rewritten and effective == date.min:
+        base.replaced = rewritten and effective != date.min
+        if rewritten and not base.replaced:
             names = {_document_name(_metadata(u)) for u in same_day}
             print(
                 f"[retrieve] {article} is rewritten by {', '.join(sorted(names))}, which "
@@ -259,14 +227,12 @@ def resolve_amendments(
     max_units: int,
     max_reverse_articles: int,
     today: date | None = None,
-    question: str = "",
 ) -> list[Hit]:
     """`hits` with the amendments that apply, and without the text they
     replaced. Unchanged when no document is linked. `max_units`: amending
     items added at most; `max_reverse_articles`: original articles looked
     up from the amending items found."""
     today = today or today_in_vietnam()
-    as_of = asked_about(question, today)
     bases: dict[tuple[int, str], _Base] = {}
 
     for source, _ in hits:
@@ -340,7 +306,6 @@ def resolve_amendments(
                 and same_law(_metadata(unit), base.metadata)
             ],
             today,
-            as_of,
         )
 
     hit_parents = {_metadata(source).get("parent_id") for source, _ in hits}
