@@ -19,9 +19,10 @@ every other name in the query is taken out, an image's included. A name with
 any other role (a victim's, the user's own) is taken out of every query,
 whoever typed it.
 
-Limits: an image that is not news has no text to compare names with (only the
-patterns apply), and a name the user types in the question is not the file's
-and is not looked for, unless the guard gave it a role.
+Limits: an image has no text to compare names with, so any person's name in its
+query is taken out, but one with no common surname is only as the guard lists
+it; a name the user types in the question is not a text
+file's and is not looked for, unless the guard gave it a role.
 """
 
 import re
@@ -137,10 +138,12 @@ def scrub_private_details(
     attachments: list[ResolvedAttachment],
     event_names: tuple[tuple[str, str], ...] = (),
     public_event: bool = False,
+    question: str = "",
 ) -> str:
     """`query` without the private details of `attachments`, and without the
     names `event_names` says must never be searched. `public_event`: the
-    names with a public role stay, and no other person's."""
+    names with a public role stay, and no other person's. Otherwise none of
+    an attachment's do, but a case named in the user's `question`."""
     text = " ".join(unicodedata.normalize("NFC", query).split())
     original = text
     names = [
@@ -158,6 +161,21 @@ def scrub_private_details(
     }
     for name in sorted(never, key=len, reverse=True):
         text = _without(text, name)
+    if attachments and not public_event:
+        # A private paper's names, whatever their role: a judgment or a post
+        # about "a case" is someone's own. Only a case the user names stays.
+        typed = unicodedata.normalize("NFC", question).lower()
+        listed = {
+            name
+            for name, role in names
+            if not (role == "ten_vu" and name.lower() in typed)
+            and name.split()[0].lower() not in _LEGAL_START
+        }
+        if any(attachment.extracted_text is None for attachment in attachments):
+            # An image has no text to find its names in: the query's go.
+            listed |= _names_in(text)[0]
+        for name in sorted(listed, key=len, reverse=True):
+            text = _without(text, name)
     if attachments:
         for pattern in (_EMAIL, _DATE, _MONEY, _LONG_NUMBER, _ADDRESS):
             text = pattern.sub(" ", text)
