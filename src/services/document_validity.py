@@ -50,7 +50,7 @@ def today_in_vietnam() -> date:
     return datetime.now(_VIETNAM_TZ).date()
 
 
-def _parse_date(value: object) -> date | None:
+def parse_date(value: object) -> date | None:
     if not value:
         return None
     if isinstance(value, date):
@@ -77,7 +77,7 @@ def effective_status(metadata: dict, today: date | None = None) -> str:
         return status
     if status == STATUS_EXPIRED:
         return STATUS_EXPIRED
-    expired_date = _parse_date(metadata.get("expired_date"))
+    expired_date = parse_date(metadata.get("expired_date"))
     if expired_date and expired_date <= (today or today_in_vietnam()):
         return STATUS_EXPIRED
     return STATUS_IN_FORCE
@@ -91,8 +91,11 @@ def validity_lines(metadata: dict, today: date | None = None) -> list[str]:
     """Lines added to a "TÀI LIỆU n" block in the prompt. Empty for a chunk
     that has no validity data (ingested before this feature), so its block
     stays exactly as before."""
+    # Which article this block amends, or that it was amended — see
+    # amendment_resolver.py. With or without validity data.
+    notes = [f"Sửa đổi: {item}" for item in _labels(metadata.get("amendment_notes"))]
     if not any(metadata.get(key) for key in VALIDITY_METADATA_KEYS):
-        return []
+        return notes
 
     today = today or today_in_vietnam()
     lines: list[str] = []
@@ -100,17 +103,17 @@ def validity_lines(metadata: dict, today: date | None = None) -> list[str]:
     facts: list[str] = []
     if metadata.get("document_number"):
         facts.append(f"số hiệu {metadata['document_number']}")
-    issued = _parse_date(metadata.get("issued_date"))
+    issued = parse_date(metadata.get("issued_date"))
     if issued:
         facts.append(f"ban hành ngày {_format_date(issued)}")
-    effective = _parse_date(metadata.get("effective_date"))
+    effective = parse_date(metadata.get("effective_date"))
     if effective:
         facts.append(f"có hiệu lực từ ngày {_format_date(effective)}")
     if facts:
         lines.append("Văn bản: " + ", ".join(facts))
 
     status = effective_status(metadata, today)
-    expired = _parse_date(metadata.get("expired_date"))
+    expired = parse_date(metadata.get("expired_date"))
     replaced_by = (metadata.get("replaced_by") or "").strip()
 
     if status == STATUS_EXPIRED:
@@ -131,7 +134,7 @@ def validity_lines(metadata: dict, today: date | None = None) -> list[str]:
         note = "Còn hiệu lực"
     lines.append(f"Tình trạng hiệu lực: {note}")
     lines.extend(relation_lines(metadata))
-    return lines
+    return lines + notes
 
 
 def _labels(value: object) -> list[str]:
