@@ -4,8 +4,11 @@
 import time
 from types import SimpleNamespace
 
+import pytest
+
+from src.api import ask as ask_api
 from src.core.config import get_settings
-from src.schemas.ask import AskIntent
+from src.schemas.ask import UNSET_THINKING_LEVEL, AskIntent, AskRequest
 from src.services.ask_service import AskService, thought_heading
 from src.services.generation_service import (
     GenerationService,
@@ -177,3 +180,88 @@ def test_slow_translation_never_holds_the_answer(dummy_settings_env, monkeypatch
 
     assert time.perf_counter() - started < 1
     assert "".join(e["text"] for e in events if e["type"] == "chunk").startswith("Theo")
+
+
+# --- the level of a request that names none ---------------------------------
+
+
+@pytest.mark.parametrize(
+    ("body", "level"),
+    [
+        ({}, UNSET_THINKING_LEVEL),  # an older client
+        ({"thinking_level": None}, None),  # the admin's "automatic"
+        ({"thinking_level": "high"}, "high"),
+    ],
+)
+def test_a_missing_level_is_not_the_admins_automatic(body, level):
+    request = AskRequest.model_validate({"question": "q", **body})
+    assert request.requested_thinking_level == level
+
+
+@pytest.mark.parametrize(
+    ("asked", "tokens", "expected"),
+    [
+        (UNSET_THINKING_LEVEL, 2048, ("medium", 16384)),
+        (UNSET_THINKING_LEVEL, 30000, ("medium", 30000)),
+        (None, 8192, (None, 8192)),  # automatic stays as it was
+        ("low", 8192, ("low", 8192)),
+    ],
+)
+def test_answer_limits(dummy_settings_env, asked, tokens, expected):
+    get_settings.cache_clear()
+    assert AskService()._answer_limits(asked, tokens) == expected
+
+
+def test_default_level_can_be_turned_off(dummy_settings_env, monkeypatch):
+    monkeypatch.setenv("ANSWER_DEFAULT_THINKING_LEVEL", "")
+    get_settings.cache_clear()
+    service = AskService()
+    get_settings.cache_clear()
+    assert service._answer_limits(UNSET_THINKING_LEVEL, 8192) == (None, 8192)
+
+
+@pytest.mark.parametrize(
+    ("options", "level"),
+    [({}, "medium"), ({"thinking_level": None}, None), ({"thinking_level": "low"}, "low")],
+)
+def test_stream_gets_the_level(dummy_settings_env, monkeypatch, options, level):
+    get_settings.cache_clear()
+    seen = {}
+
+    def fake_stream(*args, thinking_level="not passed", **kwargs):
+        seen["level"] = thinking_level
+        yield "Theo Điều 173 Bộ luật Hình sự, người phạm tội bị phạt tù."
+
+    list(_service(monkeypatch, fake_stream).ask_stream("Tội trộm cắp?", [], **options))
+
+    assert seen["level"] == level
+
+
+def test_api_passes_the_admins_automatic(dummy_settings_env, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        AskService, "ask", lambda self, **kwargs: seen.append(kwargs["thinking_level"])
+    )
+    for body in ({}, {"thinking_level": None}, {"thinking_level": "medium"}):
+        ask_api.ask(AskRequest.model_validate({"question": "q", **body}))
+
+    assert seen == [UNSET_THINKING_LEVEL, None, "medium"]
+
+
+@pytest.mark.parametrize(
+    ("thoughts", "finish", "cut"),
+    [
+        (7863, "STOP", True),  # used up, though the answer fitted
+        (300, "MAX_TOKENS", True),
+        (4000, "STOP", False),
+        (None, None, False),
+    ],
+)
+def test_cut_off_thinking_is_noted(dummy_settings_env, capsys, thoughts, finish, cut):
+    get_settings.cache_clear()
+    generator = AskService().generator
+    generator.last_finish_reason = finish
+    generator._note_thinking_cut(SimpleNamespace(thoughts_token_count=thoughts), 8192)
+
+    assert generator.last_thinking_cut is cut
+    assert ("thinking cut" in capsys.readouterr().out) is cut

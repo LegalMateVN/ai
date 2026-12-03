@@ -14,6 +14,7 @@ from src.core.config import get_settings
 from src.core.gemini_provider import GeminiProvider
 from src.prompts import load_prompt, load_prompt_dir
 from src.schemas.ask import (
+    UNSET_THINKING_LEVEL,
     AskIntent,
     AskLink,
     AskResponse,
@@ -437,6 +438,21 @@ class AskService:
         self._speculative_embed: dict | None = None
         self.app = self._build_graph()
 
+    def _answer_limits(
+        self, thinking_level: str | None, max_output_tokens: int
+    ) -> tuple[str | None, int]:
+        """The turn's thinking level (None = automatic, the admin's choice)
+        and token cap. A request that names no level gets the default one,
+        with room for it; one that does is taken as it is."""
+        if thinking_level != UNSET_THINKING_LEVEL:
+            return thinking_level, max_output_tokens
+        level = self.settings.answer_default_thinking_level or None
+        if level is None:
+            return None, max_output_tokens
+        return level, max(
+            max_output_tokens, self.settings.answer_default_min_output_tokens
+        )
+
     def ask(
         self,
         question: str,
@@ -449,8 +465,11 @@ class AskService:
         history_summary: str | None = None,
         persona: Persona = Persona.CLIENT,
         data_token: str | None = None,
-        thinking_level: str | None = None,
+        thinking_level: str | None = UNSET_THINKING_LEVEL,
     ) -> AskResponse:
+        thinking_level, max_output_tokens = self._answer_limits(
+            thinking_level, max_output_tokens
+        )
         request_id = uuid.uuid4().hex
         history_text = self._format_history(history, history_summary)
         # Start embedding early, BEFORE resolving attachments — runs in the
@@ -513,7 +532,7 @@ class AskService:
         history_summary: str | None = None,
         persona: Persona = Persona.CLIENT,
         data_token: str | None = None,
-        thinking_level: str | None = None,
+        thinking_level: str | None = UNSET_THINKING_LEVEL,
     ) -> Iterator[dict]:
         """Streaming variant of ask() — see _ask_stream_events for the
         events. Adds this turn's request_id to the "done" event, whichever
@@ -552,7 +571,7 @@ class AskService:
         history_summary: str | None = None,
         persona: Persona = Persona.CLIENT,
         data_token: str | None = None,
-        thinking_level: str | None = None,
+        thinking_level: str | None = UNSET_THINKING_LEVEL,
     ) -> Iterator[dict]:
         """Streaming variant of ask(): reuses the exact same graph node
         methods (instead of going through StateGraph.invoke, which blocks
@@ -577,6 +596,9 @@ class AskService:
           the named lawyers' slugs in "lawyers" and the pre-filled booking,
           if any, in "booking").
         """
+        thinking_level, max_output_tokens = self._answer_limits(
+            thinking_level, max_output_tokens
+        )
         history_text = self._format_history(history, history_summary)
         # See the matching comment in ask() — same reason, start embedding
         # early before the attachment read/resolve step below.
@@ -1860,6 +1882,7 @@ class AskService:
             # Longest run copied verbatim from the system prompt (logged
             # only, see prompt_overlap.py).
             "prompt_overlap": getattr(self.generator, "last_prompt_overlap", 0),
+            "thinking_cut": getattr(self.generator, "last_thinking_cut", False),
         }
 
     def _format_history(

@@ -82,6 +82,13 @@ class Settings(BaseSettings):
     # via IntentGuardService's model parameter if ever needed later.
     intent_guard_model: str = "gemini-3.5-flash-lite"
     generation_temperature: float = 0.3
+    # The answer's thinking when the request names none (an older client,
+    # the evals; fe-be always sends the admin's choice): a level — never
+    # "automatic" — with room for it. Automatic thinking with 8192 tokens
+    # ran out of them in 14 of 60 measured answers, 2 of which were the
+    # rest of the thought; medium with 16384, in none. "" = automatic.
+    answer_default_thinking_level: str = "medium"
+    answer_default_min_output_tokens: int = 16384
     # Conversation memory (see src/services/chat_history.py): the backend
     # sends a rolling summary of the older turns (AskRequest.history_summary)
     # plus the recent turns verbatim. The prompt keeps the last
