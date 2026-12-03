@@ -103,6 +103,7 @@ class):
 | `INTENT_GUARD_HISTORY_PAIRS`, `INTENT_GUARD_HISTORY_ANSWER_CHARS` | 2 / 600 | the smaller history view the intent guard gets (summary + last pairs, each answer cut) |
 | `HISTORY_SUMMARY_MAX_WORDS`, `HISTORY_SUMMARY_MAX_OUTPUT_TOKENS` | 500 / 2048 | `/summarize-history` target length and token cap (~1.6 tokens per Vietnamese word, plus the 256 thinking budget) |
 | `RETRIEVAL_TOP_K`, `RETRIEVAL_KNN_K`, `RETRIEVAL_NUM_CANDIDATES`, `RETRIEVAL_RRF_K`, `RETRIEVAL_MIN_RRF_SCORE` | 5 / 10 / 50 / 60 / 0.015 | hybrid-search tuning, see [Retrieval mechanics](#retrieval-mechanics) |
+| `RETRIEVAL_AMENDMENTS_MAX_UNITS`, `RETRIEVAL_AMENDMENTS_MAX_ARTICLES` | 8 / 3 | items of amending laws added next to the articles they change (0 = off), and original articles fetched for amending items found, see [Amending laws](#amending-laws) |
 | `RETRIEVAL_CONDITIONS_TOP_K`, `RETRIEVAL_CONDITIONS_MIN_SIMILARITY`, `CONDITIONS_QUERY_THINKING_BUDGET`, `CONDITIONS_QUERY_TIMEOUT_SECONDS` | 1 / 0.90 / 0 / 4 | extra article for the general condition a case turns on (0 = off), see [Retrieval mechanics](#retrieval-mechanics) |
 | `INTENT_GUARD_MAX_OUTPUT_TOKENS`, `INTENT_GUARD_THINKING_BUDGET`, `REWRITE_MAX_OUTPUT_TOKENS`, `TITLE_MAX_OUTPUT_TOKENS`, `REFORMAT_MAX_OUTPUT_TOKENS`, `TRANSLATE_FIXED_ANSWER_MAX_OUTPUT_TOKENS` | various | token/thinking-budget caps for the smaller, non-main-answer Gemini calls |
 | `NODE_METRICS_ENABLED`, `NODE_METRICS_LOG_PATH`, `NODE_METRICS_MAX_BYTES`, `NODE_METRICS_BACKUP_COUNT` | true / `logs/node_metrics.jsonl` / 5MB / 5 | per-node latency logging (request id + node name + duration only, no question/answer content) — see [scripts/](#debuggingops-scripts) for tools to read it |
@@ -473,6 +474,28 @@ already. A turn waits for it at most `CONDITIONS_QUERY_TIMEOUT_SECONDS`;
 it normally finishes during the guard. The guard's own prompt is
 unchanged: as a guard field, this query made the lite guard rewrite its
 main query and lose articles. Web search is unchanged.
+
+### Amending laws
+
+An amending law is uploaded as its own document and linked to the one it
+changes ("sửa đổi, bổ sung" in fe-be's admin); texts are never consolidated.
+
+- **At ingestion** `LegalChunker` (`amendment_reader.py`) splits it into one
+  unit per item and, for an item on several articles, per article, and
+  writes what each changes into its chunks: `amends_articles` (["Điều 134"]),
+  `amendments` (per article: `whole` / `part` / `add` / `repeal` / `phrase`
+  and the clauses), and the law the text names. Only the instruction is
+  read; what can't be read for sure is left out. The `[chunker]` log lists
+  the articles read as wholly replaced, added or repealed.
+- **The links** are document ids fe-be sends with the labels (`amendsIds`,
+  `amendedByIds`), at ingestion or later through the metadata update.
+- **At search** (`amendment_resolver.py`, after the top-k) the items that
+  amend an article found are added right after it, newest first, and the
+  original of an item found is fetched. A rewritten article replaces the
+  original and older amendments; a changed clause, words or a repeal come
+  with it. A law not yet in force, or without an effective date, replaces
+  nothing, and an item about another law is not used. Without ids nothing
+  changes.
 
 ### Citations
 
