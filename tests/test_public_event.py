@@ -281,6 +281,21 @@ def test_what_no_source_confirms_is_not_told_as_fact(web_env, monkeypatch, histo
     assert "KHÔNG có nguồn nào" in asked[0]
 
 
+def test_the_summary_takes_no_public_case_name_away(web_env, monkeypatch):
+    service, seen = _service(monkeypatch)
+    service._web_search_node(
+        {
+            "question": "giờ kết quả thế nào",
+            "web_query_vi": "vụ án Đoàn Văn Sáng và Trần Thị Bình",
+            "attachments": [IMAGE],
+            "event_request": "search",
+            "event_names": (("Đoàn Văn Sáng", "bi_can_bi_cao"), ("Trần Thị Bình", "bi_hai")),
+            "history_summary": "Người dùng hỏi vụ Đoàn Văn Sáng, nạn nhân Trần Thị Bình.",
+        }
+    )
+    assert seen["queries"] == ["vụ án Đoàn Văn Sáng và"]
+
+
 def test_never_asked_twice_in_a_row(web_env, monkeypatch):
     service, _ = _service(monkeypatch, attachment_kind="other", event_request="ask_name")
     state = {"question": "không biết", "attachments": [IMAGE], "history": ASKED_BACK}
