@@ -1,4 +1,5 @@
 import json
+import re
 import time
 import unicodedata
 from typing import NamedTuple
@@ -96,6 +97,10 @@ class IntentClassification(NamedTuple):
     # about a case) or "other" (a scene). Anything unclear is
     # "private_document": only "public_event" lets a name reach the web.
     attachment_kind: str = "private_document"
+    # Every source name read off the attachment; "public_event" without a
+    # press or state one, or with a social network, is not taken (see
+    # is_public_source).
+    attachment_sources: tuple[str, ...] = ()
     # What the question wants to know about the case in the attachment:
     # "search" (look it up), "ask_name" (nothing in the picture names it) or
     # "none". See AskService._event_request.
@@ -111,8 +116,58 @@ ATTACHMENT_KINDS = frozenset({"none", "private_document", "public_event", "other
 EVENT_REQUESTS = frozenset({"none", "search", "ask_name"})
 
 
+# A post retelling "a case" is someone's own, and so is a page about a paper.
+_PRIVATE_SOURCE = re.compile(
+    r"facebook|\bfb\b|zalo|tiktok|youtube|messenger|instagram|threads|twitter|x\.com|"
+    r"telegram|viber|linkedin|reddit|group|nhóm|fanpage|diễn đàn|hợp đồng|bản án|"
+    r"quyết định|căn cước|chứng minh|giấy chứng nhận|đơn |biên bản|khách hàng",
+    re.IGNORECASE,
+)
+_PUBLIC_SOURCE = re.compile(
+    r"\w\.(?:vn|com|net|org)\b|\bbáo\b|tạp chí|\bđài\b|truyền hình|thông tấn|\bvtv|\bvov\b|"
+    r"\bhtv|\bantv|cổng thông tin|online|công an|viện kiểm sát|toà án|tòa án|bộ tư pháp|"
+    r"vnexpress|tuổi trẻ|thanh niên|dân trí|vietnamnet|zing|lao động|tiền phong|nhân dân|"
+    r"pháp luật|người lao động|vietnamplus|soha|cafef|kenh14",
+    re.IGNORECASE,
+)
+
+
+def is_public_source(sources: tuple[str, ...]) -> bool:
+    """Whether an attachment's sources are the press or the state, and nothing
+    that makes it someone's own."""
+    names = [unicodedata.normalize("NFC", source) for source in sources]
+    return any(_PUBLIC_SOURCE.search(name) for name in names) and not any(
+        _PRIVATE_SOURCE.search(name) for name in names
+    )
+
+
+def _sources(raw: object) -> tuple[str, ...]:
+    if not isinstance(raw, list):
+        return ()
+    return tuple(str(item).strip() for item in raw if str(item).strip())
+
+
 def _one_of(raw: object, allowed: frozenset[str], default: str) -> str:
     return raw if isinstance(raw, str) and raw in allowed else default
+
+
+def _attachment_kind(
+    data: dict, attachments: list[ResolvedAttachment] | None
+) -> str:
+    kind = _one_of(data.get("attachment_kind"), ATTACHMENT_KINDS, "private_document")
+    if kind != "public_event":
+        return kind
+    sources = _sources(data.get("attachment_sources"))
+    texts = [a.extracted_text for a in attachments or [] if a.extracted_text]
+    if attachments and len(texts) == len(attachments):
+        # Text can be checked: a source the file does not say is made up.
+        whole = unicodedata.normalize("NFC", "\n".join(texts)).lower()
+        sources = tuple(
+            source
+            for source in sources
+            if unicodedata.normalize("NFC", source).lower() in whole
+        )
+    return kind if is_public_source(sources) else "private_document"
 
 
 def _event_names(raw: object) -> tuple[tuple[str, str], ...]:
@@ -378,11 +433,8 @@ class IntentGuardService:
                         else None
                     ),
                     reformat_answer=_reformat_answer(data.get("reformat_answer")),
-                    attachment_kind=_one_of(
-                        data.get("attachment_kind"),
-                        ATTACHMENT_KINDS,
-                        "private_document",
-                    ),
+                    attachment_kind=_attachment_kind(data, attachments),
+                    attachment_sources=_sources(data.get("attachment_sources")),
                     event_request=(
                         _one_of(data.get("event_request"), EVENT_REQUESTS, "none")
                         if intent == AskIntent.LEGAL

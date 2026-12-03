@@ -402,7 +402,7 @@ def test_not_asked_when_the_web_is_off(dummy_settings_env, monkeypatch):
 # --- The guard's answer -------------------------------------------------------
 
 
-def _parsed(**fields):
+def _parsed(attachments=None, **fields):
     class _Usage:
         prompt_token_count = candidates_token_count = 1
         thoughts_token_count = 0
@@ -419,7 +419,7 @@ def _parsed(**fields):
 
     service = IntentGuardService()
     service.client = type("C", (), {"models": _Models()})()
-    return service.classify("q")
+    return service.classify("q", attachments=attachments)
 
 
 def test_unclear_fields_fall_on_the_private_side(dummy_settings_env):
@@ -433,9 +433,41 @@ def test_unclear_fields_fall_on_the_private_side(dummy_settings_env):
 def test_fields_are_read(dummy_settings_env):
     parsed = _parsed(
         attachment_kind="public_event",
+        attachment_sources=["VnExpress", "vnexpress.net"],
         event_request="search",
         event_names=[{"name": " Đoàn  Văn Sáng ", "role": "bi_can_bi_cao"}, {"name": ""}, 3],
     )
     assert parsed.attachment_kind == "public_event"
     assert parsed.event_request == "search"
     assert parsed.event_names == (("Đoàn Văn Sáng", "bi_can_bi_cao"),)
+
+
+@pytest.mark.parametrize(
+    "sources,kind",
+    [
+        (["Báo Thanh Niên"], "public_event"),
+        (["CỔNG THÔNG TIN ĐIỆN TỬ BỘ CÔNG AN", "bocongan.gov.vn"], "public_event"),
+        (["TUỔI TRẺ ONLINE"], "public_event"),
+        ([], "private_document"),
+        (["Nguyễn Văn An"], "private_document"),
+        (["Facebook", "Nhóm Cư dân Hoa Mai"], "private_document"),
+        (["Facebook", "Báo Thanh Niên"], "private_document"),
+        (["BÁO PHÁP LUẬT", "HỢP ĐỒNG MUA TRÁI PHIẾU"], "private_document"),
+        (["TOÀ ÁN NHÂN DÂN QUẬN 3", "BẢN ÁN SỐ 12/2025/HSST"], "private_document"),
+    ],
+)
+def test_public_event_needs_a_press_or_state_source(dummy_settings_env, sources, kind):
+    parsed = _parsed(attachment_kind="public_event", attachment_sources=sources)
+    assert parsed.attachment_kind == kind
+
+
+def test_a_text_files_source_must_be_in_the_file(dummy_settings_env):
+    fields = dict(attachment_kind="public_event", attachment_sources=["vnexpress.net"])
+    assert (
+        _parsed([_news("vnexpress.net - Xét xử")], **fields).attachment_kind
+        == "public_event"
+    )
+    assert (
+        _parsed([_news("bài đăng của tôi")], **fields).attachment_kind
+        == "private_document"
+    )

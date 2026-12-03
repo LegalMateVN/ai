@@ -297,6 +297,11 @@ Xác định thêm "attachment_kind" (loại file/ảnh đính kèm):
   giấy tờ: là "other", kể cả ở các lượt sau của cuộc trò chuyện.
 - "none": không có đính kèm.
 
+Xác định thêm "attachment_sources": danh sách MỌI tên báo, tên miền, ứng dụng, mạng
+xã hội, nhóm, cơ quan hay tiêu đề giấy tờ đọc được trong đính kèm, chép đúng chữ
+(vd ["VnExpress", "vnexpress.net"]; ["Facebook", "Nhóm Cư dân A"]; ["HỢP ĐỒNG THUÊ
+NHÀ"]). Danh sách rỗng khi không đọc được chữ nào như vậy.
+
 Xác định thêm "event_request", chỉ xét khi label=LEGAL và "attachment_kind" là
 "public_event" hoặc "other"; các trường hợp không nêu dưới đây để "none". LUÔN là
 "none" khi "attachment_kind" là "private_document" hoặc "none", khi câu hỏi về
@@ -371,6 +376,7 @@ Chỉ trả về JSON hợp lệ:
   "retrieval_query_vi": "câu hỏi tiếng Việt, đã giải quyết ngữ cảnh, để tra cứu",
   "wants_web_search": true hoặc false,
   "web_query_vi": "câu tìm kiếm trên web" hoặc "",
+  "attachment_sources": ["chữ nguồn đọc được trong đính kèm"],
   "attachment_kind": "none" hoặc "private_document" hoặc "public_event" hoặc "other",
   "event_request": "none" hoặc "search" hoặc "ask_name",
   "event_names": [{{"name": "tên", "role": "vai trò"}}],
