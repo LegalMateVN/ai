@@ -550,7 +550,7 @@ def test_a_file_from_an_earlier_turn_is_still_looked_for(web_env, monkeypatch):
             attachments=[
                 AttachmentInput(
                     objectKey="k", fileName="a.txt", mimeType="text/plain",
-                    resolvedText=CONTRACT,
+                    extractedText=CONTRACT,
                 )
             ],
         ),
