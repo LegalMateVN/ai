@@ -11,10 +11,27 @@ hiện hành của hệ thống.
 Đường dẫn trong ngoặc (vd `/wallet`) là trang trên website. Menu tài khoản là
 nút ảnh đại diện ở góc trên bên phải sau khi đăng nhập, gồm: Trợ lý AI, Thông
 tin cá nhân, Lịch hẹn của tôi, Tin nhắn, Ví của tôi, Điều khoản & chính sách,
-Đăng xuất. Trên điện thoại, các mục Luật sư, Trợ lý AI, Lĩnh vực nằm trong nút
-menu ☰.
+Hướng dẫn sử dụng, Đăng xuất. Trên điện thoại, các mục Luật sư, Trợ lý AI,
+Lĩnh vực, Hướng dẫn nằm trong nút menu ☰.
+
+App điện thoại LegalMateVN có các tab ở cạnh dưới màn hình; tab **Tài khoản**
+chứa thông tin cá nhân, ví, **Điều khoản & chính sách**, **Hướng dẫn sử dụng**,
+cài đặt và đăng xuất.
 
 ## Dành cho khách hàng
+
+### Xem hướng dẫn sử dụng (từng bước, có ảnh chụp màn hình)
+1. Trên website: rê chuột (hoặc bấm) vào mục **Hướng dẫn** trên thanh menu
+   trên cùng, chọn **Hướng dẫn sử dụng** (`/guide`). Cùng chỗ đó có
+   **Quy trình** (các bước dùng LegalMateVN) và **Hỏi đáp** (`/#faq`).
+2. Đã đăng nhập thì cũng mở được từ menu tài khoản (ảnh đại diện góc trên bên
+   phải) → **Hướng dẫn sử dụng**, hoặc link **Hướng dẫn sử dụng** ở chân trang.
+3. Trên điện thoại (website): bấm nút menu ☰ ở góc trên, mục **Hướng dẫn sử
+   dụng** nằm trong nhóm Hướng dẫn.
+4. Trên app: tab **Tài khoản** → **Hướng dẫn sử dụng**.
+- Trang hướng dẫn chia theo chủ đề (đăng ký, nạp tiền, đặt lịch, tư vấn ngay,
+  nhắn tin và gọi điện, đánh giá, rút tiền...); bấm vào một chủ đề để xem các
+  bước kèm ảnh.
 
 ### Đăng ký, đăng nhập, quên mật khẩu, đăng nhập bằng Google
 1. Bấm **Đăng ký** ở góc trên (`/register`), nhập Họ và tên, email, số điện
@@ -52,7 +69,8 @@ menu ☰.
 ### Hỏi Trợ lý AI
 1. Vào **Trợ lý AI** (`/assistant`) hoặc bấm bong bóng **trợ lý AI** nổi ở góc
    phải dưới màn hình (nút dưới cùng; nút phía trên nó là tin nhắn với luật
-   sư).
+   sư). Nhóm nút nổi này kéo được (chuột hoặc ngón tay) sang chỗ khác nếu che
+   nội dung; vị trí được nhớ cho lần sau.
 2. Mô tả vấn đề; bấm nút kẹp giấy **Đính kèm** để thêm tệp (PDF, Word...)
    hoặc ảnh (hợp đồng, quyết định, biên bản...) cho AI đọc cùng câu hỏi.
 3. Câu trả lời kèm trích dẫn Điều, Khoản; bấm vào trích dẫn để xem văn bản gốc.
@@ -163,6 +181,9 @@ menu ☰.
    micro, bật/tắt camera và cúp máy. **Đóng cửa sổ là cúp máy.**
 5. Khi có người gọi cho bạn, hộp thoại đổ chuông hiện ở **bất kỳ trang nào**
    bạn đang mở: bấm **Trả lời** để mở cửa sổ cuộc gọi, hoặc **Từ chối**.
+6. Trên app Android: đang gọi mà rời app thì cuộc gọi thu thành cửa sổ nhỏ
+   nổi trên màn hình; có cuộc gọi tới khi máy đang khoá thì màn hình sáng lên
+   và đổ chuông như cuộc gọi điện thoại.
 - Chỉ bạn và luật sư xem được cuộc trò chuyện.
 
 ### Sau buổi tư vấn: kết quả, đánh giá, khiếu nại
@@ -243,6 +264,17 @@ menu ☰.
   100% vào ví.
 
 ## Dành cho luật sư
+
+### Xem hướng dẫn sử dụng của luật sư
+1. Trên website, khu luật sư: bấm vào ô tên và ảnh đại diện của bạn ở **cuối
+   thanh menu bên trái** (ghi "Luật sư" bên dưới tên) để mở menu tài khoản,
+   chọn **Hướng dẫn sử dụng** (`/lawyer/guide`). Menu này còn có **Thông tin
+   cá nhân**, **Điều khoản & chính sách** và **Đăng xuất**.
+2. Trên điện thoại (website): bấm nút mở thanh menu ở góc trên bên trái trước,
+   rồi bấm ô tên ở cuối thanh menu như trên.
+3. Trên app: tab **Tài khoản** → **Hướng dẫn sử dụng**.
+- Hướng dẫn của luật sư chỉ gồm việc của luật sư (hồ sơ hành nghề, dịch vụ,
+  lịch rảnh, nhận tư vấn, thu nhập, rút tiền...), mỗi bước có ảnh.
 
 ### Đăng ký làm luật sư và gửi duyệt
 1. Trên thanh trên cùng bấm **Đăng ký hợp tác** (hoặc "Đăng ký làm luật sư" ở

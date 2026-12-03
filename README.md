@@ -352,6 +352,11 @@ retrieve -> fallback -> END   (no chunks found)
    or name, the document library and the AI question statistics. Each tool
    says which admin pages its answer links to, so the cards never come from
    the model.
+   Every caller account also sends `asker_name` (and `persona`, `client`
+   included): the greeting/refusal replies and the platform guide get a
+   `[NGƯỜI HỎI]` block (`asker_context.py`, `prompts/responses/asker.md`),
+   so "what's my name" is answered and a role claimed in the message ("tôi
+   là luật sư…" from a client account) is not believed.
 7. **`reformat`** handles "restate/shorten/translate the previous answer"
    without a new retrieval pass, reusing a real assistant answer from
    `history` — any kind (a greeting or a refusal too), the latest by
