@@ -103,6 +103,7 @@ class):
 | `INTENT_GUARD_HISTORY_PAIRS`, `INTENT_GUARD_HISTORY_ANSWER_CHARS` | 2 / 600 | the smaller history view the intent guard gets (summary + last pairs, each answer cut) |
 | `HISTORY_SUMMARY_MAX_WORDS`, `HISTORY_SUMMARY_MAX_OUTPUT_TOKENS` | 500 / 2048 | `/summarize-history` target length and token cap (~1.6 tokens per Vietnamese word, plus the 256 thinking budget) |
 | `RETRIEVAL_TOP_K`, `RETRIEVAL_KNN_K`, `RETRIEVAL_NUM_CANDIDATES`, `RETRIEVAL_RRF_K`, `RETRIEVAL_MIN_RRF_SCORE` | 5 / 10 / 50 / 60 / 0.015 | hybrid-search tuning, see [Retrieval mechanics](#retrieval-mechanics) |
+| `ANSWER_DEFAULT_THINKING_LEVEL`, `ANSWER_DEFAULT_MIN_OUTPUT_TOKENS` | medium / 16384 | the answer's thinking when the request names none, see ["Thinking level"](#thinking-level) |
 | `RETRIEVAL_AMENDMENTS_MAX_UNITS`, `RETRIEVAL_AMENDMENTS_MAX_ARTICLES` | 8 / 3 | items of amending laws added next to the articles they change (0 = off), and original articles fetched for amending items found, see [Amending laws](#amending-laws) |
 | `RETRIEVAL_CONDITIONS_TOP_K`, `RETRIEVAL_CONDITIONS_MIN_SIMILARITY`, `CONDITIONS_QUERY_THINKING_BUDGET`, `CONDITIONS_QUERY_TIMEOUT_SECONDS` | 1 / 0.90 / 0 / 4 | extra article for the general condition a case turns on (0 = off), see [Retrieval mechanics](#retrieval-mechanics) |
 | `INTENT_GUARD_MAX_OUTPUT_TOKENS`, `INTENT_GUARD_THINKING_BUDGET`, `REWRITE_MAX_OUTPUT_TOKENS`, `TITLE_MAX_OUTPUT_TOKENS`, `REFORMAT_MAX_OUTPUT_TOKENS`, `TRANSLATE_FIXED_ANSWER_MAX_OUTPUT_TOKENS` | various | token/thinking-budget caps for the smaller, non-main-answer Gemini calls |
@@ -196,10 +197,16 @@ that concept lives entirely in the `fe-be` backend (a `ThinkingLevel`
 entity). The backend resolves an admin-chosen preset into two plain numbers
 sent on every request: `target_words` (drives a length/depth instruction in
 the system prompt) and `max_output_tokens` (hard ceiling passed to Gemini).
-Gemini's own internal "thinking" (extended reasoning) is set to
-`thinking_budget=-1` (AUTOMATIC) for the main answer — an earlier attempt
-to derive an explicit thinking cap from the token budget caused truncated
-answers and was abandoned. Minor calls (rewrite/title/reformat/translate)
+Gemini's own internal "thinking" follows the preset's `thinking_level`
+(low / medium / high) for the main answer; `null` is the admin's
+"automatic" (`thinking_budget=-1`). A request without the field (an older
+client, the evals) gets `ANSWER_DEFAULT_THINKING_LEVEL` (medium) with at
+least `ANSWER_DEFAULT_MIN_OUTPUT_TOKENS` (16384). Gemini stops thinking at
+96% of `max_output_tokens` and answers mid-thought with the rest — a
+cut-off answer, now and then the rest of the thought itself — so the cap
+must leave room; `thinking_cut` in node_metrics and the log says when it
+happened. An earlier attempt to derive an explicit thinking cap from the
+token budget caused truncated answers and was abandoned. Minor calls (rewrite/title/reformat/translate)
 explicitly disable thinking (`thinking_budget=0`); the intent-guard call
 uses a small fixed budget instead.
 

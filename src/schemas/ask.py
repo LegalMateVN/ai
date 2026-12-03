@@ -7,6 +7,12 @@ from src.core.gemini_provider import GeminiProvider
 from src.schemas.token_usage import TokenUsage
 
 
+# The request says nothing about thinking (an older client, the evals), as
+# opposed to None: the admin's "automatic". AskService turns it into
+# answer_default_thinking_level.
+UNSET_THINKING_LEVEL = "unset"
+
+
 class ChatRole(StrEnum):
     USER = "user"
     ASSISTANT = "assistant"
@@ -256,10 +262,19 @@ class AskRequest(BaseModel):
     # token. None for a client.
     data_token: str | None = Field(default=None, repr=False)
     # Gemini's own thinking level for the answer call — the chosen
-    # ThinkingLevel row's geminiThinkingLevel on the backend. None (an
-    # older caller, or the row leaves it empty) = automatic thinking
-    # (thinking_budget=-1), the behaviour before this field existed.
+    # ThinkingLevel row's geminiThinkingLevel on the backend. null (the row
+    # is set to automatic) = automatic thinking (thinking_budget=-1). Left
+    # out (an older caller) = ANSWER_DEFAULT_THINKING_LEVEL: see
+    # requested_thinking_level.
     thinking_level: Literal["minimal", "low", "medium", "high"] | None = None
+
+    @property
+    def requested_thinking_level(self) -> str | None:
+        """thinking_level, or UNSET_THINKING_LEVEL when the request leaves
+        the field out: null is a choice (automatic), absence isn't."""
+        if "thinking_level" not in self.model_fields_set:
+            return UNSET_THINKING_LEVEL
+        return self.thinking_level
 
 
 class BookingDraft(BaseModel):
