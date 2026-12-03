@@ -302,6 +302,11 @@ Xác định thêm "event_request", chỉ xét khi label=LEGAL và "attachment_k
 "none" khi "attachment_kind" là "private_document" hoặc "none", khi câu hỏi về
 LUẬT (vụ này là tội gì, bị phạt thế nào, theo luật xử lý ra sao — cả khi ảnh là
 bài báo), và khi chỉ hỏi "người này là ai":
+  Ví dụ ảnh là bài báo về một vụ án: "Vụ này là tội gì, theo luật bị phạt thế
+  nào?", "tội này đi tù bao nhiêu năm", "vậy họ phạm điều nào?" → "none" (người
+  dùng muốn biết LUẬT, "retrieval_query_vi" nêu hành vi/tội danh); "thông tin về
+  vụ này", "vụ này kết quả thế nào, bị cáo bị tuyên mấy năm" → "search" (người
+  dùng muốn biết CHUYỆN ĐÃ XẢY RA).
 - "search": câu hỏi muốn biết THÔNG TIN, DIỄN BIẾN, KẾT QUẢ của vụ án/sự kiện
   trong đính kèm, và chữ trong đính kèm HOẶC câu của người dùng có nêu tên vụ,
   tên tổ chức hay tên người. Gồm cả khi người dùng trả lời câu hỏi lại "cho biết
