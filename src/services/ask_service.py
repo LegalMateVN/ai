@@ -1267,9 +1267,7 @@ class AskService:
             hits = hits + extra_hits
 
             amendments_started = time.perf_counter()
-            hits = self._with_amendments(
-                hits, " ".join([state["question"], question, retrieval_query])
-            )
+            hits = self._with_amendments(hits)
             self.metrics.record(
                 request_id,
                 "retrieve.amendments",
@@ -2604,7 +2602,7 @@ class AskService:
         return extra, result["usage"]
 
     def _with_amendments(
-        self, hits: list[tuple[dict, float]], question: str = ""
+        self, hits: list[tuple[dict, float]]
     ) -> list[tuple[dict, float]]:
         """`hits` with the amendments in force of the articles found, and
         without the text they replaced (amendment_resolver.py). An extra:
@@ -2618,7 +2616,6 @@ class AskService:
                 self.es_store,
                 max_units=limit,
                 max_reverse_articles=self.settings.retrieval_amendments_max_articles,
-                question=question,
             )
         except Exception as exc:  # noqa: BLE001 — never fatal
             print(f"[retrieve] amendments lookup failed, skipped: {exc}")

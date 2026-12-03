@@ -6,11 +6,7 @@ from datetime import date
 import pytest
 
 from src.schemas.ingestion import IngestDocumentRequest, UpdateDocumentMetadataRequest
-from src.services.amendment_resolver import (
-    asked_about,
-    resolve_amendments,
-    same_law,
-)
+from src.services.amendment_resolver import resolve_amendments, same_law
 from src.services.ask_service import AskService
 from src.services.citation_formatter import CitationFormatter
 from src.services.document_validity import validity_lines
@@ -156,42 +152,6 @@ def test_rewriting_law_without_a_date_is_logged(capsys):
     )
 
     assert "Điều 134 is rewritten by" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize(
-    ("question", "when"),
-    [
-        ("Dùng dao đâm người bị thương 15% vào tháng 3 năm 2017 thì xử theo luật nào?", (2017, 3, 1)),
-        ("Ngày 15/6/2016 tôi đánh bạc", (2016, 6, 1)),
-        ("hồi 2016 tôi bị đánh", (2016, 1, 1)),
-        ("Năm 2024 vận chuyển ma túy thì có bị tử hình không?", (2024, 1, 1)),
-        ("Theo Bộ luật Hình sự 2015, hành vi năm 2016 bị xử thế nào", (2016, 1, 1)),
-        ("Khoản 2 Điều 134 Bộ luật Hình sự 2015 quy định thế nào?", None),
-        ("Điều 134 Bộ luật Hình sự năm 2015, sửa đổi bổ sung năm 2017", None),
-        ("Luật số 12/2017/QH14 sửa điều nào", None),
-        ("BLHS 2015 còn tử hình tội tham ô không", None),
-        ("trộm cắp tài sản 2.000.000 đồng", None),
-        ("lương 2000 đô một tháng", (2000, 1, 1)),  # only keeps the original
-        ("Đủ 16 tuổi đánh người 15%", None),
-    ],
-)
-def test_the_time_a_question_names(question, when):
-    assert asked_about(question, TODAY) == (date(*when) if when else TODAY)
-
-
-def test_question_about_before_the_amendment_gets_both_texts():
-    hits = [(_article(CODE_1, "134"), 0.03)]
-    store = FakeStore(WHOLE_134)
-
-    def parents(question):
-        return _parents(
-            s for s, _ in resolve_amendments(hits, store, 8, 3, TODAY, question)
-        )
-
-    both = ["2::Điều 134", "20::Điều 1::Khoản 22"]
-    assert parents("đâm người vào tháng 3 năm 2017") == both
-    assert parents("đâm người vào tháng 3 năm 2018") == both[1:]
-    assert parents("đâm người thì bị xử thế nào") == both[1:]
 
 
 def test_every_chunk_of_the_replaced_article_goes():
