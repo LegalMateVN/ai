@@ -69,6 +69,14 @@ _NOT_A_NAME = frozenset(
         "điện", "nội", "cao", "thương", "khác", "sinh", "định", "phong", "sau", "cách",
     }
 )
+# Right before a name, says it is a victim's, a child's or a relative's
+# ("bé Nguyễn Thị A"), whatever role the model gave it.
+_RELATION = re.compile(
+    r"(?:^|\W)(?:em\s+bé|bé|cháu|em|con|nạn\s+nhân|bị\s+hại|người\s+bị\s+hại|"
+    r"nhân\s+chứng|vợ|chồng|mẹ|cha|bố|ba|anh\s+trai|chị\s+gái|em\s+trai|em\s+gái)"
+    r"(?:\s+(?:gái|trai|là|tên))*\s*[:,]?\s*$",
+    re.IGNORECASE,
+)
 # Words that start a legal term, not a place's or company's name.
 _LEGAL_START = frozenset(
     {
@@ -128,6 +136,16 @@ def _names_in(text: str) -> tuple[set[str], set[str]]:
     return people, others
 
 
+def _is_relation(name: str, *texts: str) -> bool:
+    return any(
+        _RELATION.search(text[: match.start()])
+        for text in texts
+        for match in re.finditer(
+            rf"(?<!\w){re.escape(name)}(?!\w)", text, flags=re.IGNORECASE
+        )
+    )
+
+
 def _without(text: str, name: str, *, any_case: bool = True) -> str:
     flags = re.IGNORECASE if any_case else 0
     return re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " ", text, flags=flags)
@@ -149,6 +167,11 @@ def scrub_private_details(
     names = [
         (" ".join(unicodedata.normalize("NFC", name).split()), role)
         for name, role in event_names
+    ]
+    asked = " ".join(unicodedata.normalize("NFC", question).split())
+    names = [
+        (name, "bi_hai" if role != "ten_vu" and _is_relation(name, asked, text) else role)
+        for name, role in names
     ]
     # Anything that is not a known public role counts as never, so that a role
     # the model made up does not let a name through.
