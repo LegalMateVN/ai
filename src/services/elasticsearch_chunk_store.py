@@ -173,6 +173,49 @@ class ElasticsearchChunkStore:
 
         return grouped
 
+    def find_amendments(
+        self, document_ids: list[int], articles: list[str], size: int = 100
+    ) -> list[dict]:
+        """One chunk per item of these documents that amends any of these
+        articles ("Điều 134"). Only on the flat `amends_articles`: which
+        article of an item has which scope is in `amendments`, an array of
+        objects that can't be queried pairwise."""
+        return self._first_chunks(
+            document_ids, "metadata.amends_articles.keyword", articles, size
+        )
+
+    def find_articles(
+        self, document_ids: list[int], articles: list[str], size: int = 20
+    ) -> list[dict]:
+        """One chunk per article of these documents among `articles`."""
+        return self._first_chunks(
+            document_ids, "metadata.article.keyword", articles, size
+        )
+
+    def _first_chunks(
+        self, document_ids: list[int], field: str, values: list[str], size: int
+    ) -> list[dict]:
+        if not document_ids or not values:
+            return []
+        response = self.client.search(
+            index=self.settings.elasticsearch_index,
+            query={
+                "bool": {
+                    "filter": [
+                        {"terms": {"document_id": document_ids}},
+                        {"terms": {field: values}},
+                    ]
+                }
+            },
+            # The rest of the item / article is read back with
+            # get_chunks_by_parent_ids.
+            collapse={"field": "metadata.parent_id.keyword"},
+            sort=[{"metadata.chunk_index": "asc"}],
+            source=["content", "metadata"],
+            size=size,
+        )
+        return [hit["_source"] for hit in response["hits"]["hits"]]
+
     def hybrid_search(
         self,
         query_vector: list[float],

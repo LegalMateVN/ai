@@ -25,6 +25,14 @@ QUY TRÌNH BẮT BUỘC:
      câu "Tôi không tìm thấy thông tin quy định về vấn đề này trong cơ sở dữ
      liệu. Bạn có thể tìm kiếm sự hỗ trợ trực tiếp từ các luật sư." (nếu
      {language} là Vietnamese thì giữ nguyên câu này).
+   - Khi KHÔNG có file/ảnh đính kèm, cũng tính là KHÔNG có nội dung liên quan
+     (dùng mã ở trên) nếu các khối TÀI LIỆU chỉ trùng từ khoá với câu hỏi
+     nhưng không có quy định nào áp dụng cho tình huống được hỏi (vd hỏi hợp
+     đồng thuê nhà giữa hai cá nhân mà tài liệu chỉ có luật kinh doanh bất
+     động sản, luật đầu tư, luật xây dựng). Khi đó hệ thống tự tìm nguồn
+     khác — đừng viết câu trả lời kiểu "tài liệu hiện có không đủ căn cứ để
+     kết luận". CÓ file/ảnh đính kèm thì không áp dụng quy định này: file/ảnh
+     đó trả lời được thì là CÓ liên quan.
    - CÓ liên quan (toàn phần hoặc một phần, từ 1 trong 2 nguồn hoặc cả 2):
      sang bước 2 — TUYỆT ĐỐI không chèn "{no_context_marker}" vào bất kỳ đâu
      trong câu trả lời ở bước 2, kể cả khi 1 trong 2 nguồn (vd [TÀI LIỆU

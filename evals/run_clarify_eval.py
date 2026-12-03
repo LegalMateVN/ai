@@ -84,7 +84,8 @@ PROMPTS_DIR = Path(__file__).resolve().parent.parent / "src" / "prompts" / "gene
 # Same as run_eval.py (the backend's "medium" preset); not imported from
 # there so this runs without the langsmith package.
 EVAL_TARGET_WORDS = 300
-EVAL_MAX_OUTPUT_TOKENS = 8192
+EVAL_MAX_OUTPUT_TOKENS = 16384  # with "medium", like the app (run_eval.py)
+EVAL_THINKING_LEVEL = "medium"
 
 
 def _group(reference: dict) -> str:
@@ -121,6 +122,7 @@ def _run_turn(case: dict, instructions: str) -> dict:
         history=[ChatTurn(**turn) for turn in inputs.get("history") or []],
         target_words=EVAL_TARGET_WORDS,
         max_output_tokens=EVAL_MAX_OUTPUT_TOKENS,
+        thinking_level=EVAL_THINKING_LEVEL,
     ):
         if event["type"] == "chunk":
             if first_chunk is None:

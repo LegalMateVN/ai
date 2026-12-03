@@ -43,6 +43,11 @@ class DocumentValidityFields(BaseModel):
     replaces: list[str] | None = None
     amends: list[str] | None = None
     amended_by: list[str] | None = Field(default=None, alias="amendedBy")
+    # The same amending links as document ids: labels are for the prompt,
+    # they change with the title and two documents can share one. What the
+    # search follows (amendment_resolver.py).
+    amends_ids: list[int] | None = Field(default=None, alias="amendsIds")
+    amended_by_ids: list[int] | None = Field(default=None, alias="amendedByIds")
 
     def validity_metadata(self, only_set: bool = False) -> dict[str, Any]:
         """The chunk metadata these fields map to (dates as ISO strings).
@@ -60,8 +65,11 @@ class DocumentValidityFields(BaseModel):
             elif isinstance(value, str):
                 value = value.strip() or None
             elif isinstance(value, list):
-                value = [item.strip() for item in value if item and item.strip()]
-                value = value or None
+                value = [
+                    item.strip() if isinstance(item, str) else item
+                    for item in value
+                    if (item.strip() if isinstance(item, str) else item is not None)
+                ] or None
             result[name] = value
         return result
 

@@ -14,6 +14,7 @@ from src.core.config import get_settings
 from src.core.gemini_provider import GeminiProvider
 from src.prompts import load_prompt, load_prompt_dir
 from src.schemas.ask import (
+    UNSET_THINKING_LEVEL,
     AskIntent,
     AskLink,
     AskResponse,
@@ -27,6 +28,7 @@ from src.schemas.ask import (
     PracticeAreaOption,
 )
 from src.schemas.token_usage import TokenUsage
+from src.services.amendment_resolver import resolve_amendments
 from src.services.attachment_service import AttachmentService, ResolvedAttachment
 from src.services.chat_history import (
     CITATION_MARKER_RE,
@@ -49,7 +51,10 @@ from src.services.generation_service import (
     ThoughtSummary,
 )
 from src.services.intent_guard_service import IntentGuardService
-from src.services.language_detection import detect_language_offline
+from src.services.language_detection import (
+    detect_language_name_offline,
+    detect_language_offline,
+)
 from src.services.lawyer_assistant_service import AskingLawyer, LawyerAssistantService
 from src.services.platform_guide_service import PlatformGuideService
 from src.services.staff_assistant_service import StaffAssistantService
@@ -357,6 +362,8 @@ class RAGState(TypedDict, total=False):
     # answer links to — see StaffAssistantService.
     persona: str
     data_token: str | None
+    # AskRequest.asker_name — see asker_context.asker_block.
+    asker_name: str | None
     links: list[AskLink]
     retrieval_query: str
     # True once _web_search_node ran for this turn — the citations and
@@ -433,6 +440,21 @@ class AskService:
         self._speculative_embed: dict | None = None
         self.app = self._build_graph()
 
+    def _answer_limits(
+        self, thinking_level: str | None, max_output_tokens: int
+    ) -> tuple[str | None, int]:
+        """The turn's thinking level (None = automatic, the admin's choice)
+        and token cap. A request that names no level gets the default one,
+        with room for it; one that does is taken as it is."""
+        if thinking_level != UNSET_THINKING_LEVEL:
+            return thinking_level, max_output_tokens
+        level = self.settings.answer_default_thinking_level or None
+        if level is None:
+            return None, max_output_tokens
+        return level, max(
+            max_output_tokens, self.settings.answer_default_min_output_tokens
+        )
+
     def ask(
         self,
         question: str,
@@ -445,8 +467,12 @@ class AskService:
         history_summary: str | None = None,
         persona: Persona = Persona.CLIENT,
         data_token: str | None = None,
-        thinking_level: str | None = None,
+        thinking_level: str | None = UNSET_THINKING_LEVEL,
+        asker_name: str | None = None,
     ) -> AskResponse:
+        thinking_level, max_output_tokens = self._answer_limits(
+            thinking_level, max_output_tokens
+        )
         request_id = uuid.uuid4().hex
         history_text = self._format_history(history, history_summary)
         # Start embedding early, BEFORE resolving attachments — runs in the
@@ -471,6 +497,7 @@ class AskService:
             "practice_areas": practice_areas or [],
             "persona": persona.value,
             "data_token": data_token,
+            "asker_name": asker_name,
             "thinking_level": thinking_level,
             # Resolve ONCE here (download bytes from Minio + parse), not as
             # a separate node in the graph — it only ever runs once per
@@ -509,7 +536,8 @@ class AskService:
         history_summary: str | None = None,
         persona: Persona = Persona.CLIENT,
         data_token: str | None = None,
-        thinking_level: str | None = None,
+        thinking_level: str | None = UNSET_THINKING_LEVEL,
+        asker_name: str | None = None,
     ) -> Iterator[dict]:
         """Streaming variant of ask() — see _ask_stream_events for the
         events. Adds this turn's request_id to the "done" event, whichever
@@ -530,6 +558,7 @@ class AskService:
             persona,
             data_token,
             thinking_level,
+            asker_name,
         ):
             if event.get("type") == "done":
                 event = {**event, "request_id": request_id}
@@ -548,7 +577,8 @@ class AskService:
         history_summary: str | None = None,
         persona: Persona = Persona.CLIENT,
         data_token: str | None = None,
-        thinking_level: str | None = None,
+        thinking_level: str | None = UNSET_THINKING_LEVEL,
+        asker_name: str | None = None,
     ) -> Iterator[dict]:
         """Streaming variant of ask(): reuses the exact same graph node
         methods (instead of going through StateGraph.invoke, which blocks
@@ -573,6 +603,9 @@ class AskService:
           the named lawyers' slugs in "lawyers" and the pre-filled booking,
           if any, in "booking").
         """
+        thinking_level, max_output_tokens = self._answer_limits(
+            thinking_level, max_output_tokens
+        )
         history_text = self._format_history(history, history_summary)
         # See the matching comment in ask() — same reason, start embedding
         # early before the attachment read/resolve step below.
@@ -594,6 +627,7 @@ class AskService:
             "practice_areas": practice_areas or [],
             "persona": persona.value,
             "data_token": data_token,
+            "asker_name": asker_name,
             "thinking_level": thinking_level,
         }
 
@@ -1262,6 +1296,14 @@ class AskService:
             )
             hits = hits + extra_hits
 
+            amendments_started = time.perf_counter()
+            hits = self._with_amendments(hits)
+            self.metrics.record(
+                request_id,
+                "retrieve.amendments",
+                (time.perf_counter() - amendments_started) * 1000,
+            )
+
             expand_started = time.perf_counter()
             hits = self._expand_hits_to_full_articles(hits)
             self.metrics.record(
@@ -1461,6 +1503,7 @@ class AskService:
             fallback_text,
             self._practice_area_name(state),
             persona=state.get("persona") or Persona.CLIENT.value,
+            asker_name=state.get("asker_name"),
         )
 
     def _composed_reply(
@@ -1659,6 +1702,7 @@ class AskService:
                 state.get("language") or "Vietnamese",
                 state.get("max_output_tokens", 2048),
                 persona=state.get("persona") or Persona.CLIENT.value,
+                asker_name=state.get("asker_name"),
             )
             return {
                 "answer": result.answer,
@@ -1705,6 +1749,8 @@ class AskService:
         return {
             "answer": random.choice(variants),
             "citations": [],
+            "language": state.get("language")
+            or detect_language_name_offline(state.get("question", "")),
             "status": AskStatus.PROMPT_INJECTION.value,
             "token_usage": state.get("token_usage", TokenUsage()),
         }
@@ -1726,6 +1772,8 @@ class AskService:
             return {
                 "answer": answer,
                 "citations": [],
+                "language": state.get("language")
+                or detect_language_name_offline(state.get("question", "")),
                 "status": AskStatus.SERVICE_UNAVAILABLE.value,
                 "token_usage": state.get("token_usage", TokenUsage()),
             }
@@ -1844,6 +1892,7 @@ class AskService:
             # Longest run copied verbatim from the system prompt (logged
             # only, see prompt_overlap.py).
             "prompt_overlap": getattr(self.generator, "last_prompt_overlap", 0),
+            "thinking_cut": getattr(self.generator, "last_thinking_cut", False),
         }
 
     def _format_history(
@@ -2585,6 +2634,32 @@ class AskService:
         )
         return extra, result["usage"]
 
+    def _with_amendments(
+        self, hits: list[tuple[dict, float]]
+    ) -> list[tuple[dict, float]]:
+        """`hits` with the amendments in force of the articles found, and
+        without the text they replaced (amendment_resolver.py). An extra:
+        a failure leaves the hits as they are."""
+        limit = self.settings.retrieval_amendments_max_units
+        if limit <= 0:
+            return hits
+        try:
+            resolved = resolve_amendments(
+                hits,
+                self.es_store,
+                max_units=limit,
+                max_reverse_articles=self.settings.retrieval_amendments_max_articles,
+            )
+        except Exception as exc:  # noqa: BLE001 — never fatal
+            print(f"[retrieve] amendments lookup failed, skipped: {exc}")
+            return hits
+        if resolved is not hits:
+            print(
+                "[retrieve] with amendments: "
+                f"{[_article_key(source)[1] for source, _ in resolved]}"
+            )
+        return resolved
+
     def _expand_hits_to_full_articles(
         self,
         hits: list[tuple[dict, float]],
@@ -2636,6 +2711,12 @@ class AskService:
             seen_parent_ids.add(parent_id)
             siblings = groups.get(parent_id) or [source]
             merged_source = self._merge_article_chunks(siblings, fallback=source)
+            notes = (source.get("metadata") or {}).get("amendment_notes")
+            if notes:
+                merged_source = {
+                    **merged_source,
+                    "metadata": {**merged_source["metadata"], "amendment_notes": notes},
+                }
             expanded.append((merged_source, score))
 
         return expanded
@@ -2693,8 +2774,12 @@ class AskService:
                 last_clause_heading = None
 
         merged_metadata = sorted_chunks[0].get("metadata", {}).copy()
-        merged_metadata["clause"] = None
-        merged_metadata["point"] = None
+        # An item of an amending law is one clause (or point) of it, and
+        # the number is what names it ("Khoản 22 Điều 1"). An article's
+        # chunks are its different clauses.
+        if not merged_metadata.get("amends_articles"):
+            merged_metadata["clause"] = None
+            merged_metadata["point"] = None
         merged_metadata["chunk_level"] = "article_full"
 
         return {

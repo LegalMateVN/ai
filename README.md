@@ -86,6 +86,9 @@ class):
 | `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS` | `gemini-embedding-001` / 768 | must match the `dense_vector`/`vector(N)` dimensions already configured in Elasticsearch/Postgres — don't change without re-indexing |
 | `EMBEDDING_MAX_RETRIES`, `EMBEDDING_INITIAL_RETRY_SECONDS` | 5 / 20 | backoff on embedding-call 429/503 |
 | `GUARD_MAX_RETRIES`, `GUARD_INITIAL_RETRY_SECONDS` | 3 / 5 | backoff on the intent-guard Gemini call |
+| `GEMINI_REQUEST_TIMEOUT_SECONDS` | 120 | default HTTP timeout of every Gemini call; for a streamed answer, the longest wait between two chunks before the turn ends with the error answer |
+| `GEMINI_SERVER_TIMEOUT_SECONDS` | 600 | Gemini's own deadline for a whole call (`X-Server-Timeout`); without it the SDK sends the timeout above, which cuts off a long answer mid-stream |
+| `PDF_SCAN_TEXT_MAX_CHARS` | 500 | a scanned page with less text than this is OCRed even though it has some (the first page of a signed scan only holds the signature's text) |
 | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | localhost / **5433** / legalmate / postgres / postgres | **must point at the same Postgres instance/DB as `fe-be/backend`** (5433 is fe-be's host-mapped port, not Postgres's default 5432) — this service writes ingestion-progress fields directly into the backend's `documents` table, see [Shared infrastructure](#shared-infrastructure-with-fe-be) |
 | `POSTGRES_VECTOR_DIMENSIONS` | 768 | pgvector column width, backup chunk store |
 | `ELASTICSEARCH_URL`, `ELASTICSEARCH_INDEX` | `http://localhost:9200` / `legal_hybrid_index` | primary retrieval store (hybrid BM25 + KNN) |
@@ -100,6 +103,8 @@ class):
 | `INTENT_GUARD_HISTORY_PAIRS`, `INTENT_GUARD_HISTORY_ANSWER_CHARS` | 2 / 600 | the smaller history view the intent guard gets (summary + last pairs, each answer cut) |
 | `HISTORY_SUMMARY_MAX_WORDS`, `HISTORY_SUMMARY_MAX_OUTPUT_TOKENS` | 500 / 2048 | `/summarize-history` target length and token cap (~1.6 tokens per Vietnamese word, plus the 256 thinking budget) |
 | `RETRIEVAL_TOP_K`, `RETRIEVAL_KNN_K`, `RETRIEVAL_NUM_CANDIDATES`, `RETRIEVAL_RRF_K`, `RETRIEVAL_MIN_RRF_SCORE` | 5 / 10 / 50 / 60 / 0.015 | hybrid-search tuning, see [Retrieval mechanics](#retrieval-mechanics) |
+| `ANSWER_DEFAULT_THINKING_LEVEL`, `ANSWER_DEFAULT_MIN_OUTPUT_TOKENS` | medium / 16384 | the answer's thinking when the request names none, see ["Thinking level"](#thinking-level) |
+| `RETRIEVAL_AMENDMENTS_MAX_UNITS`, `RETRIEVAL_AMENDMENTS_MAX_ARTICLES` | 8 / 3 | items of amending laws added next to the articles they change (0 = off), and original articles fetched for amending items found, see [Amending laws](#amending-laws) |
 | `RETRIEVAL_CONDITIONS_TOP_K`, `RETRIEVAL_CONDITIONS_MIN_SIMILARITY`, `CONDITIONS_QUERY_THINKING_BUDGET`, `CONDITIONS_QUERY_TIMEOUT_SECONDS` | 1 / 0.90 / 0 / 4 | extra article for the general condition a case turns on (0 = off), see [Retrieval mechanics](#retrieval-mechanics) |
 | `INTENT_GUARD_MAX_OUTPUT_TOKENS`, `INTENT_GUARD_THINKING_BUDGET`, `REWRITE_MAX_OUTPUT_TOKENS`, `TITLE_MAX_OUTPUT_TOKENS`, `REFORMAT_MAX_OUTPUT_TOKENS`, `TRANSLATE_FIXED_ANSWER_MAX_OUTPUT_TOKENS` | various | token/thinking-budget caps for the smaller, non-main-answer Gemini calls |
 | `NODE_METRICS_ENABLED`, `NODE_METRICS_LOG_PATH`, `NODE_METRICS_MAX_BYTES`, `NODE_METRICS_BACKUP_COUNT` | true / `logs/node_metrics.jsonl` / 5MB / 5 | per-node latency logging (request id + node name + duration only, no question/answer content) — see [scripts/](#debuggingops-scripts) for tools to read it |
@@ -192,10 +197,16 @@ that concept lives entirely in the `fe-be` backend (a `ThinkingLevel`
 entity). The backend resolves an admin-chosen preset into two plain numbers
 sent on every request: `target_words` (drives a length/depth instruction in
 the system prompt) and `max_output_tokens` (hard ceiling passed to Gemini).
-Gemini's own internal "thinking" (extended reasoning) is set to
-`thinking_budget=-1` (AUTOMATIC) for the main answer — an earlier attempt
-to derive an explicit thinking cap from the token budget caused truncated
-answers and was abandoned. Minor calls (rewrite/title/reformat/translate)
+Gemini's own internal "thinking" follows the preset's `thinking_level`
+(low / medium / high) for the main answer; `null` is the admin's
+"automatic" (`thinking_budget=-1`). A request without the field (an older
+client, the evals) gets `ANSWER_DEFAULT_THINKING_LEVEL` (medium) with at
+least `ANSWER_DEFAULT_MIN_OUTPUT_TOKENS` (16384). Gemini stops thinking at
+96% of `max_output_tokens` and answers mid-thought with the rest — a
+cut-off answer, now and then the rest of the thought itself — so the cap
+must leave room; `thinking_cut` in node_metrics and the log says when it
+happened. An earlier attempt to derive an explicit thinking cap from the
+token budget caused truncated answers and was abandoned. Minor calls (rewrite/title/reformat/translate)
 explicitly disable thinking (`thinking_budget=0`); the intent-guard call
 uses a small fixed budget instead.
 
@@ -341,6 +352,11 @@ retrieve -> fallback -> END   (no chunks found)
    or name, the document library and the AI question statistics. Each tool
    says which admin pages its answer links to, so the cards never come from
    the model.
+   Every caller account also sends `asker_name` (and `persona`, `client`
+   included): the greeting/refusal replies and the platform guide get a
+   `[NGƯỜI HỎI]` block (`asker_context.py`, `prompts/responses/asker.md`),
+   so "what's my name" is answered and a role claimed in the message ("tôi
+   là luật sư…" from a client account) is not believed.
 7. **`reformat`** handles "restate/shorten/translate the previous answer"
    without a new retrieval pass, reusing a real assistant answer from
    `history` — any kind (a greeting or a refusal too), the latest by
@@ -470,6 +486,28 @@ already. A turn waits for it at most `CONDITIONS_QUERY_TIMEOUT_SECONDS`;
 it normally finishes during the guard. The guard's own prompt is
 unchanged: as a guard field, this query made the lite guard rewrite its
 main query and lose articles. Web search is unchanged.
+
+### Amending laws
+
+An amending law is uploaded as its own document and linked to the one it
+changes ("sửa đổi, bổ sung" in fe-be's admin); texts are never consolidated.
+
+- **At ingestion** `LegalChunker` (`amendment_reader.py`) splits it into one
+  unit per item and, for an item on several articles, per article, and
+  writes what each changes into its chunks: `amends_articles` (["Điều 134"]),
+  `amendments` (per article: `whole` / `part` / `add` / `repeal` / `phrase`
+  and the clauses), and the law the text names. Only the instruction is
+  read; what can't be read for sure is left out. The `[chunker]` log lists
+  the articles read as wholly replaced, added or repealed.
+- **The links** are document ids fe-be sends with the labels (`amendsIds`,
+  `amendedByIds`), at ingestion or later through the metadata update.
+- **At search** (`amendment_resolver.py`, after the top-k) the items that
+  amend an article found are added right after it, newest first, and the
+  original of an item found is fetched. A rewritten article replaces the
+  original and older amendments; a changed clause, words or a repeal come
+  with it. A law not yet in force, or without an effective date, replaces
+  nothing, and an item about another law is not used. Without ids nothing
+  changes.
 
 ### Citations
 

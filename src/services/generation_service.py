@@ -11,6 +11,7 @@ from src.core.gemini_provider import GeminiProvider
 from src.core.genai_client import build_genai_client
 from src.prompts import load_prompt, load_prompt_dir
 from src.schemas.token_usage import TokenUsage, usage_from_response
+from src.services.asker_context import asker_block
 from src.services.document_validity import today_in_vietnam
 from src.services.attachment_service import (
     ResolvedAttachment,
@@ -388,6 +389,11 @@ class ThoughtSummary(str):
 
 
 GEMINI_THINKING_LEVELS = ("minimal", "low", "medium", "high")
+# Gemini stops thinking at 96% of max_output_tokens (measured: 1,966 of
+# 2,048, 7,863 of 8,192, 31,455 of 32,768) and answers with what is left,
+# mid-thought: the answer is cut short, or now and then is the rest of the
+# thought itself.
+THINKING_CUT_SHARE = 0.95
 
 
 def answer_thinking_config(
@@ -463,6 +469,25 @@ class GenerationService:
         # Longest run of the last answer copied verbatim from its system
         # prompt (see _note_prompt_overlap) — logged only, never acted on.
         self.last_prompt_overlap = 0
+        # The last answer's thinking (nearly) used up max_output_tokens, or
+        # the answer ran out of them (see _note_thinking_cut).
+        self.last_thinking_cut = False
+
+    def _note_thinking_cut(self, usage_metadata, max_output_tokens: int) -> None:
+        """Records (and logs) an answer whose thinking was cut off by
+        max_output_tokens, or that ran out of them — THINKING_CUT_SHARE.
+        Never changes the answer."""
+        thoughts = getattr(usage_metadata, "thoughts_token_count", None) or 0
+        self.last_thinking_cut = bool(max_output_tokens) and (
+            thoughts >= THINKING_CUT_SHARE * max_output_tokens
+            or self.last_finish_reason == "MAX_TOKENS"
+        )
+        if self.last_thinking_cut:
+            print(
+                f"[generate_answer] thinking cut: {thoughts} thinking tokens of "
+                f"max_output_tokens={max_output_tokens}, "
+                f"finish_reason={self.last_finish_reason}"
+            )
 
     def _note_prompt_overlap(self, answer: str, system_prompt: str) -> None:
         """Records (and, when long, logs) how much of the answer was copied
@@ -649,6 +674,7 @@ class GenerationService:
         self.last_finish_reason = None
         self.last_cached_tokens = 0
         self.last_prompt_overlap = 0
+        self.last_thinking_cut = False
         prompt = (ANSWER_WEB_PROMPT_TEMPLATE if web else ANSWER_PROMPT_TEMPLATE).format(
             history_text=history_text,
             reference_text=reference_text,
@@ -685,6 +711,7 @@ class GenerationService:
                 ),
             )
             self._remember_answer_metrics(response.candidates, response.usage_metadata)
+            self._note_thinking_cut(response.usage_metadata, max_output_tokens)
             self._log_model_version("generate_answer", response.model_version)
             self.last_usage = usage_from_response(response.usage_metadata)
             self._note_prompt_overlap(response.text or "", system_prompt)
@@ -855,6 +882,7 @@ class GenerationService:
         fallback_text: str,
         practice_area_name: str | None = None,
         persona: str = "client",
+        asker_name: str | None = None,
     ) -> Iterator[str]:
         """Streams a freshly GENERATED reply for a turn that doesn't go
         through retrieval — kind is one of RESPONSE_PROMPT_TEMPLATES
@@ -906,7 +934,8 @@ class GenerationService:
                     system_instruction=RESPONSE_SYSTEM_PROMPT.format(
                         language=language or "Vietnamese"
                     )
-                    + RESPONSE_AUDIENCE.get(persona, ""),
+                    + RESPONSE_AUDIENCE.get(persona, "")
+                    + asker_block(asker_name, persona),
                     temperature=self.settings.response_composer_temperature,
                     # Small fixed budget, not 0: the lite model rejects 0
                     # (see response_composer_thinking_budget).
@@ -988,6 +1017,7 @@ class GenerationService:
         self.last_finish_reason = None
         self.last_cached_tokens = 0
         self.last_prompt_overlap = 0
+        self.last_thinking_cut = False
         prompt = (ANSWER_WEB_PROMPT_TEMPLATE if web else ANSWER_PROMPT_TEMPLATE).format(
             history_text=history_text,
             reference_text=reference_text,
@@ -1046,6 +1076,7 @@ class GenerationService:
                     answer += text
                     yield text
             self._remember_answer_metrics(last_candidates, last_usage_metadata)
+            self._note_thinking_cut(last_usage_metadata, max_output_tokens)
             self._log_model_version("generate_answer_stream", last_model_version)
             self.last_usage = usage_from_response(last_usage_metadata)
             self._note_prompt_overlap(answer, system_prompt)

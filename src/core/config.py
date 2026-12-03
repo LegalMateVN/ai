@@ -14,6 +14,9 @@ class Settings(BaseSettings):
 
     ocr_lang: str = "vie+eng"
     pdf_text_min_chars: int = 20
+    # A scanned page with less text than this is OCRed anyway: its text
+    # layer is only what was stamped on it (a digital signature is ~150).
+    pdf_scan_text_max_chars: int = 500
     tesseract_cmd: str | None = None
     poppler_path: str | None = None
 
@@ -79,6 +82,13 @@ class Settings(BaseSettings):
     # via IntentGuardService's model parameter if ever needed later.
     intent_guard_model: str = "gemini-3.5-flash-lite"
     generation_temperature: float = 0.3
+    # The answer's thinking when the request names none (an older client,
+    # the evals; fe-be always sends the admin's choice): a level — never
+    # "automatic" — with room for it. Automatic thinking with 8192 tokens
+    # ran out of them in 14 of 60 measured answers, 2 of which were the
+    # rest of the thought; medium with 16384, in none. "" = automatic.
+    answer_default_thinking_level: str = "medium"
+    answer_default_min_output_tokens: int = 16384
     # Conversation memory (see src/services/chat_history.py): the backend
     # sends a rolling summary of the older turns (AskRequest.history_summary)
     # plus the recent turns verbatim. The prompt keeps the last
@@ -120,6 +130,16 @@ class Settings(BaseSettings):
     # How long the turn waits for the decision (from when it starts); past
     # it the turn answers without one.
     clarify_decision_timeout_seconds: float = 30.0
+    # Default HTTP timeout of every Gemini call (the shared genai.Client):
+    # the longest wait for data. For a streamed answer that is the wait
+    # between two chunks, so a stalled stream ends with the usual error
+    # answer instead of leaving the user on a spinner. Calls that set their
+    # own timeout (the clarify decision, the conditions query) keep it.
+    gemini_request_timeout_seconds: float = 120.0
+    # How long Gemini itself may take for a whole call. The SDK otherwise
+    # sends the timeout above as this deadline too (X-Server-Timeout), and
+    # an answer still being written was cut off with a 504 at 120 s.
+    gemini_server_timeout_seconds: int = 600
     chat_history_pending_pairs: int = 1
     # intent_guard runs on every question, so it only gets the summary and
     # the last few pairs, each answer cut short.
@@ -176,9 +196,11 @@ class Settings(BaseSettings):
     # Empty model = reuse intent_guard_model (a fast "lite" model: these
     # replies are short and need no retrieval). A higher temperature than
     # the legal answers so a repeated question doesn't get a word-for-word
-    # repeat of the last reply.
+    # repeat of the last reply. 0.8 gave the lite model typos and stray
+    # English words ("nhưng ng sad là…", "hợp hợp pháp") in live tests;
+    # 0.5 still varies the wording.
     response_composer_model: str = ""
-    response_composer_temperature: float = 0.8
+    response_composer_temperature: float = 0.5
     response_composer_max_output_tokens: int = 1024
     # The lite model rejects thinking_budget=0 (400 INVALID_ARGUMENT), so
     # use the same small budget as intent_guard — well under the output
@@ -264,6 +286,14 @@ class Settings(BaseSettings):
     # without it — it normally finishes during the intent guard.
     conditions_query_thinking_budget: int = 0
     conditions_query_timeout_seconds: float = 4.0
+
+    # Items of amending laws added next to the articles they change, at
+    # most (amendment_resolver.py), not counting those the search found
+    # itself. 0 = off.
+    retrieval_amendments_max_units: int = 8
+    # The other way round: original articles fetched for the amending
+    # items the search found, at most.
+    retrieval_amendments_max_articles: int = 3
 
     # Disabled by default (opt-in) — turn on with RERANK_ENABLED=true once
     # COHERE_API_KEY is set and quality/latency testing is done.

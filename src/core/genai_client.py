@@ -1,6 +1,7 @@
 from functools import lru_cache
 
 from google import genai
+from google.genai import types
 
 from src.core.config import get_settings
 from src.core.gemini_provider import GeminiProvider
@@ -51,10 +52,15 @@ def _get_or_create_client(provider: GeminiProvider) -> genai.Client:
     provider alone is enough, no need to factor settings into the key.
     """
     settings = get_settings()
+    http_options = types.HttpOptions(
+        timeout=int(settings.gemini_request_timeout_seconds * 1000),
+        headers={"X-Server-Timeout": str(settings.gemini_server_timeout_seconds)},
+    )
     if provider == GeminiProvider.VERTEX_AI:
         return genai.Client(
             vertexai=True,
             project=settings.gcp_project_id,
             location=settings.gcp_location,
+            http_options=http_options,
         )
-    return genai.Client(api_key=settings.gemini_api_key)
+    return genai.Client(api_key=settings.gemini_api_key, http_options=http_options)

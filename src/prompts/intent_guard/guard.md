@@ -100,6 +100,12 @@ GUIDE:
   nạp tiền vào ví", "huỷ lịch hẹn thế nào, có được hoàn tiền không", "tôi là
   luật sư muốn đăng ký thì làm gì", "LegalMateVN có những tính năng gì",
   "quên mật khẩu thì sao").
+- Khiếu nại, phản ánh một luật sư đã tư vấn (tư vấn không tốt, không đúng
+  cam kết, không vào buổi hẹn, muốn được hoàn tiền) là GUIDE: người dùng đang
+  ở trên LegalMateVN, nền tảng có chức năng khiếu nại buổi tư vấn (vd "luật
+  sư tư vấn không tốt thì tôi khiếu nại ở đâu", "luật sư không trả lời tin
+  nhắn thì phải làm sao"). Chỉ là LEGAL khi hỏi rõ thủ tục theo pháp luật
+  ngoài nền tảng (vd "khiếu nại luật sư lên Đoàn luật sư thế nào").
 - THỦ TỤC PHÁP LÝ ngoài đời (thủ tục ly hôn, đăng ký kinh doanh, xin cấp sổ
   đỏ...) là LEGAL, không phải GUIDE — GUIDE chỉ nói về thao tác trên
   LegalMateVN.
@@ -131,6 +137,9 @@ OUT_OF_SCOPE:
   hỏi thăm phạm vi hỗ trợ một cách thiện chí, KHÁC HẲN việc hỏi 1 chủ đề
   ngoài phạm vi cụ thể (thời tiết, nấu ăn, lập trình...) — cần được đáp lại
   thân thiện, giới thiệu phạm vi hỗ trợ, KHÔNG bị từ chối cứng nhắc.
+  Câu hỏi về CHÍNH NGƯỜI HỎI mà tài khoản trả lời được — "tôi tên gì", "tôi
+  là ai", "bạn có biết tôi không", "tôi đang dùng tài khoản nào" — cũng thuộc
+  nhóm này (is_greeting=true).
 
 Ngoài ra, xác định thêm "is_reformat_only": true khi VÀ CHỈ KHI label=LEGAL
 VÀ câu hỏi hiện tại KHÔNG cần tra cứu thêm nội dung pháp lý mới — hoặc chỉ
@@ -159,7 +168,8 @@ ngược lại chọn số lớn nhất hợp lý. Các trường hợp khác đ
 
 Xác định thêm "is_greeting": true khi VÀ CHỈ KHI label=OUT_OF_SCOPE VÀ câu
 hỏi hiện tại là lời chào hỏi/xã giao HOẶC câu hỏi về bản thân chatbot (tên,
-là gì, hỗ trợ/giúp được gì, phạm vi hoạt động) như mô tả ở mục OUT_OF_SCOPE
+là gì, hỗ trợ/giúp được gì, phạm vi hoạt động) HOẶC câu hỏi về chính người
+hỏi ("tôi tên gì", "tôi là ai") như mô tả ở mục OUT_OF_SCOPE
 bên trên — kể cả khi đi kèm lời chào (vd "chào bạn, bạn hỗ trợ gì được
 tôi" vẫn tính là is_greeting=true, không phải vì có thêm câu hỏi mà loại
 khỏi nhóm này). Chỉ để "is_greeting": false khi câu hỏi hỏi về 1 CHỦ ĐỀ
