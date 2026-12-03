@@ -65,6 +65,13 @@ cài đặt và đăng xuất.
   đăng nhập nhầm cổng thì trang sẽ chỉ sang đúng cổng. Đang đăng nhập bằng tài
   khoản luật sư hay quản trị viên mà mở trang của khách hàng thì được đưa về
   khu của mình; muốn dùng tài khoản khác thì đăng xuất trước.
+- Mỗi tài khoản chỉ đăng nhập được trên **một trình duyệt web** và **một điện
+  thoại** cùng lúc (web và app dùng song song được). Đăng nhập trên trình duyệt
+  khác thì trình duyệt cũ tự đăng xuất; đăng nhập trên điện thoại khác thì app
+  ở máy cũ tự đăng xuất và không nhận thông báo nữa. Máy bị đăng xuất hiện câu
+  "Tài khoản vừa đăng nhập trên thiết bị khác"; nếu không phải bạn, hãy đăng
+  nhập lại rồi đổi mật khẩu. Nhiều tab trong cùng một trình duyệt không tính là
+  nhiều nơi. Áp dụng cho cả khách hàng, luật sư và quản trị viên.
 
 ### Hỏi Trợ lý AI
 1. Vào **Trợ lý AI** (`/assistant`) hoặc bấm bong bóng **trợ lý AI** nổi ở góc
