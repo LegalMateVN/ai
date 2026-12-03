@@ -184,6 +184,24 @@ class LegalStructureDetector:
         r"^[^\w“\"'‘’«]{0,4}[ĐDÐ][iíì][êềếễểệeéèẻẽẹ][un]['’\s]\s*(\d+)\s*([a-zđ])?\s*[.,:;]?\s+(.+)$"
     )
 
+    # The same with a number OCR turned into letters: "Điều al. Đại hội của…"
+    # (41) — letters that look like digits, so not "Điều này.". Only its place
+    # in the sequence can say which number it was.
+    _UNNUMBERED_ARTICLE = re.compile(
+        r"^[^\w“\"'‘’«]{0,4}[ĐDÐ][iíì][êềếễểệeéèẻẽẹ][un]['’\s]\s*(?=\d*[a-zA-Z])([\daloiszbgqALOISZBGQ]{1,3})\s*[.,:]\s+(.+)$"
+    )
+
+    def unnumbered_article_title(self, line: str) -> str | None:
+        """The title of a line that looks like an article heading whose
+        number can't be read; None otherwise."""
+        match = self._UNNUMBERED_ARTICLE.match(line.strip())
+        if not match:
+            return None
+        title = match.group(2)
+        if not title[0].isupper() or self._REFERENCE_TITLE.match(title):
+            return None
+        return title
+
     def article_candidate(self, line: str) -> ArticleCandidate | None:
         """The article this line may start, or None. `strict`: written
         exactly as a heading ("Điều 12." / "Điều 12: …")."""
