@@ -209,9 +209,14 @@ _DAY = re.compile(
 )
 
 
+# Nor is a date of birth: "em tôi sinh tháng 3 năm 2010, hôm qua …".
+_BIRTH = re.compile(r"\b(?:sinh|sn)\b[^.;?!\d]{0,15}(?:\d{1,2}\W+(?:nam\s+|thang\s+)?){0,2}(?:19|20)\d{2}\b")
+
+
 def asked_about(question: str, today: date) -> date:
     """The earliest time the question names (its first day), or today."""
-    text = _LAW_YEAR.sub(" ", " ".join(fold(question).split()))
+    text = " ".join(fold(question).split())
+    text = _BIRTH.sub(" ", _LAW_YEAR.sub(" ", text))
     found = [today]
     for match in _DAY.finditer(text):
         groups = match.groups()
