@@ -425,3 +425,38 @@ def test_annex_text_is_all_kept():
     text = _all_text(_chunk(ANNEXED_LAW))
 
     assert all(line in text for line in ANNEXED_LAW.splitlines())
+
+
+def test_annex_chunks_get_the_documents_validity_like_any_other(
+    dummy_settings_env, monkeypatch
+):
+    import src.services.ingestion_service as ingestion_module
+
+    service = ingestion_module.IngestionService.__new__(ingestion_module.IngestionService)
+    saved = []
+    noop = type("_Store", (), {"__getattr__": lambda self, name: lambda *a, **k: None})()
+    service.minio_service = service.postgres_store = noop
+    service.chunker = LegalChunker()
+    service.embedder = type("_E", (), {"embed_text": lambda self, text: [0.0]})()
+    monkeypatch.setattr(
+        noop.__class__, "save_chunks", lambda self, rows: saved.extend(rows), raising=False
+    )
+    monkeypatch.setattr(
+        noop.__class__, "is_cancel_requested", lambda self, i: False, raising=False
+    )
+    service.elasticsearch_store = noop
+    document = ParsedDocument(
+        text=ANNEXED_LAW, pages=[ParsedPage(page_number=1, text=ANNEXED_LAW)]
+    )
+
+    service._store_parsed_document(
+        document, 5, "k", "luat143.pdf", "Luật Đầu tư 2025",
+        {"effective_date": "2026-03-01", "amended_by_ids": [20]},
+    )
+
+    annexes = [c for c, _ in saved if (c.metadata.get("section") or "").startswith("Phụ lục")]
+    assert annexes
+    assert all(
+        c.metadata["effective_date"] == "2026-03-01" and c.metadata["amended_by_ids"] == [20]
+        for c, _ in saved
+    )
