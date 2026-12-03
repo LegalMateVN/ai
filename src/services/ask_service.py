@@ -1625,6 +1625,7 @@ class AskService:
                             state.get("attachments") or [],
                             state.get("event_names") or (),
                             public_event=state.get("event_request") == "search",
+                            question=state.get("question", ""),
                         )
                     )
                 ]

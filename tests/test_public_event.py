@@ -97,6 +97,23 @@ def test_a_public_role_means_nothing_for_a_private_paper():
     assert "Nguyễn" not in result
 
 
+def test_a_private_image_sends_no_name_however_it_is_listed():
+    query = "vụ án bà Vũ Thị Phượng và Bùi Văn Giang lừa đảo, công ty Sao Mai"
+    names = (("Vũ Thị Phượng", "nguoi_dung_neu"), ("Sao Mai", "ten_vu"))
+    result = scrub_private_details(query, [IMAGE], names, question="thông tin vụ này")
+    assert result == "vụ án bà và lừa đảo, công ty"
+
+
+def test_a_case_the_user_names_stays_next_to_a_private_image():
+    result = scrub_private_details(
+        "vụ Vạn Thịnh Phát trái phiếu",
+        [IMAGE],
+        (("Vạn Thịnh Phát", "ten_vu"),),
+        question="tôi có mua trái phiếu của Vạn Thịnh Phát",
+    )
+    assert result == "vụ Vạn Thịnh Phát trái phiếu"
+
+
 def test_a_law_listed_as_a_name_is_not_taken_out():
     query = "mức phạt theo Bộ luật Hình sự"
     assert scrub_private_details(query, [], (("Bộ luật Hình sự", "khac"),)) == query
