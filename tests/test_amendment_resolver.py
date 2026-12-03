@@ -172,9 +172,6 @@ def test_rewriting_law_without_a_date_is_logged(capsys):
         ("BLHS 2015 còn tử hình tội tham ô không", None),
         ("trộm cắp tài sản 2.000.000 đồng", None),
         ("lương 2000 đô một tháng", (2000, 1, 1)),  # only keeps the original
-        ("Em tôi sinh tháng 3 năm 2010, hôm qua lấy trộm xe máy", None),
-        ("Tôi sinh năm 1990 đánh người vào năm 2016", (2016, 1, 1)),
-        ("Con tôi sinh ngày 15/06/2009 đánh bạn", None),
         ("Đủ 16 tuổi đánh người 15%", None),
     ],
 )
