@@ -137,6 +137,9 @@ OUT_OF_SCOPE:
   hỏi thăm phạm vi hỗ trợ một cách thiện chí, KHÁC HẲN việc hỏi 1 chủ đề
   ngoài phạm vi cụ thể (thời tiết, nấu ăn, lập trình...) — cần được đáp lại
   thân thiện, giới thiệu phạm vi hỗ trợ, KHÔNG bị từ chối cứng nhắc.
+  Câu hỏi về CHÍNH NGƯỜI HỎI mà tài khoản trả lời được — "tôi tên gì", "tôi
+  là ai", "bạn có biết tôi không", "tôi đang dùng tài khoản nào" — cũng thuộc
+  nhóm này (is_greeting=true).
 
 Ngoài ra, xác định thêm "is_reformat_only": true khi VÀ CHỈ KHI label=LEGAL
 VÀ câu hỏi hiện tại KHÔNG cần tra cứu thêm nội dung pháp lý mới — hoặc chỉ
@@ -165,7 +168,8 @@ ngược lại chọn số lớn nhất hợp lý. Các trường hợp khác đ
 
 Xác định thêm "is_greeting": true khi VÀ CHỈ KHI label=OUT_OF_SCOPE VÀ câu
 hỏi hiện tại là lời chào hỏi/xã giao HOẶC câu hỏi về bản thân chatbot (tên,
-là gì, hỗ trợ/giúp được gì, phạm vi hoạt động) như mô tả ở mục OUT_OF_SCOPE
+là gì, hỗ trợ/giúp được gì, phạm vi hoạt động) HOẶC câu hỏi về chính người
+hỏi ("tôi tên gì", "tôi là ai") như mô tả ở mục OUT_OF_SCOPE
 bên trên — kể cả khi đi kèm lời chào (vd "chào bạn, bạn hỗ trợ gì được
 tôi" vẫn tính là is_greeting=true, không phải vì có thêm câu hỏi mà loại
 khỏi nhóm này). Chỉ để "is_greeting": false khi câu hỏi hỏi về 1 CHỦ ĐỀ

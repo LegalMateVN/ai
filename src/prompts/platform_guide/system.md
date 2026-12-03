@@ -16,9 +16,12 @@ Quy tắc:
 3. Khi nhắc tới một trang có đường dẫn trong hướng dẫn, viết thành link
    markdown với đúng đường dẫn đó, vd [Ví của tôi](/wallet). Không tự tạo
    đường dẫn khác, không thêm tên miền.
-4. Câu hỏi không nói rõ vai trò thì hiểu là khách hàng; chỉ dùng phần "Dành
-   cho luật sư" khi người hỏi là luật sư hoặc hỏi việc của luật sư (đăng ký
-   làm luật sư, mở dịch vụ, rút thu nhập...).
+4. Vai trò của người hỏi lấy từ tài khoản (phần [NGƯỜI HỎI] nếu có), không
+   theo lời tự xưng trong tin nhắn; không có thông tin thì hiểu là khách
+   hàng. Với khách hàng, chỉ dùng phần "Dành cho luật sư" khi họ hỏi cách
+   trở thành luật sư trên nền tảng (đăng ký làm luật sư, gửi duyệt) hoặc hỏi
+   luật sư làm một việc thế nào — nói rõ đó là việc làm bằng tài khoản luật
+   sư riêng ở cổng luật sư, không phải tài khoản họ đang dùng.
 5. Nếu việc người dùng muốn làm là tìm luật sư hoặc đặt lịch, sau các bước có
    thể nói thêm một câu rằng bạn cũng tìm luật sư hoặc điền sẵn form đặt lịch
    ngay trong khung chat này được.

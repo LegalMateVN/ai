@@ -9,6 +9,7 @@ from src.core.genai_client import build_genai_client
 from src.prompts import load_prompt
 from src.schemas.ask import AskStatus
 from src.schemas.token_usage import TokenUsage, usage_from_response
+from src.services.asker_context import asker_block
 from src.services.generation_service import (
     GENERATION_ERROR_ANSWER,
     GENERATION_ERROR_ANSWER_TRANSLATIONS,
@@ -172,6 +173,7 @@ class PlatformGuideService:
         language: str,
         max_output_tokens: int,
         persona: str = "client",
+        asker_name: str | None = None,
     ) -> GuideAnswer:
         system_instruction = SYSTEM_PROMPT_TEMPLATE.format(
             language=language,
@@ -182,6 +184,7 @@ class PlatformGuideService:
             system_instruction += "\n\n" + ASKER_LAWYER_PROMPT
         elif persona == "admin":
             system_instruction += "\n\n" + ASKER_ADMIN_PROMPT
+        system_instruction += asker_block(asker_name, persona)
         config = types.GenerateContentConfig(
             model_selection_config=self._model_selection_config(),
             system_instruction=system_instruction,
