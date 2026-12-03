@@ -261,6 +261,26 @@ def test_the_case_named_in_the_question_needs_no_asking(web_env, monkeypatch):
     assert seen["queries"] == ["vụ Vạn Thịnh Phát"]
 
 
+@pytest.mark.parametrize("history", [[], ASKED_BACK])
+def test_what_no_source_confirms_is_not_told_as_fact(web_env, monkeypatch, history):
+    service, _ = _service(
+        monkeypatch,
+        attachment_kind="public_event",
+        event_request="search",
+        web_query_vi="vụ án Tập đoàn X",
+        event_names=(("Tập đoàn X", "ten_vu"),),
+    )
+    monkeypatch.setattr(service.web_search, "search", lambda q: [])
+    asked = []
+    monkeypatch.setattr(
+        service.generator,
+        "generate_answer_stream",
+        lambda question, *a, **k: asked.append(question) or iter(["Chưa có nguồn."]),
+    )
+    list(service.ask_stream("thông tin vụ này", history))
+    assert "KHÔNG có nguồn nào" in asked[0]
+
+
 def test_never_asked_twice_in_a_row(web_env, monkeypatch):
     service, _ = _service(monkeypatch, attachment_kind="other", event_request="ask_name")
     state = {"question": "không biết", "attachments": [IMAGE], "history": ASKED_BACK}
