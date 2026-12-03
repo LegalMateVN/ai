@@ -55,15 +55,15 @@ from src.services.ask_service import AskService  # noqa: E402
 
 
 DATASET_NAME = "legalmate-ask-eval-dataset"
-# Same as the backend's "medium" length preset (ThinkingLevels: 300 words,
-# maxOutputTokens 8192). AskService.ask()'s own default cap (2048) is too
-# small for automatic thinking: answers came back cut off at a few
-# hundred characters, which graded a truncation instead of the answer.
+# Like the app's "medium" level (ThinkingLevels on the backend: MEDIUM,
+# maxOutputTokens 16384). Automatic thinking with a smaller cap runs out of
+# it, and the eval then grades a cut-off answer (see THINKING_CUT_SHARE in
+# generation_service.py).
 EVAL_TARGET_WORDS = 300
-EVAL_MAX_OUTPUT_TOKENS = 8192
-# Gemini's own thinking level for the answer (--thinking-level), None =
-# automatic, like a ThinkingLevel row with geminiThinkingLevel unset.
-EVAL_THINKING_LEVEL: str | None = None
+EVAL_MAX_OUTPUT_TOKENS = 16384
+# Gemini's own thinking level for the answer (--thinking-level; "auto" =
+# automatic, a ThinkingLevel row with geminiThinkingLevel unset).
+EVAL_THINKING_LEVEL: str | None = "medium"
 EVALUATORS = [
     status_matches_expected,
     citations_are_grounded,
@@ -272,13 +272,14 @@ def main() -> None:
     )
     parser.add_argument(
         "--thinking-level",
-        choices=["minimal", "low", "medium", "high"],
-        help="Gemini thinking_level for the answer (default: automatic)",
+        choices=["auto", "minimal", "low", "medium", "high"],
+        default=EVAL_THINKING_LEVEL,
+        help="Gemini thinking_level for the answer (default: medium, like the app)",
     )
     parser.add_argument("--target-words", type=int, default=EVAL_TARGET_WORDS)
     parser.add_argument("--max-output-tokens", type=int, default=EVAL_MAX_OUTPUT_TOKENS)
     args = parser.parse_args()
-    EVAL_THINKING_LEVEL = args.thinking_level
+    EVAL_THINKING_LEVEL = None if args.thinking_level == "auto" else args.thinking_level
     EVAL_TARGET_WORDS = args.target_words
     EVAL_MAX_OUTPUT_TOKENS = args.max_output_tokens
     if args.local:
