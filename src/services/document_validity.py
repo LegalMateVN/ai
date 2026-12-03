@@ -91,8 +91,11 @@ def validity_lines(metadata: dict, today: date | None = None) -> list[str]:
     """Lines added to a "TÀI LIỆU n" block in the prompt. Empty for a chunk
     that has no validity data (ingested before this feature), so its block
     stays exactly as before."""
+    # Which article this block amends, or that it was amended — see
+    # amendment_resolver.py. With or without validity data.
+    notes = [f"Sửa đổi: {item}" for item in _labels(metadata.get("amendment_notes"))]
     if not any(metadata.get(key) for key in VALIDITY_METADATA_KEYS):
-        return []
+        return notes
 
     today = today or today_in_vietnam()
     lines: list[str] = []
@@ -131,10 +134,7 @@ def validity_lines(metadata: dict, today: date | None = None) -> list[str]:
         note = "Còn hiệu lực"
     lines.append(f"Tình trạng hiệu lực: {note}")
     lines.extend(relation_lines(metadata))
-    # Which article this block amends, or that it was amended — see
-    # amendment_resolver.py.
-    lines.extend(f"Sửa đổi: {item}" for item in _labels(metadata.get("amendment_notes")))
-    return lines
+    return lines + notes
 
 
 def _labels(value: object) -> list[str]:

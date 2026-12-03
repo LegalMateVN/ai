@@ -133,6 +133,27 @@ def test_rewritten_article_replaces_the_original():
     )
 
 
+def test_note_is_shown_for_documents_without_validity_data():
+    unit = _item(LAW_2017, 5, ("part", "12", "Khoản 2"))
+    base = _article(CODE_1, "12")
+    for source in (unit, base):
+        for key in ("document_number", "effective_date", "validity_status"):
+            source["metadata"].pop(key, None)
+    unit["metadata"]["amends_law_number"] = None
+
+    for source in _resolve([base], FakeStore(unit)):
+        assert validity_lines(source["metadata"], TODAY)[0].startswith("Sửa đổi: ")
+
+
+def test_rewriting_law_without_a_date_is_logged(capsys):
+    _resolve(
+        [_article(CODE_1, "134")],
+        FakeStore(_item(LAW_2017, 22, ("whole", "134"), effective_date=None)),
+    )
+
+    assert "Điều 134 is rewritten by" in capsys.readouterr().out
+
+
 def test_every_chunk_of_the_replaced_article_goes():
     hits = [_article(CODE_1, "134", clause="Khoản 2"), _article(CODE_1, "134", clause="Khoản 1")]
 
