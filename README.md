@@ -547,6 +547,17 @@ only stores and shows the results): one line per case, each evaluator's
 passed / graded, the failed cases, and `--out` keeps every case as a JSON
 line to compare two runs; `--only questions.txt` reruns a list.
 
+`evals/run_retrieval_eval.py` checks that the article deciding a question
+told as a story reaches the answer's context (`evals/retrieval_cases.py`):
+the real `_retrieve_node` — hybrid search, rerank when `RERANK_ENABLED`,
+amendments — with no answer written. Needs the Criminal Code (both files)
+and the laws amending it. With a Cohere trial key (10 calls a minute) pass
+`--pause 7`, or the reranker silently falls back.
+
+```bash
+RERANK_ENABLED=true poetry run python evals/run_retrieval_eval.py --pause 7
+```
+
 `evals/run_search_query_eval.py` checks the search query the intent guard
 writes (`evals/search_query_cases.py`: follow-ups whose topic must be filled
 in, a topic switch that must not drag the old topic along, long first
