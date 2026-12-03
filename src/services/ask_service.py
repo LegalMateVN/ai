@@ -182,6 +182,16 @@ ATTACHMENT_ONLY_NOTE = (
     "nào chưa có căn cứ pháp luật, nên hỏi luật sư. Chỉ dùng mã không có dữ liệu "
     "khi file/ảnh đính kèm cũng hoàn toàn không liên quan tới câu hỏi.)"
 )
+# The same, for a public case in the attachment (_event_request): what the
+# picture says may be made up.
+EVENT_UNVERIFIED_NOTE = (
+    "(Hệ thống đã tìm trên web nhưng KHÔNG có nguồn nào nói về vụ việc này. Mở đầu "
+    "bằng việc nói rõ chưa tìm thấy nguồn nào xác nhận, thông tin trong ảnh/tệp có "
+    "thể sai hoặc cũ. Sau đó chỉ nêu ảnh/tệp VIẾT gì, mỗi ý đều gắn với \"ảnh ghi\", "
+    "không viết như sự việc đã xảy ra (không viết \"đã bị khởi tố\", \"đã chiếm "
+    "đoạt\"). Không nêu tên nạn nhân, người dưới 18 tuổi, nhân chứng, người thân. "
+    "Khuyên đối chiếu báo chính thống hoặc cơ quan chức năng.)"
+)
 
 # Translating thought-summary headings for the stream's status line (see
 # ThoughtStatuses): off the answer's path, so a slow translation never
@@ -1665,9 +1675,21 @@ class AskService:
             note = "(Đây là câu người dùng trả lời câu hỏi làm rõ của bạn ở lượt trước"
             if target and target != (state.get("question_vi") or question).strip():
                 note += f". Câu hỏi pháp lý cần trả lời: {target}"
-            return f"{question}\n{note})"
+            note += ")"
+            if (
+                not web
+                and state.get("web_searched")
+                and state.get("event_request") == "search"
+            ):
+                note += f"\n{EVENT_UNVERIFIED_NOTE}"
+            return f"{question}\n{note}"
         if not web and state.get("web_searched"):
-            return f"{question}\n{ATTACHMENT_ONLY_NOTE}"
+            note = (
+                EVENT_UNVERIFIED_NOTE
+                if state.get("event_request") == "search"
+                else ATTACHMENT_ONLY_NOTE
+            )
+            return f"{question}\n{note}"
         if not (web and state.get("wants_web_search")):
             return question
         target = (state.get("retrieval_query_vi") or "").strip()
