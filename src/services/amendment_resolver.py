@@ -210,10 +210,15 @@ def _choose(base: _Base, candidates: list[dict], today: date) -> None:
         # The rewritten text first: the same law may also change words of it.
         same_day.sort(key=lambda u: WHOLE not in _scopes(u, article))
         base.units.extend(same_day)
+        rewritten = any(WHOLE in _scopes(u, article) for u in same_day)
         # Without a date it can't be told to be the one in force.
-        base.replaced = effective != date.min and any(
-            WHOLE in _scopes(u, article) for u in same_day
-        )
+        base.replaced = rewritten and effective != date.min
+        if rewritten and not base.replaced:
+            names = {_document_name(_metadata(u)) for u in same_day}
+            print(
+                f"[retrieve] {article} is rewritten by {', '.join(sorted(names))}, which "
+                "has no effective date: the original is kept"
+            )
 
 
 def resolve_amendments(
