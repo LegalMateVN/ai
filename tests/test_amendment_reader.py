@@ -130,6 +130,12 @@ def test_repealed_article_next_to_repealed_clauses():
     assert _read("141. Bãi bỏ Diéu 292.") == [(REPEAL, "Điều 292", [])]
 
 
+def test_repeal_ordered_by_an_item_that_first_amends_is_read_as_part():
+    # On purpose: "part" keeps the original article.
+    [(scope, article, _)] = _read("5. Sửa đổi, bổ sung và bãi bỏ Điều 88 như sau:\n“1. Nội dung")
+    assert (scope, article) == (PART, "Điều 88")
+
+
 def test_removed_words_do_not_repeal_the_article():
     assert _read("đ) Bỏ cụm từ “của Nhà nước” tại tên điều Điều 220 và Điều 221;") == [
         (PHRASE, "Điều 220", ["Tên điều"]),
