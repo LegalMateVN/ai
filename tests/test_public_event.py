@@ -296,6 +296,9 @@ def test_the_image_is_still_there_when_the_name_is_given(web_env, monkeypatch):
         "nạn nhân là Nguyễn Thị Ánh",
         "vụ em gái Nguyễn Thị Ánh",
         "vợ: nguyễn thị ánh",
+        "vụ Nguyễn Thị Ánh mất tích ở Nghệ An",
+        "chị Nguyễn Thị Ánh bị lừa hết tiền",
+        "Nguyễn Thị Ánh (12 tuổi)",
     ],
 )
 @pytest.mark.parametrize("attachments", [[], [IMAGE]])
@@ -316,7 +319,7 @@ def test_a_defendant_with_no_such_word_stays():
         [IMAGE],
         (("Đoàn Văn Sáng", "nguoi_dung_neu"),),
         public_event=True,
-        question="bị cáo Đoàn Văn Sáng",
+        question="bị cáo Đoàn Văn Sáng bị tuyên mấy năm, bị bắt khi nào",
     )
     assert result == "vụ án Đoàn Văn Sáng"
 

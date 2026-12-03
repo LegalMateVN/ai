@@ -77,6 +77,13 @@ _RELATION = re.compile(
     r"(?:\s+(?:gái|trai|là|tên))*\s*[:,]?\s*$",
     re.IGNORECASE,
 )
+# Right after a name, says the same ("Trương Thị Mây mất tích").
+_SUFFERED = re.compile(
+    r"^\s*[,(]?\s*(?:\d+\s+tuổi|mất\s+tích|tử\s+vong|thiệt\s+mạng|qua\s+đời|"
+    r"(?:đã\s+)?bị\s+(?:lừa|giết|sát\s+hại|hại|xâm\s+hại|hiếp|đánh|bạo\s+hành|"
+    r"bắt\s+cóc|cướp|hành\s+hung|đe\s+dọa|cưỡng|mua\s+bán))",
+    re.IGNORECASE,
+)
 # Words that start a legal term, not a place's or company's name.
 _LEGAL_START = frozenset(
     {
@@ -138,7 +145,7 @@ def _names_in(text: str) -> tuple[set[str], set[str]]:
 
 def _is_relation(name: str, *texts: str) -> bool:
     return any(
-        _RELATION.search(text[: match.start()])
+        _RELATION.search(text[: match.start()]) or _SUFFERED.search(text[match.end() :])
         for text in texts
         for match in re.finditer(
             rf"(?<!\w){re.escape(name)}(?!\w)", text, flags=re.IGNORECASE
