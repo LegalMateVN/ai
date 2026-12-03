@@ -30,6 +30,14 @@ class CitationFormatter:
         elif article:
             parts.append(article)
 
+        # "Khoản 22 Điều 1 (sửa Điều 134)" of an amending law: its own number
+        # says nothing to the reader.
+        amended = metadata.get("amends_articles")
+        if article and isinstance(amended, list) and amended:
+            shown = ", ".join(str(item) for item in amended[:3])
+            more = "…" if len(amended) > 3 else ""
+            parts[-1] += f" (sửa {shown}{more})"
+
         article_title = metadata.get("article_title")
         if article_title:
             parts.append(article_title)

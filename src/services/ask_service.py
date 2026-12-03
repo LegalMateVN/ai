@@ -27,6 +27,7 @@ from src.schemas.ask import (
     PracticeAreaOption,
 )
 from src.schemas.token_usage import TokenUsage
+from src.services.amendment_resolver import resolve_amendments
 from src.services.attachment_service import AttachmentService, ResolvedAttachment
 from src.services.chat_history import (
     CITATION_MARKER_RE,
@@ -1264,6 +1265,14 @@ class AskService:
                 (time.perf_counter() - conditions_started) * 1000,
             )
             hits = hits + extra_hits
+
+            amendments_started = time.perf_counter()
+            hits = self._with_amendments(hits)
+            self.metrics.record(
+                request_id,
+                "retrieve.amendments",
+                (time.perf_counter() - amendments_started) * 1000,
+            )
 
             expand_started = time.perf_counter()
             hits = self._expand_hits_to_full_articles(hits)
@@ -2592,6 +2601,32 @@ class AskService:
         )
         return extra, result["usage"]
 
+    def _with_amendments(
+        self, hits: list[tuple[dict, float]]
+    ) -> list[tuple[dict, float]]:
+        """`hits` with the amendments in force of the articles found, and
+        without the text they replaced (amendment_resolver.py). An extra:
+        a failure leaves the hits as they are."""
+        limit = self.settings.retrieval_amendments_max_units
+        if limit <= 0:
+            return hits
+        try:
+            resolved = resolve_amendments(
+                hits,
+                self.es_store,
+                max_units=limit,
+                max_reverse_articles=self.settings.retrieval_amendments_max_articles,
+            )
+        except Exception as exc:  # noqa: BLE001 — never fatal
+            print(f"[retrieve] amendments lookup failed, skipped: {exc}")
+            return hits
+        if resolved is not hits:
+            print(
+                "[retrieve] with amendments: "
+                f"{[_article_key(source)[1] for source, _ in resolved]}"
+            )
+        return resolved
+
     def _expand_hits_to_full_articles(
         self,
         hits: list[tuple[dict, float]],
@@ -2643,6 +2678,12 @@ class AskService:
             seen_parent_ids.add(parent_id)
             siblings = groups.get(parent_id) or [source]
             merged_source = self._merge_article_chunks(siblings, fallback=source)
+            notes = (source.get("metadata") or {}).get("amendment_notes")
+            if notes:
+                merged_source = {
+                    **merged_source,
+                    "metadata": {**merged_source["metadata"], "amendment_notes": notes},
+                }
             expanded.append((merged_source, score))
 
         return expanded
@@ -2700,8 +2741,12 @@ class AskService:
                 last_clause_heading = None
 
         merged_metadata = sorted_chunks[0].get("metadata", {}).copy()
-        merged_metadata["clause"] = None
-        merged_metadata["point"] = None
+        # An item of an amending law is one clause (or point) of it, and
+        # the number is what names it ("Khoản 22 Điều 1"). An article's
+        # chunks are its different clauses.
+        if not merged_metadata.get("amends_articles"):
+            merged_metadata["clause"] = None
+            merged_metadata["point"] = None
         merged_metadata["chunk_level"] = "article_full"
 
         return {

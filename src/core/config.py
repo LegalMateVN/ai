@@ -280,6 +280,14 @@ class Settings(BaseSettings):
     conditions_query_thinking_budget: int = 0
     conditions_query_timeout_seconds: float = 4.0
 
+    # Items of amending laws added next to the articles they change, at
+    # most (amendment_resolver.py), not counting those the search found
+    # itself. 0 = off.
+    retrieval_amendments_max_units: int = 8
+    # The other way round: original articles fetched for the amending
+    # items the search found, at most.
+    retrieval_amendments_max_articles: int = 3
+
     # Disabled by default (opt-in) — turn on with RERANK_ENABLED=true once
     # COHERE_API_KEY is set and quality/latency testing is done.
     rerank_enabled: bool = False
