@@ -372,6 +372,19 @@ retrieve -> fallback -> END   (no chunks found)
    (the admin portal's how-to, which the shared guide doesn't have)
    variants.
 
+**A file or image attached.** The file and the document store come first. Only
+when the question needs a legal basis to conclude ("có hợp lệ không") and no
+document applies does the turn go to the web (`system.md` step 1), and the
+answer then uses both: facts from the file, law from the web
+(`system_web.md`). When the web has nothing it is answered from the documents
+found and the file. Only the file's *topic* goes into the search query:
+`guard.md` says so and `private_details.py` takes out amounts, dates, phone and
+account numbers, e-mails and, for a text file, the names it spells out (an
+image has no text to compare names with). A file from an earlier turn
+is sent again and treated the same; one only the conversation's summary still
+tells has its names and numbers taken out too, unless the user types them in
+the current question.
+
 ### Conversation memory
 
 Each prompt that reads the conversation (`generate`, `generate_web`,

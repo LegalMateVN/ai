@@ -110,6 +110,8 @@ def _service(monkeypatch, web_results, generated):
 
     def _fake_stream(*args, web=False, **kwargs):
         calls.append({"web": web, "reference_text": args[2]})
+        if len(args) > 7 and args[7]:
+            calls[-1]["attachments"] = args[7]
         return iter(generated.pop(0))
 
     monkeypatch.setattr(service, "_maybe_start_speculative_embed", lambda *a: None)
@@ -289,3 +291,306 @@ def test_asking_to_search_the_web_routes_the_graph_to_web_search(web_env, monkey
     assert service._route_intent(state) == "tim_tren_web"
     state["wants_web_search"] = False
     assert service._route_intent(state) == "hop_le"
+
+
+# --- A file attached -------------------------------------------------------
+
+
+CONTRACT = """HỢP ĐỒNG THUÊ NHÀ Ở
+Bên A (cho thuê): Nguyễn Văn An. Bên B (thuê): Trần Thị Bình.
+Căn nhà số 12 đường Hoa Mai, Quận 3. Điện thoại 0912 345 678.
+Giá thuê 9.500.000 đồng/tháng. Ngày 01/03/2026."""
+
+
+def _with_attachment(monkeypatch, service, text=CONTRACT, mime="text/plain"):
+    from src.services.attachment_service import ResolvedAttachment
+
+    contract = ResolvedAttachment("hop-dong.txt", mime, None, text)
+    monkeypatch.setattr(service.attachment_service, "resolve", lambda attachments: [contract])
+    return contract
+
+
+def _documents(monkeypatch, service, citations=(), text=""):
+    monkeypatch.setattr(
+        service,
+        "_retrieve_node",
+        lambda state: {"citations": list(citations), "reference_text": text},
+    )
+
+
+def test_attachment_with_no_documents_is_answered_from_the_web_and_the_file(
+    web_env, monkeypatch
+):
+    service, calls = _service(
+        monkeypatch,
+        WEB,
+        [
+            [NO_CONTEXT_MARKER, " Không có tài liệu."],
+            ["Hợp đồng ghi 24 tháng, theo quy định.[[1]]"],
+        ],
+    )
+    _with_attachment(monkeypatch, service)
+    _documents(monkeypatch, service)
+
+    events = list(service.ask_stream("hợp đồng này có hợp lệ không", []))
+
+    assert [c["web"] for c in calls] == [False, True]
+    # The file goes to the web answer too.
+    assert calls[1]["attachments"]
+    assert events[-1]["status"] == AskStatus.ANSWERED.value
+
+
+def test_attachment_is_answered_when_neither_documents_nor_web_apply(
+    web_env, monkeypatch
+):
+    service, calls = _service(
+        monkeypatch,
+        [],
+        [
+            [NO_CONTEXT_MARKER, " Không có tài liệu."],
+            ["Hợp đồng ghi giá thuê cố định 12 tháng."],
+        ],
+    )
+    _with_attachment(monkeypatch, service)
+    _documents(monkeypatch, service)
+
+    events = list(service.ask_stream("hợp đồng này có hợp lệ không", []))
+
+    assert [c["web"] for c in calls] == [False, False]
+    chunks = "".join(e["text"] for e in events if e["type"] == "chunk")
+    assert chunks == "Hợp đồng ghi giá thuê cố định 12 tháng."
+    assert events[-1]["status"] == AskStatus.ANSWERED.value
+
+
+def test_documents_found_are_kept_when_the_web_has_nothing(web_env, monkeypatch):
+    citation = Citation(
+        index=1, text="Luật Nhà ở 2023 - Điều 163", content="x", document_title="Luật Nhà ở", score=0.5
+    )
+    service, calls = _service(
+        monkeypatch,
+        [],
+        [[NO_CONTEXT_MARKER, " Không có."], ["Theo Điều 163.[[1]]"]],
+    )
+    _with_attachment(monkeypatch, service)
+    _documents(monkeypatch, service, [citation], "--- TÀI LIỆU 1")
+
+    events = list(service.ask_stream("hợp đồng này có hợp lệ không", []))
+
+    assert calls[1]["reference_text"] == "--- TÀI LIỆU 1"
+    sent = next(e for e in events if e["type"] == "citations")["citations"]
+    assert [c["text"] for c in sent] == ["Luật Nhà ở 2023 - Điều 163"]
+
+
+def test_unrelated_attachment_still_ends_after_one_more_try(web_env, monkeypatch):
+    service, calls = _service(
+        monkeypatch,
+        [],
+        [
+            [NO_CONTEXT_MARKER, " Không có tài liệu."],
+            [NO_CONTEXT_MARKER, " Tôi không tìm thấy thông tin."],
+        ],
+    )
+    _with_attachment(monkeypatch, service)
+    _documents(monkeypatch, service)
+
+    events = list(service.ask_stream("nuôi chim yến", []))
+
+    assert len(calls) == 2
+    chunks = "".join(e["text"] for e in events if e["type"] == "chunk")
+    assert NO_CONTEXT_MARKER not in chunks
+    assert events[-1]["status"] == AskStatus.NO_CONTEXT.value
+
+
+def test_without_an_attachment_nothing_changes(web_env, monkeypatch):
+    service, calls = _service(monkeypatch, [], [])
+    _documents(monkeypatch, service)
+
+    events = list(service.ask_stream("nuôi chim yến", []))
+
+    assert calls == []
+    assert events[-1]["status"] == AskStatus.NO_CONTEXT.value
+
+
+def test_web_query_carries_no_private_details(web_env, monkeypatch):
+    service, _ = _service(monkeypatch, WEB, [["x"], ["y"]])
+    contract = _with_attachment(monkeypatch, service)
+    seen = []
+    monkeypatch.setattr(service.web_search, "search", lambda q: seen.append(q) or WEB)
+
+    service._web_search_node(
+        {
+            "question": "q",
+            "web_query_vi": "hợp đồng thuê nhà của Nguyễn Văn An ở Hoa Mai giá 9.500.000 đồng "
+            "ngày 01/03/2026 sđt 0912 345 678 email an@x.vn có hợp lệ không theo Luật Nhà ở 2023",
+            "retrieval_query": "hợp đồng này có hợp lệ không",
+            "attachments": [contract],
+        }
+    )
+
+    assert "Luật Nhà ở 2023" in seen[0] and "hợp lệ" in seen[0]
+    for secret in ("Nguyễn", "Hoa Mai", "9.500.000", "01/03", "0912", "an@x.vn"):
+        assert secret not in seen[0]
+
+
+def test_web_query_without_attachments_is_left_alone(web_env, monkeypatch):
+    service, _ = _service(monkeypatch, WEB, [["x"]])
+    seen = []
+    monkeypatch.setattr(service.web_search, "search", lambda q: seen.append(q) or WEB)
+    query = "vượt quá 9.500.000 đồng ngày 01/03/2026"
+
+    service._web_search_node({"question": "q", "web_query_vi": query})
+
+    assert seen == [query]
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["khoản 2 Điều 134 Bộ luật Hình sự 2015", "Nghị định 100/2019/NĐ-CP nồng độ cồn", "Luật số 12/2017/QH14"],
+)
+def test_laws_and_articles_survive_the_scrub(query):
+    from src.services.private_details import scrub_private_details
+
+    assert scrub_private_details(query, []) == query
+
+
+def _scrub(query, text):
+    from src.services.attachment_service import ResolvedAttachment
+    from src.services.private_details import scrub_private_details
+
+    return scrub_private_details(
+        query, [ResolvedAttachment("a.txt", "text/plain", None, text)]
+    )
+
+
+@pytest.mark.parametrize(
+    "file_text",
+    [
+        "BÊN A: NGUYỄN VĂN AN, sinh năm 1980",
+        "ÔNG NGUYỄN VĂN AN - BÊN CHO THUÊ",
+        "Bên A (cho thuê): Nguyễn Văn An. Bên B",
+        "Người thuê Nguyễn Văn An Bên B",
+    ],
+)
+def test_a_persons_name_goes_however_the_file_writes_it(file_text):
+    query = "hợp đồng thuê nhà của Nguyễn Văn An có hợp lệ không"
+    assert _scrub(query, file_text) == "hợp đồng thuê nhà của có hợp lệ không"
+    assert "NGUYỄN" not in _scrub(query.replace("Nguyễn Văn An", "NGUYỄN VĂN AN"), file_text)
+
+
+def test_a_name_ending_in_a_letter():
+    assert "Nguyễn" not in _scrub("hợp đồng của Nguyễn Văn A có hợp lệ", "Bên A: Nguyễn Văn A")
+
+
+@pytest.mark.parametrize(
+    ("query", "file_text"),
+    [
+        # Headings and legal words of the file don't take the topic out.
+        ("điều kiện mua bán căn hộ chung cư", "HỢP ĐỒNG MUA BÁN CĂN HỘ CHUNG CƯ\nCăn Hộ Chung Cư"),
+        ("hồ sơ vay vốn ngân hàng", "HỒ SƠ VAY VỐN\nHồ Sơ Vay Vốn"),
+        ("quy định về vũ khí", "VŨ KHÍ\nVũ Khí Quân Dụng"),
+        ("thủ tục hợp đồng lao động", "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\nHỢP ĐỒNG LAO ĐỘNG"),
+        ("lưu trữ lý do cao tầng", "LƯU TRỮ LÝ DO CAO TẦNG"),
+        ("bộ luật lao động điều 35", "Bộ Luật Lao Động Điều 35"),
+    ],
+)
+def test_the_topic_is_not_taken_out(query, file_text):
+    assert _scrub(query, file_text) == query
+
+
+def test_a_street_or_company_goes_as_the_file_writes_it():
+    text = "Căn nhà đường Hoa Mai, Công ty Ánh Dương Xanh"
+    assert _scrub("thuê nhà đường Hoa Mai của Ánh Dương Xanh", text) == "thuê nhà đường của"
+
+
+@pytest.mark.parametrize("address", ["số 12 ngõ 34", "số nhà 12A", "hẻm 5/6", "căn hộ 1203", "tổ 3"])
+def test_house_numbers_go(address):
+    assert _scrub(f"tranh chấp {address} phường này", "x") == "tranh chấp phường này"
+
+
+def test_a_name_the_user_typed_is_not_looked_for():
+    # A limit: only the file's names are known.
+    assert "Nguyễn Văn An" in _scrub("Nguyễn Văn An có phải bồi thường không", "không có tên")
+
+
+def test_taking_out_is_logged_without_what_was_taken(capsys):
+    _scrub("thuê nhà của Nguyễn Văn An", "Nguyễn Văn An")
+    out = capsys.readouterr().out
+    assert "private details" in out and "Nguyễn" not in out
+
+
+def test_a_company_written_in_capitals_goes():
+    text = "BÊN A: CÔNG TY TNHH SAO MAI. BÊN B"
+    assert _scrub("công ty Sao Mai sa thải trái luật", text) == "công ty sa thải trái luật"
+    assert _scrub("công ty cổ phần thành lập thế nào", text) == "công ty cổ phần thành lập thế nào"
+
+
+def test_a_place_named_like_a_person_goes_too():
+    # Known: a place that starts with a surname reads like a person.
+    assert _scrub("thuê nhà ở Hồ Chí Minh có cần công chứng", "Quận 3, TP Hồ Chí Minh") == (
+        "thuê nhà ở có cần công chứng"
+    )
+
+
+def test_a_file_from_an_earlier_turn_is_still_looked_for(web_env, monkeypatch):
+    from src.schemas.ask import AttachmentInput, ChatRole, ChatTurn
+
+    service, _ = _service(monkeypatch, WEB, [["*Từ web.*\n\nTheo luật.[[1]]"]])
+    _classify_as(
+        monkeypatch,
+        service,
+        wants_web_search=True,
+        web_query_vi="hợp đồng của Nguyễn Văn An giá 9.500.000 đồng có hợp lệ không",
+    )
+    seen = []
+    monkeypatch.setattr(service.web_search, "search", lambda q: seen.append(q) or WEB)
+    history = [
+        ChatTurn(
+            role=ChatRole.USER,
+            content="tóm tắt hợp đồng",
+            attachments=[
+                AttachmentInput(
+                    objectKey="k", fileName="a.txt", mimeType="text/plain",
+                    extractedText=CONTRACT,
+                )
+            ],
+        ),
+        ChatTurn(role=ChatRole.ASSISTANT, content="Bên A là Nguyễn Văn An."),
+    ]
+
+    # Nothing attached this turn.
+    list(service.ask_stream("tìm trên web giúp tôi", history))
+
+    assert len(seen) == 1 and "hợp lệ" in seen[0]
+    assert "Nguyễn" not in seen[0] and "9.500.000" not in seen[0]
+
+
+SUMMARY = (
+    "Người dùng gửi hợp đồng giữa Nguyễn Văn An và Trần Thị Bình, căn nhà số 12 "
+    "ngõ 34, điện thoại 0912 345 678, email an@x.vn."
+)
+
+
+def test_a_file_only_the_summary_remembers_is_looked_for_too(web_env, monkeypatch):
+    service, _ = _service(monkeypatch, WEB, [["x"]])
+    seen = []
+    monkeypatch.setattr(service.web_search, "search", lambda q: seen.append(q) or WEB)
+
+    service._web_search_node(
+        {
+            "question": "có hợp lệ không",
+            "web_query_vi": "hợp đồng của nguyễn văn an số 12 ngõ 34 sđt 0912 345 678 "
+            "an@x.vn tiền cọc 15 triệu có hợp lệ không",
+            "history_summary": SUMMARY,
+        }
+    )
+
+    for secret in ("nguyễn", "số 12", "ngõ 34", "0912", "an@x.vn"):
+        assert secret not in seen[0]
+    assert "15 triệu" in seen[0] and "hợp lệ" in seen[0]
+
+
+def test_what_the_user_types_now_is_kept_with_a_summary():
+    from src.services.private_details import scrub_summary_details
+
+    query = "trộm 15.000.000 đồng của Nguyễn Văn An"
+    assert scrub_summary_details(query, SUMMARY, f"Tôi {query} thì sao") == query
