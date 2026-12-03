@@ -522,3 +522,10 @@ def test_a_company_written_in_capitals_goes():
     text = "BÊN A: CÔNG TY TNHH SAO MAI. BÊN B"
     assert _scrub("công ty Sao Mai sa thải trái luật", text) == "công ty sa thải trái luật"
     assert _scrub("công ty cổ phần thành lập thế nào", text) == "công ty cổ phần thành lập thế nào"
+
+
+def test_a_place_named_like_a_person_goes_too():
+    # Known: a place that starts with a surname reads like a person.
+    assert _scrub("thuê nhà ở Hồ Chí Minh có cần công chứng", "Quận 3, TP Hồ Chí Minh") == (
+        "thuê nhà ở có cần công chứng"
+    )
