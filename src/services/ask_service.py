@@ -362,6 +362,8 @@ class RAGState(TypedDict, total=False):
     # answer links to — see StaffAssistantService.
     persona: str
     data_token: str | None
+    # AskRequest.asker_name — see asker_context.asker_block.
+    asker_name: str | None
     links: list[AskLink]
     retrieval_query: str
     # True once _web_search_node ran for this turn — the citations and
@@ -466,6 +468,7 @@ class AskService:
         persona: Persona = Persona.CLIENT,
         data_token: str | None = None,
         thinking_level: str | None = UNSET_THINKING_LEVEL,
+        asker_name: str | None = None,
     ) -> AskResponse:
         thinking_level, max_output_tokens = self._answer_limits(
             thinking_level, max_output_tokens
@@ -494,6 +497,7 @@ class AskService:
             "practice_areas": practice_areas or [],
             "persona": persona.value,
             "data_token": data_token,
+            "asker_name": asker_name,
             "thinking_level": thinking_level,
             # Resolve ONCE here (download bytes from Minio + parse), not as
             # a separate node in the graph — it only ever runs once per
@@ -533,6 +537,7 @@ class AskService:
         persona: Persona = Persona.CLIENT,
         data_token: str | None = None,
         thinking_level: str | None = UNSET_THINKING_LEVEL,
+        asker_name: str | None = None,
     ) -> Iterator[dict]:
         """Streaming variant of ask() — see _ask_stream_events for the
         events. Adds this turn's request_id to the "done" event, whichever
@@ -553,6 +558,7 @@ class AskService:
             persona,
             data_token,
             thinking_level,
+            asker_name,
         ):
             if event.get("type") == "done":
                 event = {**event, "request_id": request_id}
@@ -572,6 +578,7 @@ class AskService:
         persona: Persona = Persona.CLIENT,
         data_token: str | None = None,
         thinking_level: str | None = UNSET_THINKING_LEVEL,
+        asker_name: str | None = None,
     ) -> Iterator[dict]:
         """Streaming variant of ask(): reuses the exact same graph node
         methods (instead of going through StateGraph.invoke, which blocks
@@ -620,6 +627,7 @@ class AskService:
             "practice_areas": practice_areas or [],
             "persona": persona.value,
             "data_token": data_token,
+            "asker_name": asker_name,
             "thinking_level": thinking_level,
         }
 
@@ -1495,6 +1503,7 @@ class AskService:
             fallback_text,
             self._practice_area_name(state),
             persona=state.get("persona") or Persona.CLIENT.value,
+            asker_name=state.get("asker_name"),
         )
 
     def _composed_reply(
@@ -1693,6 +1702,7 @@ class AskService:
                 state.get("language") or "Vietnamese",
                 state.get("max_output_tokens", 2048),
                 persona=state.get("persona") or Persona.CLIENT.value,
+                asker_name=state.get("asker_name"),
             )
             return {
                 "answer": result.answer,

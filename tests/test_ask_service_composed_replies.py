@@ -43,11 +43,13 @@ def _service(monkeypatch, intent: AskIntent, *, is_greeting=False, language="Vie
         fallback_text,
         practice_area_name=None,
         persona="client",
+        asker_name=None,
     ):
         calls.append(
             {
                 "kind": kind,
                 "persona": persona,
+                "asker_name": asker_name,
                 "history_text": history_text,
                 "language": language,
                 "repeat_count": repeat_count,
@@ -207,3 +209,13 @@ def test_done_event_and_response_carry_the_request_id(dummy_settings_env, monkey
 
     response = service.ask("hôm nay trời thế nào", [])
     assert response.request_id and response.request_id != done["request_id"]
+
+
+def test_the_asker_name_reaches_the_composed_reply(dummy_settings_env, monkeypatch):
+    service, calls = _service(monkeypatch, AskIntent.OUT_OF_SCOPE, is_greeting=True)
+
+    list(service.ask_stream("tôi tên gì", [], asker_name="Nguyễn Đức Hùng"))
+
+    assert calls[-1]["kind"] == "greeting"
+    assert calls[-1]["asker_name"] == "Nguyễn Đức Hùng"
+    assert calls[-1]["persona"] == "client"

@@ -256,6 +256,10 @@ class AskRequest(BaseModel):
     # See Persona. "client" (the default) is also what an older caller that
     # doesn't send it gets.
     persona: Persona = Persona.CLIENT
+    # The asker's display name, from the signed-in account (never from the
+    # question) — the AI calls them by it and answers "what's my name" with
+    # it. None = an older caller that doesn't send it.
+    asker_name: str | None = None
     # Signed by the backend for this account and this question, good for 5
     # minutes and only on its /assistant-data routes — how
     # StaffAssistantService reads the asker's data. Never the user's login
