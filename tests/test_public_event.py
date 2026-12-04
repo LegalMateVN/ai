@@ -243,6 +243,32 @@ def test_any_turn_saying_whose_the_name_is_keeps_it_off(earlier, said):
 
 
 @pytest.mark.parametrize(
+    "said,kept",
+    [
+        ("Lê Thị Hoa sinh năm 2015", False),
+        ("Le Thi Hoa sinh nam 2015", False),
+        ("Lê Thị Hoa, SN 2012", False),
+        ("Lê Thị Hoa sinh ngày 3/5/2010", False),
+        ("Lê Thị Hoa năm sinh 2011", False),
+        ("Le Thi Hoa, born in 2014", False),
+        ("Lê Thị Hoa 15t", False),
+        ("Lê Thị Hoa 15 t", False),
+        ("Lê Thị Hoa sinh năm 1980", True),
+        ("vụ Lê Thị Hoa năm 2015", True),
+    ],
+)
+def test_a_birth_year_under_18_keeps_the_name_off(said, kept):
+    result = scrub_private_details(
+        "vụ án Lê Thị Hoa",
+        [IMAGE],
+        (("Lê Thị Hoa", "nguoi_dung_neu"),),
+        public_event=True,
+        question=said,
+    )
+    assert ("Lê Thị Hoa" in result) is kept
+
+
+@pytest.mark.parametrize(
     "earlier,said",
     [
         ("Cho tôi biết thông tin về vụ án trong ảnh này", "Lê Thị Hoa"),

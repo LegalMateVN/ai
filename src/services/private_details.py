@@ -25,6 +25,7 @@ it; a name the user types in the question is not a text
 file's and is not looked for, unless the guard gave it a role.
 """
 
+from datetime import date
 import re
 import unicodedata
 
@@ -160,8 +161,6 @@ _PRIVATE_PERSON = re.compile(
     r"học\s+sinh|trẻ\s+em|thiếu\s+niên|lớp\s+\d|(?:\d|1[0-7])\s+tuổi)(?!\w)",
     re.IGNORECASE,
 )
-# Between the user's turns in `typed`.
-TURN_BREAK = "\x1e"
 
 
 # The same, typed without diacritics ("con gai toi"): only read so when the
@@ -191,8 +190,25 @@ _PRIVATE_EN = re.compile(
     r"(?:\d|1[0-7])[\s-]+years?[\s-]+old)\b",
     re.IGNORECASE,
 )
+# A birth year or a short age ("sinh năm 2015", "SN 2012", "born in 2010",
+# "15t"), read on bare_text.
+_BIRTH_YEAR = re.compile(
+    r"\b(?:(?:nam|ngay|thang)\s+sinh|sinh|sn|born|birth|dob)"
+    r"(?:\s+(?:nam|ngay|thang|in|on|year|of))*(?:\s+\d{1,2}){0,2}\s+((?:19|20)\d\d)\b"
+)
+_SHORT_AGE = re.compile(r"\b(\d{1,2})\s?t\b")
 # Between the user's turns in `typed`.
 TURN_BREAK = "\x1e"
+
+
+def _is_minor(text: str) -> bool:
+    """A birth year or an age in `text` says someone under 18 (counted wide:
+    up to 18 years back)."""
+    bare = bare_text(text)
+    this_year = date.today().year
+    return any(
+        this_year - int(year) <= 18 for year in _BIRTH_YEAR.findall(bare)
+    ) or any(int(age) < 18 for age in _SHORT_AGE.findall(bare))
 
 
 def _is_private_person(name: str, typed: str) -> bool:
@@ -203,6 +219,8 @@ def _is_private_person(name: str, typed: str) -> bool:
     wrongly so only costs a search."""
     for turn in typed.split(TURN_BREAK):
         rest = _without_name(turn, name)
+        if _is_minor(rest):
+            return True
         if _PRIVATE_EN.search(_REQUEST_EN.sub(" ", rest)):
             return True
         if _OWN.search(_REQUEST.sub(" ", rest)) or _PRIVATE_PERSON.search(rest):
