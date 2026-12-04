@@ -273,8 +273,13 @@ biết đang tìm gì: với câu HỎI NỐI TIẾP (mục 1 của "retrieval_q
 ghép chủ đề/hành vi từ [LỊCH SỬ HỘI THOẠI] vào, không được để chung chung (vd
 lượt trước hỏi về giết người nước ngoài, câu hiện tại "cho tôi mức phạt trước
 đi" → "khung hình phạt tội giết người Điều 123 Bộ luật Hình sự", KHÔNG phải
-"mức xử phạt hành vi vi phạm pháp luật"). Để chuỗi rỗng khi label không phải
-LEGAL.
+"mức xử phạt hành vi vi phạm pháp luật"). Khi câu hỏi về NỘI DUNG của file/ảnh
+đính kèm: nêu CHỦ ĐỀ PHÁP LÝ của file/ảnh và điều cần biết (vd hợp đồng thuê
+nhà, hỏi có hợp lệ không → "điều kiện có hiệu lực của hợp đồng thuê nhà ở giữa
+cá nhân, có cần công chứng không"). TUYỆT ĐỐI KHÔNG chép thông tin riêng trong
+file/ảnh vào câu này: tên người, tên công ty, địa chỉ, số điện thoại, email,
+số giấy tờ, số tài khoản, số tiền, ngày tháng, biển số, số tham chiếu. Để
+chuỗi rỗng khi label không phải LEGAL.
 
 Xác định thêm "practice_area": khi label=LEGAL hoặc LAWYER, chọn ĐÚNG MỘT mã (slug) trong
 danh sách [LĨNH VỰC HÀNH NGHỀ] dưới đây mà vấn đề của người dùng thuộc về

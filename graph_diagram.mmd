@@ -36,6 +36,7 @@ graph TD;
 	retrieve -. &nbsp;co_du_lieu&nbsp; .-> generate;
 	retrieve -. &nbsp;khong_co_du_lieu&nbsp; .-> web_search;
 	web_search -. &nbsp;khong_co_ket_qua&nbsp; .-> fallback;
+	web_search -. &nbsp;chi_co_tep&nbsp; .-> generate;
 	web_search -. &nbsp;co_ket_qua&nbsp; .-> generate_web;
 	fallback --> __end__;
 	generate_web --> __end__;

@@ -60,6 +60,7 @@ from src.services.platform_guide_service import PlatformGuideService
 from src.services.staff_assistant_service import StaffAssistantService
 from src.services.staff_data_client import StaffDataClient
 from src.services.node_metrics_service import NodeMetricsRecorder
+from src.services.private_details import scrub_private_details, scrub_summary_details
 from src.services.reranker_service import RerankerService
 from src.services.document_validity import (
     VALIDITY_METADATA_KEYS,
@@ -169,6 +170,16 @@ CONTEXT_DEPENDENT_WORDS = [
 _CLARIFY_DECISIONS = ThreadPoolExecutor(
     max_workers=16, thread_name_prefix="clarify-decision"
 )
+# Added to the question when an attachment is asked about and the web had
+# nothing either (see _route_web_search): answered from the documents and the
+# file, as when nothing else is searched.
+ATTACHMENT_ONLY_NOTE = (
+    "(Hệ thống đã tìm cả trên web nhưng không có quy định áp dụng được. Hãy trả "
+    "lời phần dựa được vào tài liệu và file/ảnh đính kèm, và nói ngắn gọn phần "
+    "nào chưa có căn cứ pháp luật, nên hỏi luật sư. Chỉ dùng mã không có dữ liệu "
+    "khi file/ảnh đính kèm cũng hoàn toàn không liên quan tới câu hỏi.)"
+)
+
 # Translating thought-summary headings for the stream's status line (see
 # ThoughtStatuses): off the answer's path, so a slow translation never
 # holds back the answer's text.
@@ -370,6 +381,9 @@ class RAGState(TypedDict, total=False):
     # reference_text then hold web results, and a NO_CONTEXT answer from
     # generate_web ends the turn instead of searching again.
     web_searched: bool
+    # The web search found something (attachments keep their citations
+    # when it did not).
+    web_found: bool
     reference_text: str
     citations: list[Citation]
     answer: str
@@ -876,7 +890,7 @@ class AskService:
                     checked_marker = True
                     if display_buffer.startswith(NO_CONTEXT_MARKER):
                         is_no_context = True
-                        if not web:
+                        if not web and not state.get("web_searched"):
                             # The documents found don't answer the
                             # question — nothing has been shown yet, so
                             # stop here and answer from the web instead,
@@ -1015,8 +1029,12 @@ class AskService:
         if self.web_search.enabled:
             yield {"type": "status", "text": status_text("web", state.get("language"))}
         state.update(self._web_search_node(state))
-        if self._route_web_search(state) == "co_ket_qua":
+        route = self._route_web_search(state)
+        if route == "co_ket_qua":
             yield from self._stream_generate(state, web=True)
+            return
+        if route == "chi_co_tep":
+            yield from self._stream_generate(state)
             return
         yield from self._stream_composed_reply(
             state, "khong_co_du_lieu", "no_context", FALLBACK_ANSWER
@@ -1114,7 +1132,11 @@ class AskService:
         workflow.add_conditional_edges(
             "web_search",
             self._route_web_search,
-            {"co_ket_qua": "generate_web", "khong_co_ket_qua": "fallback"},
+            {
+                "co_ket_qua": "generate_web",
+                "chi_co_tep": "generate",
+                "khong_co_ket_qua": "fallback",
+            },
         )
         workflow.add_edge("generate_web", END)
         workflow.add_edge("reformat", END)
@@ -1567,15 +1589,45 @@ class AskService:
                 )
                 if q
             ]
+            if state.get("attachments"):
+                # Their content is the user's own, and only its topic may
+                # leave: guard.md tells the model so, this makes sure.
+                queries = [
+                    scrubbed
+                    for q in queries
+                    if (scrubbed := scrub_private_details(q, state["attachments"]))
+                ]
+            if state.get("history_summary"):
+                # A file too far back to be sent again may still be told in
+                # the summary (nearer ones are in "attachments").
+                queries = [
+                    scrubbed
+                    for q in queries
+                    if (
+                        scrubbed := scrub_summary_details(
+                            q, state["history_summary"], state.get("question", "")
+                        )
+                    )
+                ]
             results = []
             for query in queries:
                 self._log_node("web_search", query[:80])
                 results = self.web_search.search(query)
                 if results:
                     break
+            if not results and state.get("attachments"):
+                # Keep the documents found: the file is answered with them.
+                # (Asked to search the web straight away, there are none.)
+                return {
+                    "web_searched": True,
+                    "web_found": False,
+                    "reference_text": state.get("reference_text") or "",
+                    "citations": state.get("citations") or [],
+                }
             reference_text, citations = self._build_web_reference(results)
             return {
                 "web_searched": True,
+                "web_found": bool(results),
                 "reference_text": reference_text,
                 "citations": citations,
             }
@@ -1594,6 +1646,8 @@ class AskService:
             if target and target != (state.get("question_vi") or question).strip():
                 note += f". Câu hỏi pháp lý cần trả lời: {target}"
             return f"{question}\n{note})"
+        if not web and state.get("web_searched"):
+            return f"{question}\n{ATTACHMENT_ONLY_NOTE}"
         if not (web and state.get("wants_web_search")):
             return question
         target = (state.get("retrieval_query_vi") or "").strip()
@@ -1842,7 +1896,11 @@ class AskService:
         return "xong"
 
     def _route_web_search(self, state: RAGState) -> str:
-        return "co_ket_qua" if state.get("citations") else "khong_co_ket_qua"
+        # web_found, not citations: an attachment keeps the documents found
+        # when the web has nothing.
+        if state.get("web_found"):
+            return "co_ket_qua"
+        return "chi_co_tep" if state.get("attachments") else "khong_co_ket_qua"
 
     def _route_retrieval(self, state: RAGState) -> str:
         # A file/image attachment is also enough to go to generate even if

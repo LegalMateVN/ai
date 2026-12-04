@@ -58,6 +58,10 @@ _AMENDING_TITLE = re.compile(
     r".*\b(?:luat|nghi dinh|nghi quyet|phap lenh|thong tu|cum tu|mot so tu)\b"
 )
 _AS_FOLLOWS = re.compile(r"nhu\s+sau\W*\w?\W*$")
+# "Phụ lục II" alone on its line, after the last article, and its title in
+# capitals: a table of the law, not a clause of its last article. "Phụ lục II
+# Công ước…" and "Phụ lục IV và trình Quốc hội…" are text.
+_ANNEX = re.compile(r"^phu\s+luc(?:\s+(?:[ivxlc]{1,5}|\d{1,2}))?[.:]?$")
 _QUOTED_CLAUSE = re.compile(
     r"^[^\w]{0,3}(?:\d{1,2}[.,]\s+\S|[a-zđ]\)\s+(?:Sửa|Bổ|Bố|Bỗ|Thay|Bãi))"
 )
@@ -166,9 +170,18 @@ class LegalChunker:
         texts = [line for line, _ in tagged_lines]
         articles = self._find_articles(texts)
         divisions = self._find_divisions(texts, articles)
+        annexes = self._find_annexes(texts, articles)
+        annex_records: list[tuple[str, list[tuple[str, int | None]]]] = []
         preamble: list[tuple[str, int | None]] = []
 
         for index, (line, page_number) in enumerate(tagged_lines):
+            if index in annexes:
+                flush_current_article()
+                annex_records.append((line, []))
+            if annex_records:
+                annex_records[-1][1].append((line, page_number))
+                continue
+
             division = divisions.get(index)
             if division:
                 flush_current_article()
@@ -249,6 +262,22 @@ class LegalChunker:
                     self._split_article_into_child_chunks(parent_metadata, parent_lines)
                 )
 
+        for label, lines in annex_records:
+            child_chunks.extend(
+                self._annex_chunks(
+                    label,
+                    lines,
+                    {
+                        "document_id": document_id,
+                        "object_key": object_key,
+                        "document_title": document_title,
+                        "section": label,
+                        "chunk_level": "unlabelled",
+                        "source_file": source_file,
+                    },
+                )
+            )
+
         chunks = [piece for chunk in child_chunks for piece in self._cap_length(chunk)]
         self._warn_if_text_was_lost(source_file, texts, chunks)
         return chunks
@@ -300,7 +329,68 @@ class LegalChunker:
                 amending=amending,
             )
 
+        articles.update(self._unnumbered_articles(texts, articles))
         return articles
+
+    def _unnumbered_articles(
+        self, texts: list[str], articles: dict[int, _Article]
+    ) -> dict[int, _Article]:
+        """Article headings whose number OCR turned into letters ("Điều al."
+        between Điều 40 and Điều 42). Only where exactly one number is
+        missing and exactly one such line, followed by a clause, is there."""
+        found: dict[int, _Article] = {}
+        ordered = sorted(articles)
+        for start, end in zip(ordered, ordered[1:]):
+            before, after = articles[start], articles[end]
+            if before.amending or not (before.label.isdigit() and after.label.isdigit()):
+                continue
+            if int(after.label) != int(before.label) + 2:
+                continue
+            headings = [
+                (index, title)
+                for index in range(start + 1, end)
+                if (title := self.detector.unnumbered_article_title(texts[index]))
+                and any(re.match(r"1[.,]\s", t) for t in texts[index + 1 : index + 4])
+            ]
+            if len(headings) == 1:
+                index, title = headings[0]
+                found[index] = _Article(str(int(before.label) + 1), title, amending=False)
+            else:
+                print(
+                    f"[chunker] Điều {int(before.label) + 1} is missing between "
+                    f"Điều {before.label} and Điều {after.label}"
+                )
+        return found
+
+    @staticmethod
+    def _find_annexes(texts: list[str], articles: dict[int, _Article]) -> set[int]:
+        """Lines that start an annex: after the last article, see _ANNEX."""
+        if not articles:
+            return set()
+        found: set[int] = set()
+        for index in range(max(articles) + 1, len(texts) - 1):
+            if not texts[index][:1].isupper() or not _ANNEX.match(fold(texts[index])):
+                continue
+            letters = [c for c in texts[index + 1] if c.isalpha()]
+            if len(letters) >= 8 and sum(c.isupper() for c in letters) >= 0.7 * len(letters):
+                found.add(index)
+        return found
+
+    def _annex_chunks(
+        self, label: str, lines: list[tuple[str, int | None]], metadata: dict
+    ) -> list[LegalChunk]:
+        """An annex, in blocks that each start with its label and title. It
+        has no parent_id: the answer gets the block that matched, not a
+        whole table."""
+        title = lines[1][0] if len(lines) > 1 else ""
+        heading = f"{label}. {title}".strip(". ")
+        return [
+            LegalChunk(
+                content=f"{heading}\n{chunk.content}" if position else chunk.content,
+                metadata=chunk.metadata,
+            )
+            for position, chunk in enumerate(self._unlabelled_chunks(lines, metadata))
+        ]
 
     @staticmethod
     def _article_number(
