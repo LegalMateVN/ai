@@ -73,7 +73,7 @@ _NOT_A_NAME = frozenset(
 # ("bé Nguyễn Thị A"), whatever role the model gave it.
 _RELATION = re.compile(
     r"(?:^|\W)(?:em\s+bé|bé|cháu|em|con|nạn\s+nhân|bị\s+hại|người\s+bị\s+hại|"
-    r"tôi(?=\s+(?:là|tên))|mình(?=\s+(?:là|tên))|tên\s+(?:của\s+)?(?:tôi|mình)|"
+    r"(?:tôi|mình)\s+(?:là|tên)(?:\s+\w+){0,3}|tên\s+(?:của\s+)?(?:tôi|mình)|"
     r"nhân\s+chứng|vợ|chồng|mẹ|cha|bố|ba|anh\s+trai|chị\s+gái|em\s+trai|em\s+gái)"
     r"(?:\s+(?:gái|trai|là|tên))*\s*[:,]?\s*$",
     re.IGNORECASE,
@@ -144,6 +144,39 @@ def _names_in(text: str) -> tuple[set[str], set[str]]:
     return people, others
 
 
+# What the asker says of themselves when only asking.
+_REQUEST = re.compile(
+    r"(?<!\w)(?:cho|giúp|giùm|hộ|kể|báo|nói)\s+(?:cho\s+)?(?:tôi|mình|tui|tớ)(?!\w)|"
+    r"(?<!\w)(?:tôi|mình|tui|tớ)\s+(?:muốn|hỏi|cần|tìm|xin|nhờ|nghe|đọc|đang\s+(?:hỏi|tìm))(?!\w)",
+    re.IGNORECASE,
+)
+_OWN = re.compile(r"(?<!\w)(?:tôi|mình|tui|tớ|tao)(?!\w)", re.IGNORECASE)
+# Someone's relative, a victim, a witness or a child is being talked about.
+_PRIVATE_PERSON = re.compile(
+    r"(?<!\w)(?:con\s+(?:gái|trai|ruột|nuôi|riêng|dâu|rể|của)|cháu|bé|em\s+(?:gái|trai|bé)|"
+    r"(?:anh|chị|em)\s+(?:ruột|họ|rể|dâu)|(?:ông|bà)\s+(?:nội|ngoại)|hàng\s+xóm|"
+    r"người\s+(?:yêu|thân|quen|nhà|tình|làm\s+chứng)|bạn\s+(?:gái|trai|thân|học|cùng)|"
+    r"họ\s+hàng|vợ|chồng|mẹ|cha|(?<!công\s)bố|nạn\s+nhân|bị\s+hại|nhân\s+chứng|"
+    r"học\s+sinh|trẻ\s+em|thiếu\s+niên|lớp\s+\d|(?:\d|1[0-7])\s+tuổi)(?!\w)",
+    re.IGNORECASE,
+)
+# Between the user's turns in `typed`.
+TURN_BREAK = "\x1e"
+
+
+def _is_private_person(name: str, typed: str) -> bool:
+    """Whether a turn that names `name` is about the asker or one of their own,
+    a victim, a witness or a child. Wide on purpose: wrongly so only costs a
+    search, and it is asked only of a name whose one claim is being typed."""
+    for turn in typed.split(TURN_BREAK):
+        if not _is_typed(name, turn):
+            continue
+        rest = _REQUEST.sub(" ", turn)
+        if _OWN.search(rest) or _PRIVATE_PERSON.search(rest):
+            return True
+    return False
+
+
 def _is_relation(name: str, *texts: str) -> bool:
     return any(
         _RELATION.search(text[: match.start()]) or _SUFFERED.search(text[match.end() :])
@@ -198,8 +231,19 @@ _GENERIC = frozenset(
     "vu an viec su thong tin ve cua trong anh tep file hinh nay do ket qua dien bien xet xu "
     "toa tuyen khoi to bi cao can tin tuc nguoi ong ba chi em co chu be chau con la va voi "
     "gi the nao ra sao hien nay moi nhat tim tren web mang cho toi biet giup hoi dieu tra "
-    "phien so tham phuc noi dung chi tiet lien quan den mot nhung cac".split()
+    "kiem phien so tham phuc noi dung chi tiet lien quan den mot nhung cac".split()
 )
+
+
+_NAME_ONLY = frozenset(
+    "vu an viec ong ba anh chi ten la nguoi do nay trong anh bi cao can".split()
+)
+
+
+def is_name_only(text: str, name: str) -> bool:
+    """`text` is the name and no more than a word like "vụ" or "ông"."""
+    rest = f" {bare_text(text)} ".replace(f" {bare_text(name)} ", " ", 1)
+    return _is_typed(name, text) and set(rest.split()) <= _NAME_ONLY
 
 
 def is_generic(query: str) -> bool:
@@ -231,10 +275,18 @@ def scrub_private_details(
         (" ".join(unicodedata.normalize("NFC", name).split()), role)
         for name, role in event_names
     ]
-    asked = " ".join(unicodedata.normalize("NFC", f"{typed} {question}").split())
-    # "The user typed it" is checked, not taken from the model.
+    turns = unicodedata.normalize("NFC", f"{typed}{TURN_BREAK}{question}")
+    asked = " ".join(turns.replace(TURN_BREAK, " ").split())
+    # "The user typed it" is checked, not taken from the model, and so is
+    # that it is no one of theirs.
     names = [
-        (name, "khac" if role == "nguoi_dung_neu" and not _is_typed(name, asked) else role)
+        (
+            name,
+            "khac"
+            if role == "nguoi_dung_neu"
+            and (not _is_typed(name, asked) or _is_private_person(name, turns))
+            else role,
+        )
         for name, role in names
     ]
     names = [

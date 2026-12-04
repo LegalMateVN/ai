@@ -13,7 +13,12 @@ from src.services import ask_service, web_search_service
 from src.services.ask_service import AskService
 from src.services.attachment_service import ResolvedAttachment
 from src.services.intent_guard_service import IntentClassification, IntentGuardService
-from src.services.private_details import as_typed, is_generic, scrub_private_details
+from src.services.private_details import (
+    as_typed,
+    is_generic,
+    is_name_only,
+    scrub_private_details,
+)
 from src.services.web_search_service import WebResult
 
 IMAGE = ResolvedAttachment("anh.jpg", "image/jpeg", b"x", None)
@@ -158,6 +163,80 @@ def test_the_asker_naming_themselves_is_never_searched(said):
     assert "Tâm" not in result
 
 
+OWN_OR_PROTECTED = [
+    "con gái tôi Lê Thị Hoa",
+    "con gái tôi, Lê Thị Hoa",
+    "con gái tôi\nLê Thị Hoa",
+    "hàng xóm của tôi Lê Thị Hoa",
+    "người yêu cũ tôi Lê Thị Hoa",
+    "bà ngoại Lê Thị Hoa",
+    "Lê Thị Hoa là con tôi",
+    "Lê Thị Hoa là tôi",
+    "tôi, Lê Thị Hoa",
+    "tôi là bị đơn Lê Thị Hoa",
+    "Lê Thị Hoa, người bị hại",
+    "Lê Thị Hoa là nạn nhân",
+    "Lê Thị Hoa, học sinh lớp 6",
+    "Lê Thị Hoa 12 tuổi",
+]
+
+
+@pytest.mark.parametrize("said", OWN_OR_PROTECTED)
+def test_a_typed_name_of_the_askers_own_or_protected_goes(said):
+    for typed in ("", said):
+        result = scrub_private_details(
+            "vụ án Lê Thị Hoa",
+            [IMAGE],
+            (("Lê Thị Hoa", "nguoi_dung_neu"),),
+            public_event=True,
+            question=said if not typed else "kết quả thế nào",
+            typed=typed,
+        )
+        assert "Hoa" not in result
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Lê Thị Hoa",
+        "vụ Lê Thị Hoa",
+        "bà Lê Thị Hoa",
+        "vụ án bà Lê Thị Hoa lừa đảo",
+        "tôi hỏi về vụ Lê Thị Hoa",
+        "cho tôi biết vụ Lê Thị Hoa",
+    ],
+)
+def test_a_typed_name_of_a_public_case_stays(said):
+    result = scrub_private_details(
+        "vụ án Lê Thị Hoa",
+        [IMAGE],
+        (("Lê Thị Hoa", "nguoi_dung_neu"),),
+        public_event=True,
+        question=said,
+    )
+    assert "Lê Thị Hoa" in result
+
+
+def test_only_the_turns_that_name_someone_say_who_they_are():
+    result = scrub_private_details(
+        "vụ án Lê Thị Hoa",
+        [IMAGE],
+        (("Lê Thị Hoa", "nguoi_dung_neu"),),
+        public_event=True,
+        question="vụ Lê Thị Hoa",
+        typed="tôi bị sa thải\x1evụ Lê Thị Hoa",
+    )
+    assert "Lê Thị Hoa" in result
+
+
+def test_a_name_said_with_more_than_itself_is_not_taken_for_the_answer():
+    assert is_name_only("vụ Lê Thị Hoa", "Lê Thị Hoa")
+    assert is_name_only("bà Lê Thị Hoa", "Lê Thị Hoa")
+    for said in [*OWN_OR_PROTECTED, "Lê Thị Hoa ở nhà bên cạnh"]:
+        if said != "Lê Thị Hoa là tôi":
+            assert not is_name_only(said, "Lê Thị Hoa"), said
+
+
 def test_names_are_spelled_as_the_user_did():
     assert as_typed("Đoản Văn Sáng", "vụ Đoàn Văn Sáng") == "Đoàn Văn Sáng"
     assert as_typed("Đoàn Văn Sáng", "vu doan van sang") == "Đoàn Văn Sáng"
@@ -170,6 +249,7 @@ def test_names_are_spelled_as_the_user_did():
         ("vụ án", True),
         ("Thông tin về vụ án của", True),
         ("thông tin về ông", True),
+        ("Tìm kiếm thông tin vụ án của bé", True),
         ("vụ án Vạn Thịnh Phát", False),
         ("vụ cướp tiệm vàng ở Huế", False),
         ("mức phạt tội lừa đảo", False),
@@ -635,6 +715,14 @@ def test_fields_are_read(dummy_settings_env):
         (["a@congtyabc.com"], "private_document"),
         (["an@thanhnien.vn"], "private_document"),
         (["BÁO CÁO TÀI CHÍNH"], "private_document"),
+        (["TIN BÁO TỘI PHẠM"], "private_document"),
+        (["TỜ KHAI BÁO TẠM TRÚ"], "private_document"),
+        (["Sổ khai báo y tế"], "private_document"),
+        (["BÁO ĐIỂM HỌC SINH"], "private_document"),
+        (["NGƯỜI LAO ĐỘNG"], "private_document"),
+        (["TUỔI TRẺ"], "public_event"),
+        (["Pháp Luật TP.HCM"], "public_event"),
+        (["Thời sự - Báo Dân trí"], "public_event"),
         (["thanhnien.vn"], "public_event"),
         (["Báo Công an", "cand.com.vn"], "public_event"),
         (["Công an TP.HCM", "congan.hochiminhcity.gov.vn"], "public_event"),

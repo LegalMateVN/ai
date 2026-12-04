@@ -123,13 +123,17 @@ _PRIVATE_SOURCE = re.compile(
     r"telegram|viber|linkedin|reddit|group|nhóm|fanpage|diễn đàn|hợp đồng|bản án|"
     r"quyết định|căn cước|chứng minh|giấy\s|đơn\s|biên bản|khách hàng|cáo trạng|"
     r"kết luận|thông báo|thụ lý|triệu tập|tống đạt|lệnh\s|lý lịch|phiếu|trích lục|"
+    r"tin báo|tố giác|khai báo|tờ khai|trình báo|học bạ|bảng điểm|(?:^|\s)sổ\s|"
     r"kháng cáo|kháng nghị|công văn|bản khai|lời khai|hồ sơ|uỷ quyền|ủy quyền",
     re.IGNORECASE,
 )
 # The press by name or by its own site, the state by its portal: not any site
 # (a shop's, a company's) and not an authority's name, which its papers bear.
 _PUBLIC_SOURCE = re.compile(
-    r"(?<!thông )\bbáo\b(?!\s+(?:cáo|giá|nợ|có))|tạp chí|đài truyền hình|đài tiếng nói|"
+    r"(?:^|[-–|,:(]\s*)báo\s+(?!cáo|giá|nợ|có|điểm|động|hỏng|danh|tử|mất|ứng|lỗi|thức)|"
+    r"báo điện tử|tạp chí|"
+    r"^(?:tuổi trẻ|thanh niên|tiền phong|pháp luật tp\.?\s*hcm)(?: online)?$|"
+    r"đài truyền hình|đài tiếng nói|"
     r"truyền hình|thông tấn|cổng thông tin|trang thông tin điện tử|\.gov\.vn\b|"
     r"\bvtv\d*\b|\bvov\d*\b|\bhtv\d*\b|\bantv\b|vnexpress|tuổi trẻ online|"
     r"vietnamnet|vietnamplus|\bznews|zingnews|\bzing\.vn|\bsoha\b|cafef|kenh14|dân trí|"
