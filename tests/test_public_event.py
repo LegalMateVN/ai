@@ -802,3 +802,12 @@ def test_a_text_files_source_must_be_in_the_file(dummy_settings_env):
         _parsed([_news("bài đăng của tôi")], **fields).attachment_kind
         == "private_document"
     )
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [(True, True), ("true", True), (False, False), ("false", False), (None, False), (1, False)],
+)
+def test_names_person_is_read_as_the_guard_says(dummy_settings_env, raw, expected):
+    fields = {} if raw is None else {"names_person": raw}
+    assert _parsed(**fields).names_person is expected

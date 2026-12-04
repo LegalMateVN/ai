@@ -11,7 +11,7 @@ from src.core.config import get_settings
 from src.services import web_search_service
 from src.services.ask_service import EVENT_TOO_VAGUE_NOTE, AskService
 from src.services.attachment_service import ResolvedAttachment
-from src.services.event_query import build_case_query, may_name_someone, tells_incident
+from src.services.event_query import build_case_query
 from src.services.private_details import public_names
 from src.services.web_search_service import WebResult
 
@@ -150,74 +150,6 @@ def test_either_tone_placement_matches():
     )
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "vụ này xử lý thế nào",
-        "tìm trên web vụ cháy ở Hà Nội",
-        "con tôi bị đánh ở trường",
-        "Trương Thị Mây mất tích 3 ngày",
-        "mat tich bao lau thi tuyen bo chet",
-        "vu an nay ra sao",
-        "Tim tren web vu an Le Thi Hoa lua dao",
-    ],
-)
-def test_words_of_an_incident(text):
-    assert tells_incident(text)
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "bị ép nghỉ việc không lý do được bồi thường thế nào",
-        "thủ tục giải quyết vụ án tranh chấp đất đai không có sổ đỏ",
-        "vụ kiện đòi nợ không có giấy vay cần chứng cứ gì",
-        "án phí vụ án dân sự là bao nhiêu",
-        "thời hạn kháng cáo vụ án ly hôn chia tài sản chung",
-        "an phi vu an dan su la bao nhieu",
-        "nghĩa vụ quân sự là gì",
-        "dịch vụ cầm đồ cần giấy phép gì",
-        "lợi dụng chức vụ để vụ lợi",
-        "hợp đồng thuê nhà có cần công chứng",
-        "Vũ Thị Hoa hỏi về thừa kế",
-    ],
-)
-def test_no_incident(text):
-    assert not tells_incident(text)
-
-
-@pytest.mark.parametrize(
-    "text, names",
-    [
-        ("vụ án Rơ Châm Hyin bị đánh ở Gia Lai", ()),
-        ("Tim tren web vu an Le Thi Hoa lua dao", ()),
-        ("tim tren web vu an le thi hoa lua dao", ()),
-        ("vụ chị Mây mất tích ở Nghệ An", ()),
-        ("Vụ Vạn Thịnh Phát diễn biến thế nào?", ()),
-        ("vụ con bé bị đánh", (("Mây", "duoi_18"),)),
-    ],
-)
-def test_a_sign_of_a_name(text, names):
-    assert may_name_someone([text], names)
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "Tìm trên web: bị đánh gây thương tích 15% thì phạt thế nào theo Bộ luật Hình sự",
-        "vụ cháy ở Hà Nội năm 2023 xử lý thế nào",
-        "Tòa án nhân dân TP Hà Nội xử vụ án giết người thế nào",
-        "Luật Đất đai quy định vụ tranh chấp ranh giới thế nào",
-        "tư vấn văn bản hợp đồng, giá thị trường",
-        "BLHS quy định vụ án giết người thế nào",
-        # Without its diacritics it reads "truong thi nguoi": no "Trương Thị".
-        "Con tôi bị đánh ở trường thì người đánh bị xử lý thế nào?",
-    ],
-)
-def test_no_sign_of_a_name(text):
-    assert not may_name_someone([text], (("Vạn Thịnh Phát", "ten_vu"),))
-
-
 def test_a_case_name_the_user_types_for_their_own_is_not_public():
     names = (("Lê Thị Hoa", "ten_vu"),)
     assert public_names("vụ án Lê Thị Hoa", names, "con gái tôi Lê Thị Hoa bị đánh") == []
@@ -249,35 +181,38 @@ def service(dummy_settings_env, monkeypatch):
     web_search_service._CACHE.clear()
 
 
-def test_no_attachment_a_name_the_guard_did_not_list_stays_home(service):
+def test_no_attachment_a_named_person_builds_the_query(service):
+    # The guard says a person is named, and does not list the name.
     service._web_search_node(
         {
             "question": "Tìm trên web vụ Trương Thị Mây mất tích ở Nghệ An",
             "web_query_vi": "vụ Trương Thị Mây mất tích ở Nghệ An",
             "wants_web_search": True,
+            "names_person": True,
         }
     )
     assert service.seen == ["vụ mất tích Nghệ An"]
 
 
-def test_no_attachment_a_question_about_the_law_is_kept(service):
+def test_no_attachment_a_listed_person_builds_the_query_too(service):
+    # names_person said no, but the guard lists a person's name.
     service._web_search_node(
         {
-            "question": "đánh người gây thương tích 15% bị phạt thế nào",
-            "web_query_vi": "tội cố ý gây thương tích 15% bị phạt thế nào theo Bộ luật Hình sự",
+            "question": "vụ Rơ Châm Hyin bị đánh ở Gia Lai",
+            "web_query_vi": "vụ Rơ Châm Hyin bị đánh ở Gia Lai",
             "wants_web_search": True,
+            "names_person": False,
+            "event_names": (("Rơ Châm Hyin", "bi_hai"),),
         }
     )
-    assert service.seen == [
-        "tội cố ý gây thương tích 15% bị phạt thế nào theo Bộ luật Hình sự"
-    ]
+    assert service.seen == ["vụ bị đánh Gia Lai"]
 
 
 @pytest.mark.parametrize(
     "query",
     [
-        # Questions about the law with words of an incident and no name: the
-        # guard's query is searched as on develop (review of ai#68).
+        # Questions about the law, no person named: the guard's query is
+        # searched as on develop, whatever words they hold (review of ai#68).
         "bị ép nghỉ việc không lý do được bồi thường thế nào",
         "công ty bị ép ký đơn xin nghỉ việc có đòi trợ cấp thôi việc được không",
         "thủ tục giải quyết vụ án tranh chấp đất đai không có sổ đỏ",
@@ -288,10 +223,25 @@ def test_no_attachment_a_question_about_the_law_is_kept(service):
         "vợ chồng mất tích bao lâu thì được ly hôn",
         "thời hạn kháng cáo vụ án ly hôn chia tài sản chung",
         "mức phạt nồng độ cồn xe máy gây tai nạn",
+        "tội cố ý gây thương tích 15% bị phạt thế nào theo Bộ luật Hình sự",
     ],
 )
-def test_no_attachment_a_question_about_the_law_keeps_the_guards_query(service, query):
-    service._web_search_node({"question": query, "web_query_vi": query})
+def test_no_attachment_no_person_keeps_the_guards_query(service, query):
+    service._web_search_node(
+        {"question": query, "web_query_vi": query, "names_person": False}
+    )
+    assert service.seen == [query]
+
+
+def test_an_organisation_alone_is_no_person(service):
+    query = "vụ Vạn Thịnh Phát diễn biến thế nào"
+    service._web_search_node(
+        {
+            "question": query,
+            "web_query_vi": query,
+            "event_names": (("Vạn Thịnh Phát", "ten_vu"),),
+        }
+    )
     assert service.seen == [query]
 
 

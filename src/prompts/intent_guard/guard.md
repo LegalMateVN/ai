@@ -353,6 +353,13 @@ tiếng Việt tả BỐI CẢNH thấy trong ảnh (phòng xử án, biển tê
 dụng...). KHÔNG tả người: không khuôn mặt, tóc, tuổi, giới tính, vóc dáng, trang
 phục, dân tộc, và không đoán đó là ai. Các trường hợp khác để chuỗi rỗng.
 
+Xác định thêm "names_person": true khi câu hỏi hiện tại, các lượt trước của người
+dùng trong [LỊCH SỬ HỘI THOẠI] hoặc file/ảnh đính kèm có nêu TÊN RIÊNG của một
+người cụ thể: họ tên, tên gọi ("chị Mây", "anh Tuấn"), tên gõ không dấu hay viết
+thường, tên người nước ngoài hay dân tộc thiểu số. Tên tổ chức, công ty, tên vụ án
+mang tên tổ chức, địa danh, tên văn bản luật, cơ quan nhà nước KHÔNG tính. Các
+trường hợp khác để false.
+
 Xác định thêm "practice_area": khi label=LEGAL hoặc LAWYER, chọn ĐÚNG MỘT mã (slug) trong
 danh sách [LĨNH VỰC HÀNH NGHỀ] dưới đây mà vấn đề của người dùng thuộc về
 nhiều nhất — dùng để gợi ý luật sư phù hợp, nên hãy chọn theo TÌNH HUỐNG
@@ -381,6 +388,7 @@ Chỉ trả về JSON hợp lệ:
   "event_request": "none" hoặc "search" hoặc "ask_name",
   "event_names": [{{"name": "tên", "role": "vai trò"}}],
   "event_scene": "bối cảnh trong ảnh" hoặc "",
+  "names_person": true hoặc false,
   "practice_area": "mã lĩnh vực trong danh sách" hoặc null,
   "reason": "lý do ngắn"
 }}

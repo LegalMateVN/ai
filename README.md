@@ -401,10 +401,11 @@ about the case (`event_request`). `AskService._event_request` has the last word:
   paper, a picture without a source): the case is not searched for (at most the
   usual topic-only search), and the answer tells nothing in it as fact.
 
-**A case's query is built, not scrubbed** (`event_query.py`). For `search` and
-`unverified`, for news or a scene in the attachment (`public_event`, `other`),
-and, with no attachment, for a question or query that tells an incident ("vụ",
-"mất tích", "bị đánh"), both web queries (`web_query_vi` and the fallback) keep
+**A case's query is built, not scrubbed** (`event_query.py`). Which queries is
+the guard's call, never a list of words: for `search` and `unverified`, for news
+or a scene in the attachment (`public_event`, `other`), and, with no attachment,
+when the guard says a person is named (`names_person`, or a name it lists with a
+person's role), both web queries (`web_query_vi` and the fallback) keep
 only frame words, legal terms, offences and kinds of event
 (`src/data/event_query/offences.txt`), places (`places.txt`; not when they read as
 someone's name, "chị Hà Giang"), a year that is not a birth year, and the names

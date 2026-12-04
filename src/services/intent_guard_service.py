@@ -110,6 +110,9 @@ class IntentClassification(NamedTuple):
     event_names: tuple[tuple[str, str], ...] = ()
     # What an "ask_name" picture shows apart from its people.
     event_scene: str = ""
+    # The user's turns or the attachment name a person (not an organisation):
+    # the web query is then built from what may leave (event_query).
+    names_person: bool = False
 
 
 ATTACHMENT_KINDS = frozenset({"none", "private_document", "public_event", "other"})
@@ -481,6 +484,8 @@ class IntentGuardService:
                     ),
                     event_names=_event_names(data.get("event_names")),
                     event_scene=str(data.get("event_scene") or "").strip(),
+                    names_person=data.get("names_person") is True
+                    or str(data.get("names_person")).strip().lower() == "true",
                 )
 
             except Exception as exc:

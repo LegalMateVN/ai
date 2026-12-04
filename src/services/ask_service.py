@@ -71,7 +71,7 @@ from src.services.private_details import (
     scrub_summary_details,
 )
 from src.services.reranker_service import RerankerService
-from src.services.event_query import build_case_query, may_name_someone, tells_incident
+from src.services.event_query import build_case_query
 from src.services.document_validity import (
     VALIDITY_METADATA_KEYS,
     apply_validity_weights,
@@ -415,9 +415,10 @@ class RAGState(TypedDict, total=False):
     event_request: str
     event_names: tuple[tuple[str, str], ...]
     event_scene: str
-    # IntentClassification.attachment_kind: a case's query is built from
-    # what may leave (event_query) for "public_event" and "other" too.
+    # IntentClassification.attachment_kind and names_person: see
+    # _is_case_query.
     attachment_kind: str
+    names_person: bool
     # The case was not looked up: its query had nothing to find it by
     # (event_query.build_case_query).
     event_too_vague: bool
@@ -1247,6 +1248,7 @@ class AskService:
                 **self._event_names(state, classification),
                 "event_scene": classification.event_scene,
                 "attachment_kind": classification.attachment_kind,
+                "names_person": classification.names_person,
                 "practice_area": classification.practice_area,
                 "token_usage": usage,
             }
@@ -1676,7 +1678,7 @@ class AskService:
                     )
                     and not is_generic(scrubbed)
                 ]
-            if self._is_case_query(state, queries):
+            if self._is_case_query(state):
                 # Built from what may leave, not what is left once names are
                 # out: a name nothing listed would go out with the rest.
                 names = public_names(
@@ -2060,25 +2062,22 @@ class AskService:
             return f"{EVENT_UNSEARCHED_NOTE}\n{EVENT_TOO_VAGUE_NOTE}"
         return EVENT_UNSEARCHED_NOTE if request in ("search", "unverified") else ""
 
-    def _is_case_query(self, state: RAGState, queries: list[str]) -> bool:
-        """Whether the web query is about a case, and so is built from what
-        may leave (event_query): the guard says the attachment's case is asked
-        about or the attachment is news or a scene, or, with no attachment,
-        the question or the query tells an incident ("vụ", "mất tích", "bị
-        đánh") and may name someone (event_query.may_name_someone). A
-        question about the law of a private paper keeps its own query, names
-        taken out (scrub_private_details), and so does one with no
-        attachment and no sign of a name."""
+    def _is_case_query(self, state: RAGState) -> bool:
+        """Whether the web query is built from what may leave (event_query)
+        rather than sent as the guard wrote it, names taken out
+        (scrub_private_details). Read off the guard's own fields, never off
+        the user's words: the attachment's case is asked about
+        (event_request), the attachment is news or a scene
+        (attachment_kind), or, with no attachment, a person is named
+        (names_person, or a name the guard lists with a person's role). A
+        question about the law with no name, or about a private paper, keeps
+        the guard's query."""
         if state.get("event_request") in ("search", "unverified"):
             return True
         if state.get("attachments"):
             return state.get("attachment_kind") in ("public_event", "other")
-        # A question about the law that tells an incident ("bị đánh 15% thì
-        # phạt thế nào") keeps the guard's query unless someone may be named
-        # in it: the lists would take its topic away.
-        texts = (state.get("question", ""), *queries)
-        return tells_incident(*texts) and may_name_someone(
-            texts, state.get("event_names") or ()
+        return bool(state.get("names_person")) or any(
+            role != "ten_vu" for _, role in state.get("event_names") or ()
         )
 
     def _event_request(
