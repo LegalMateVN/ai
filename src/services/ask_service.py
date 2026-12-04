@@ -50,7 +50,7 @@ from src.services.generation_service import (
     GenerationService,
     ThoughtSummary,
 )
-from src.services.intent_guard_service import IntentGuardService
+from src.services.intent_guard_service import IntentClassification, IntentGuardService
 from src.services.language_detection import (
     detect_language_name_offline,
     detect_language_offline,
@@ -60,7 +60,15 @@ from src.services.platform_guide_service import PlatformGuideService
 from src.services.staff_assistant_service import StaffAssistantService
 from src.services.staff_data_client import StaffDataClient
 from src.services.node_metrics_service import NodeMetricsRecorder
-from src.services.private_details import scrub_private_details, scrub_summary_details
+from src.services.private_details import (
+    PUBLIC_ROLES,
+    TURN_BREAK,
+    as_typed,
+    is_generic,
+    is_name_only,
+    scrub_private_details,
+    scrub_summary_details,
+)
 from src.services.reranker_service import RerankerService
 from src.services.document_validity import (
     VALIDITY_METADATA_KEYS,
@@ -85,6 +93,7 @@ OUT_OF_SCOPE_ANSWER = load_prompt("messages/out_of_scope_answer.md")
 # topic, so we reply warmly instead of a hard refusal (see
 # AskService._out_of_scope_fallback_node and GUARD_PROMPT_TEMPLATE).
 GREETING_ANSWER = load_prompt("messages/greeting_answer.md")
+EVENT_NAME_ANSWER = load_prompt("messages/event_name_answer.md")
 
 # Pre-written static translations (hand-written once, NEVER call Gemini at
 # runtime) — so the hardcoded-keyword blocking branch in intent_guard
@@ -142,6 +151,8 @@ COMPOSED_REPLY_STATUS: dict[str, str] = {
     "greeting": AskStatus.OUT_OF_SCOPE.value,
     "security": AskStatus.PROMPT_INJECTION.value,
     "no_context": AskStatus.NO_CONTEXT.value,
+    # A question back: the next turn answers it (see _clarify_mode).
+    "event_name": AskStatus.CLARIFY.value,
 }
 
 # Words that usually mean a question leans on an earlier turn. Only a cheap
@@ -178,6 +189,25 @@ ATTACHMENT_ONLY_NOTE = (
     "lời phần dựa được vào tài liệu và file/ảnh đính kèm, và nói ngắn gọn phần "
     "nào chưa có căn cứ pháp luật, nên hỏi luật sư. Chỉ dùng mã không có dữ liệu "
     "khi file/ảnh đính kèm cũng hoàn toàn không liên quan tới câu hỏi.)"
+)
+# The same, for a public case in the attachment (_event_request): what the
+# picture says may be made up.
+EVENT_UNVERIFIED_NOTE = (
+    "(Hệ thống đã tìm trên web nhưng KHÔNG có nguồn nào nói về vụ việc này. Mở đầu "
+    "bằng việc nói rõ chưa tìm thấy nguồn nào xác nhận, thông tin trong ảnh/tệp có "
+    "thể sai hoặc cũ. Sau đó chỉ nêu ảnh/tệp VIẾT gì, mỗi ý đều gắn với \"ảnh ghi\", "
+    "không viết như sự việc đã xảy ra (không viết \"đã bị khởi tố\", \"đã chiếm "
+    "đoạt\"). Không nêu tên nạn nhân, người dưới 18 tuổi, nhân chứng, người thân. "
+    "Khuyên đối chiếu báo chính thống hoặc cơ quan chức năng.)"
+)
+# The same when the case was not looked up at all: a picture the guard took for
+# a private paper, or web search being off.
+EVENT_UNSEARCHED_NOTE = (
+    "(Hệ thống KHÔNG tra cứu vụ việc này trên web. Nói rõ thông tin trong ảnh/tệp "
+    "chưa được kiểm chứng, có thể sai hoặc cũ. Chỉ nêu ảnh/tệp VIẾT gì, mỗi ý đều "
+    "gắn với \"ảnh ghi\", không viết như sự việc đã xảy ra (không viết \"đã bị khởi "
+    "tố\", \"đã chiếm đoạt\"). Không nêu tên nạn nhân, người dưới 18 tuổi, nhân "
+    "chứng, người thân. Khuyên đối chiếu báo chính thống hoặc cơ quan chức năng.)"
 )
 
 # Translating thought-summary headings for the stream's status line (see
@@ -368,6 +398,12 @@ class RAGState(TypedDict, total=False):
     # See IntentClassification.wants_web_search / web_query_vi.
     wants_web_search: bool
     web_query_vi: str
+    # See IntentClassification.event_* and _event_request: "search" looks the
+    # case in the attachment up on the web, "ask_name" asks what it is called,
+    # "unverified" does neither but tells nothing in it as fact.
+    event_request: str
+    event_names: tuple[tuple[str, str], ...]
+    event_scene: str
     # Who asks and, for a lawyer, the data token their own data is read
     # with (AskRequest.persona / data_token), and the pages a staff_data
     # answer links to — see StaffAssistantService.
@@ -1053,6 +1089,7 @@ class AskService:
             "ngoai_pham_vi": "out_of_scope_fallback",
             "tan_cong_he_thong": "security_fallback",
             "khong_co_du_lieu": "fallback",
+            "hoi_ten_vu_an": "ask_event_name",
         }[route]
         yield {"type": "citations", "citations": []}
         with self._timed_node(state, node_name):
@@ -1084,6 +1121,7 @@ class AskService:
         workflow.add_node("generate_web", self._generate_web_node)
         workflow.add_node("reformat", self._reformat_node)
         workflow.add_node("fallback", self._fallback_node)
+        workflow.add_node("ask_event_name", self._ask_event_name_node)
         workflow.add_node("lawyer_lookup", self._lawyer_lookup_node)
         workflow.add_node("platform_guide", self._platform_guide_node)
         workflow.add_node("staff_data", self._staff_data_node)
@@ -1103,6 +1141,7 @@ class AskService:
                 "hop_le": "retrieve",
                 "dinh_dang_lai": "reformat",
                 "tim_tren_web": "web_search",
+                "hoi_ten_vu_an": "ask_event_name",
                 "luat_su": "lawyer_lookup",
                 "huong_dan": "platform_guide",
                 "du_lieu_cua_toi": "staff_data",
@@ -1141,6 +1180,7 @@ class AskService:
         workflow.add_edge("generate_web", END)
         workflow.add_edge("reformat", END)
         workflow.add_edge("fallback", END)
+        workflow.add_edge("ask_event_name", END)
         workflow.add_edge("lawyer_lookup", END)
         workflow.add_edge("platform_guide", END)
         workflow.add_edge("staff_data", END)
@@ -1170,6 +1210,8 @@ class AskService:
                 f"reformat_answer={classification.reformat_answer} "
                 f"is_greeting={classification.is_greeting} "
                 f"wants_web_search={classification.wants_web_search} "
+                f"attachment_kind={classification.attachment_kind} "
+                f"event_request={classification.event_request} "
                 f"language={classification.language} "
                 f"practice_area={classification.practice_area}",
             )
@@ -1184,7 +1226,9 @@ class AskService:
                 "question_vi": classification.question_vi,
                 "retrieval_query_vi": classification.retrieval_query_vi,
                 "wants_web_search": classification.wants_web_search,
-                "web_query_vi": classification.web_query_vi,
+                "event_request": self._event_request(state, classification),
+                **self._event_names(state, classification),
+                "event_scene": classification.event_scene,
                 "practice_area": classification.practice_area,
                 "token_usage": usage,
             }
@@ -1533,6 +1577,11 @@ class AskService:
             self._practice_area_name(state),
             persona=state.get("persona") or Persona.CLIENT.value,
             asker_name=state.get("asker_name"),
+            **(
+                {"scene": state.get("event_scene") or ""}
+                if kind == "event_name"
+                else {}
+            ),
         )
 
     def _composed_reply(
@@ -1568,6 +1617,8 @@ class AskService:
             return "security", SECURITY_ANSWER
         if route == "khong_co_du_lieu":
             return "no_context", FALLBACK_ANSWER
+        if route == "hoi_ten_vu_an":
+            return "event_name", EVENT_NAME_ANSWER
         return None
 
     def _web_search_node(self, state: RAGState) -> dict:
@@ -1589,26 +1640,50 @@ class AskService:
                 )
                 if q
             ]
-            if state.get("attachments"):
+            if state.get("attachments") or state.get("event_names"):
                 # Their content is the user's own, and only its topic may
                 # leave: guard.md tells the model so, this makes sure.
                 queries = [
                     scrubbed
                     for q in queries
-                    if (scrubbed := scrub_private_details(q, state["attachments"]))
+                    if (
+                        scrubbed := scrub_private_details(
+                            q,
+                            state.get("attachments") or [],
+                            state.get("event_names") or (),
+                            public_event=state.get("event_request") == "search",
+                            question=state.get("question", ""),
+                            typed=self._typed_by_user(state),
+                        )
+                    )
+                    and not is_generic(scrubbed)
                 ]
             if state.get("history_summary"):
                 # A file too far back to be sent again may still be told in
-                # the summary (nearer ones are in "attachments").
+                # the summary (nearer ones are in "attachments"). A public case's
+                # own names stay, as above.
+                kept = [state.get("question", "")]
+                if state.get("event_request") == "search":
+                    kept += [
+                        name
+                        for name, role in state.get("event_names") or ()
+                        if role in PUBLIC_ROLES
+                    ]
                 queries = [
                     scrubbed
                     for q in queries
                     if (
                         scrubbed := scrub_summary_details(
-                            q, state["history_summary"], state.get("question", "")
+                            q, state["history_summary"], "\n".join(kept)
                         )
                     )
                 ]
+            # Nothing to look the case up by once the names are out.
+            unsearched = (
+                {"event_request": "unverified"}
+                if not queries and state.get("event_request") == "search"
+                else {}
+            )
             results = []
             for query in queries:
                 self._log_node("web_search", query[:80])
@@ -1623,9 +1698,11 @@ class AskService:
                     "web_found": False,
                     "reference_text": state.get("reference_text") or "",
                     "citations": state.get("citations") or [],
+                    **unsearched,
                 }
             reference_text, citations = self._build_web_reference(results)
             return {
+                **unsearched,
                 "web_searched": True,
                 "web_found": bool(results),
                 "reference_text": reference_text,
@@ -1645,7 +1722,12 @@ class AskService:
             note = "(Đây là câu người dùng trả lời câu hỏi làm rõ của bạn ở lượt trước"
             if target and target != (state.get("question_vi") or question).strip():
                 note += f". Câu hỏi pháp lý cần trả lời: {target}"
-            return f"{question}\n{note})"
+            note += ")"
+            if not web and (event_note := self._event_note(state)):
+                note += f"\n{event_note}"
+            return f"{question}\n{note}"
+        if not web and (event_note := self._event_note(state)):
+            return f"{question}\n{event_note}"
         if not web and state.get("web_searched"):
             return f"{question}\n{ATTACHMENT_ONLY_NOTE}"
         if not (web and state.get("wants_web_search")):
@@ -1773,6 +1855,11 @@ class AskService:
                 + result.token_usage,
             }
 
+    def _ask_event_name_node(self, state: RAGState) -> dict:
+        with self._timed_node(state, "ask_event_name"):
+            self._log_node("ask_event_name")
+            return self._composed_reply(state, "event_name", EVENT_NAME_ANSWER)
+
     def _safety_fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "safety_fallback"):
             self._log_node("safety_fallback")
@@ -1878,8 +1965,15 @@ class AskService:
         ):
             return "dinh_dang_lai"
 
-        if state.get("wants_web_search") and self.web_search.enabled:
+        event_request = state.get("event_request")
+        if (
+            state.get("wants_web_search") or event_request == "search"
+        ) and self.web_search.enabled:
             return "tim_tren_web"
+
+        # Asking for a name is only worth it when it can be looked up.
+        if event_request == "ask_name" and self.web_search.enabled:
+            return "hoi_ten_vu_an"
 
         return "hop_le"
 
@@ -1916,6 +2010,112 @@ class AskService:
         )
 
     # --- Helpers --------------------------------------------------------------
+
+    def _event_note(self, state: RAGState) -> str:
+        """What the answer is told when the case in the attachment has no
+        source: what the picture says is not told as fact."""
+        request = state.get("event_request")
+        if request == "search" and state.get("web_searched"):
+            return EVENT_UNVERIFIED_NOTE
+        return EVENT_UNSEARCHED_NOTE if request in ("search", "unverified") else ""
+
+    def _event_request(
+        self, state: RAGState, classification: IntentClassification
+    ) -> str:
+        """What the turn does about the case in its attachment: "search"
+        (straight to the web), "ask_name", "unverified" (asked about like a
+        case, but not one that may be looked up: the usual path, and nothing in
+        it is told as fact) or "none". The guard proposes; a
+        private paper never qualifies; a picture without a source only does
+        when the user names the case, in the question or as the answer to
+        our asking for it."""
+        request = classification.event_request
+        if not state.get("attachments") or classification.attachment_kind not in (
+            "public_event",
+            "other",
+        ):
+            return (
+                "unverified"
+                if state.get("attachments") and request == "search"
+                else "none"
+            )
+        if request == "search":
+            typed = state.get("question", "").lower()
+            # A bare person's name ("nguoi_dung_neu") is no case by itself.
+            named = any(
+                role in PUBLIC_ROLES - {"nguoi_dung_neu"} and name.lower() in typed
+                for name, role in classification.event_names
+            )
+            return (
+                request
+                if classification.attachment_kind == "public_event"
+                or self._just_asked_event_name(state)
+                or named
+                else "unverified"
+            )
+        # Never asked twice in a row, whatever the first question was.
+        history = state.get("history", [])
+        last = self._last_assistant_index(history)
+        clarified = (
+            last is not None and history[last].status == AskStatus.CLARIFY.value
+        )
+        return request if request == "ask_name" and not clarified else "none"
+
+    def _typed_by_user(self, state: RAGState) -> str:
+        return TURN_BREAK.join(
+            [
+                turn.content
+                for turn in state.get("history", [])
+                if turn.role == ChatRole.USER
+            ]
+            + [state.get("question", "")]
+        )
+
+    def _event_names(self, state: RAGState, classification: IntentClassification) -> dict:
+        """event_names and web_query_vi, names as the user spelled them. A
+        name typed right after we asked for one, and nothing else with it,
+        answers that question also when the guard calls it "khac"; a protected
+        role stays what it is."""
+        typed = self._typed_by_user(state)
+        asked = self._just_asked_event_name(state)
+        question = state.get("question", "")
+        names, query = [], classification.web_query_vi
+        retrieval = classification.retrieval_query_vi
+        for name, role in classification.event_names:
+            spelled = as_typed(name, typed)
+            if asked and role == "khac" and is_name_only(question, name):
+                role = "nguoi_dung_neu"
+            if spelled != name:
+                query, retrieval = (q.replace(name, spelled) for q in (query, retrieval))
+            names.append((spelled, role))
+        return {
+            "event_names": tuple(names),
+            "web_query_vi": query,
+            "retrieval_query_vi": retrieval,
+        }
+
+    def _just_asked_event_name(self, state: RAGState) -> bool:
+        """Whether the last answer asked what the case is called. It and the
+        usual clarifying question share the status CLARIFY (all fe-be keeps),
+        but the usual one is never asked with a file in the conversation
+        (_start_clarify_decision), and this one only with a file."""
+        history = state.get("history", [])
+        last = self._last_assistant_index(history)
+        return (
+            last is not None
+            and history[last].status == AskStatus.CLARIFY.value
+            and any(turn.attachments for turn in history[:last])
+        )
+
+    def _last_assistant_index(self, history: list[ChatTurn]) -> int | None:
+        return next(
+            (
+                index
+                for index in range(len(history) - 1, -1, -1)
+                if history[index].role == ChatRole.ASSISTANT
+            ),
+            None,
+        )
 
     def _log_node(self, name: str, detail: str = "") -> None:
         suffix = f" ({detail})" if detail else ""
