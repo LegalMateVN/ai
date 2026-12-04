@@ -13,7 +13,7 @@ from src.services import ask_service, web_search_service
 from src.services.ask_service import AskService
 from src.services.attachment_service import ResolvedAttachment
 from src.services.intent_guard_service import IntentClassification, IntentGuardService
-from src.services.private_details import scrub_private_details
+from src.services.private_details import as_typed, is_generic, scrub_private_details
 from src.services.web_search_service import WebResult
 
 IMAGE = ResolvedAttachment("anh.jpg", "image/jpeg", b"x", None)
@@ -128,6 +128,55 @@ def test_numbers_and_addresses_go_from_a_news_article_too():
     )
     assert result.startswith("vụ án Đoàn Văn Sáng")
     assert "12" not in result and "0912" not in result
+
+
+def test_a_name_called_typed_that_the_user_never_typed_goes():
+    names = (("Nguyễn Văn An", "nguoi_dung_neu"),)
+    for typed, kept in (("", False), ("vụ Nguyễn Văn An", True), ("vu nguyen van an", True)):
+        result = scrub_private_details(
+            "vụ án Nguyễn Văn An", [IMAGE], names, public_event=True, typed=typed
+        )
+        assert ("Nguyễn" in result) is kept
+
+
+def test_a_protected_name_goes_however_the_model_spells_it():
+    names = (("Nguyễn Thị Ánh", "duoi_18"),)
+    result = scrub_private_details("vụ án Nguyễn Thị Ảnh mất tích", [], names)
+    assert "Thị" not in result and "nh" not in result.replace("tích", "").replace("án", "")
+    assert scrub_private_details("tội mại dâm", [], (("Mai", "bi_hai"),)) == "tội mại dâm"
+
+
+@pytest.mark.parametrize("said", ["tôi là ", "tôi tên là ", "tên tôi là "])
+def test_the_asker_naming_themselves_is_never_searched(said):
+    result = scrub_private_details(
+        "vụ kiện Nguyễn Hữu Tâm",
+        [IMAGE],
+        (("Nguyễn Hữu Tâm", "nguoi_dung_neu"),),
+        public_event=True,
+        question=said + "Nguyễn Hữu Tâm",
+    )
+    assert "Tâm" not in result
+
+
+def test_names_are_spelled_as_the_user_did():
+    assert as_typed("Đoản Văn Sáng", "vụ Đoàn Văn Sáng") == "Đoàn Văn Sáng"
+    assert as_typed("Đoàn Văn Sáng", "vu doan van sang") == "Đoàn Văn Sáng"
+    assert as_typed("Vạn Thịnh Phát", "vụ này") == "Vạn Thịnh Phát"
+
+
+@pytest.mark.parametrize(
+    "query,generic",
+    [
+        ("vụ án", True),
+        ("Thông tin về vụ án của", True),
+        ("thông tin về ông", True),
+        ("vụ án Vạn Thịnh Phát", False),
+        ("vụ cướp tiệm vàng ở Huế", False),
+        ("mức phạt tội lừa đảo", False),
+    ],
+)
+def test_what_is_left_is_worth_searching(query, generic):
+    assert is_generic(query) is generic
 
 
 # --- What the turn does -------------------------------------------------------
@@ -283,6 +332,35 @@ def test_the_name_given_next_is_searched(web_env, monkeypatch):
     events = list(service.ask_stream("Đoàn Văn Sáng", ASKED_BACK))
     assert seen["queries"] == ["vụ án Đoàn Văn Sáng"]
     assert events[-1]["status"] == AskStatus.ANSWERED.value
+
+
+def test_the_name_given_next_is_searched_whatever_the_guard_calls_it(web_env, monkeypatch):
+    service, seen = _service(
+        monkeypatch,
+        attachment_kind="other",
+        event_request="search",
+        web_query_vi="vụ án Đoản Văn Sáng",
+        event_names=(("Đoản Văn Sáng", "khac"),),
+    )
+    list(service.ask_stream("Đoàn Văn Sáng", ASKED_BACK))
+    assert seen["queries"] == ["vụ án Đoàn Văn Sáng"]
+
+
+@pytest.mark.parametrize("role", ["bi_hai", "duoi_18", "chinh_nguoi_hoi"])
+def test_a_protected_name_given_next_leaves_nothing_to_search(web_env, monkeypatch, role):
+    service, seen = _service(
+        monkeypatch,
+        attachment_kind="other",
+        event_request="search",
+        web_query_vi="vụ án Đoàn Văn Sáng",
+        event_names=(("Đoàn Văn Sáng", role),),
+    )
+    state = {"question": "Đoàn Văn Sáng", "attachments": [IMAGE], "history": ASKED_BACK}
+    state.update(service._intent_guard_node(state))
+    state.update(service._web_search_node(state))
+    assert seen["queries"] == []
+    # And the answer is not told the web was searched.
+    assert ask_service.EVENT_UNSEARCHED_NOTE in service._question_for_answer(state, False)
 
 
 def test_a_name_after_a_usual_clarification_is_not_searched(web_env, monkeypatch):
@@ -504,6 +582,7 @@ def _parsed(attachments=None, **fields):
         ("muc phat vuot den do", "mức phạt vượt đèn đỏ", ""),
         ("mức phạt vượt đèn đỏ", "mức phạt vượt đèn đỏ", "mức phạt vượt đèn đỏ"),
         ("GDPR", "GDPR", "GDPR"),
+        ("VinFast Evergrande", "vụ VinFast và Evergrande", "VinFast Evergrande"),
     ],
 )
 def test_a_web_query_without_diacritics_is_dropped(
@@ -546,6 +625,19 @@ def test_fields_are_read(dummy_settings_env):
         (["Facebook", "Báo Thanh Niên"], "private_document"),
         (["BÁO PHÁP LUẬT", "HỢP ĐỒNG MUA TRÁI PHIẾU"], "private_document"),
         (["TOÀ ÁN NHÂN DÂN QUẬN 3", "BẢN ÁN SỐ 12/2025/HSST"], "private_document"),
+        (["CÔNG AN QUẬN 1", "GIẤY TRIỆU TẬP"], "private_document"),
+        (["VIỆN KIỂM SÁT NHÂN DÂN", "CÁO TRẠNG"], "private_document"),
+        (["CƠ QUAN CẢNH SÁT ĐIỀU TRA", "KẾT LUẬN ĐIỀU TRA"], "private_document"),
+        (["TOÀ ÁN NHÂN DÂN QUẬN 3", "THÔNG BÁO THỤ LÝ VỤ ÁN"], "private_document"),
+        (["CÔNG AN QUẬN 1"], "private_document"),
+        (["TOÀ ÁN NHÂN DÂN TP HÀ NỘI"], "private_document"),
+        (["shopee.vn"], "private_document"),
+        (["a@congtyabc.com"], "private_document"),
+        (["an@thanhnien.vn"], "private_document"),
+        (["BÁO CÁO TÀI CHÍNH"], "private_document"),
+        (["thanhnien.vn"], "public_event"),
+        (["Báo Công an", "cand.com.vn"], "public_event"),
+        (["Công an TP.HCM", "congan.hochiminhcity.gov.vn"], "public_event"),
     ],
 )
 def test_public_event_needs_a_press_or_state_source(dummy_settings_env, sources, kind):
