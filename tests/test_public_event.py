@@ -498,6 +498,22 @@ def _parsed(attachments=None, **fields):
     return service.classify("q", attachments=attachments)
 
 
+@pytest.mark.parametrize(
+    "web,retrieval,kept",
+    [
+        ("muc phat vuot den do", "mức phạt vượt đèn đỏ", ""),
+        ("mức phạt vượt đèn đỏ", "mức phạt vượt đèn đỏ", "mức phạt vượt đèn đỏ"),
+        ("GDPR", "GDPR", "GDPR"),
+    ],
+)
+def test_a_web_query_without_diacritics_is_dropped(
+    dummy_settings_env, web, retrieval, kept
+):
+    """The retrieval query is searched instead (_web_search_node)."""
+    parsed = _parsed(web_query_vi=web, retrieval_query_vi=retrieval)
+    assert parsed.web_query_vi == kept
+
+
 def test_unclear_fields_fall_on_the_private_side(dummy_settings_env):
     for fields in ({}, {"attachment_kind": "bao", "event_request": 1, "event_names": "x"}):
         parsed = _parsed(**fields)

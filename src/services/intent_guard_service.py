@@ -147,6 +147,23 @@ def _sources(raw: object) -> tuple[str, ...]:
     return tuple(str(item).strip() for item in raw if str(item).strip())
 
 
+def _has_diacritics(text: str) -> bool:
+    return any(
+        unicodedata.combining(char) or char in "đĐ"
+        for char in unicodedata.normalize("NFD", text)
+    )
+
+
+def _web_query(raw: object, retrieval_query_vi: str) -> str:
+    """The web query, or "" (the retrieval query is searched instead, see
+    AskService._web_search_node) when the model wrote it without diacritics:
+    Vietnamese sites barely match that."""
+    query = str(raw or "").strip()
+    if not _has_diacritics(query) and _has_diacritics(retrieval_query_vi):
+        return ""
+    return query
+
+
 def _one_of(raw: object, allowed: frozenset[str], default: str) -> str:
     return raw if isinstance(raw, str) and raw in allowed else default
 
@@ -421,7 +438,7 @@ class IntentGuardService:
                         and bool(data.get("wants_web_search", False))
                     ),
                     web_query_vi=(
-                        str(data.get("web_query_vi") or "").strip()
+                        _web_query(data.get("web_query_vi"), retrieval_query_vi)
                         if intent == AskIntent.LEGAL
                         else ""
                     ),

@@ -375,7 +375,7 @@ Chỉ trả về JSON hợp lệ:
   "question_vi": "bản dịch tiếng Việt của câu hỏi",
   "retrieval_query_vi": "câu hỏi tiếng Việt, đã giải quyết ngữ cảnh, để tra cứu",
   "wants_web_search": true hoặc false,
-  "web_query_vi": "câu tìm kiếm trên web" hoặc "",
+  "web_query_vi": "câu tìm kiếm trên web, tiếng Việt CÓ DẤU, dùng thuật ngữ pháp lý" hoặc "",
   "attachment_sources": ["chữ nguồn đọc được trong đính kèm"],
   "attachment_kind": "none" hoặc "private_document" hoặc "public_event" hoặc "other",
   "event_request": "none" hoặc "search" hoặc "ask_name",
