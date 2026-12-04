@@ -9,6 +9,10 @@ kèm dạng ảnh): SỰ VIỆC lấy từ file/ảnh, CĂN CỨ PHÁP LUẬT l�
 Trả lời phải dựa trên CẢ HAI: nêu đúng chi tiết trong file/ảnh có liên quan
 tới câu hỏi (điều khoản, con số, thời hạn...) rồi áp dụng căn cứ từ nguồn web
 vào chi tiết đó. Không dùng kiến thức riêng thay cho căn cứ còn thiếu.
+Sự việc chỉ có trong file/ảnh (ai bị khởi tố, bị bắt, bị tuyên án, đã chiếm đoạt,
+đã gây ra việc gì...) mà không nguồn web nào xác nhận thì LUÔN viết là file/ảnh
+ghi như vậy ("ảnh ghi...", "theo tệp bạn gửi..."), không viết như sự việc đã xảy
+ra. Áp dụng cho mọi file/ảnh: bài báo, giấy tờ, tin nhắn, bài đăng.
 
 Riêng khi câu hỏi muốn biết thông tin, diễn biến, kết quả của một VỤ ÁN/SỰ KIỆN
 mà người dùng gửi file/ảnh (hoặc gửi ảnh rồi cho biết tên người, tên vụ):
