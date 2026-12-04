@@ -62,6 +62,21 @@ của admin chỉ xem số liệu, mọi thao tác admin tự làm trên các tr
   thúc (phiên đang khiếu nại phải xử lý trước), ghi lại cách đã hoàn số dư ví
   cho người dùng.
 
+### Xuất Excel (báo cáo)
+- Các trang [Tài chính](/admin/finance), [Rút tiền](/admin/withdrawals),
+  [Hóa đơn](/admin/invoices), [Phiên tư vấn](/admin/consultations),
+  [Đánh giá](/admin/reviews), [Báo cáo, khiếu nại](/admin/reports),
+  [Người dùng](/admin/users), [Luật sư](/admin/lawyers),
+  [Câu hỏi phổ biến](/admin/questions) và
+  [Góp ý câu trả lời AI](/admin/chat-feedback) có nút **Xuất Excel** ở góc
+  phải trên (trang Rút tiền và Hóa đơn: cạnh các ô lọc).
+- File gồm mọi trang của danh sách theo bộ lọc đang chọn (tối đa 5.000 dòng;
+  nhiều hơn thì file ghi rõ và nên lọc hẹp lại). Đầu file ghi tên báo cáo,
+  thời điểm xuất, người xuất, bộ lọc, số dòng; số tiền là số thật (cộng
+  được), có dòng **Tổng cộng** cho các cột tiền. Trang Tài chính và Câu hỏi
+  phổ biến cho nhiều sheet (tổng quan và từng bảng).
+- Câu trả lời của trợ lý AI có bảng thì có nút **Xuất Excel** ngay dưới.
+
 ### Đánh giá
 [Đánh giá](/admin/reviews): ẩn đánh giá vi phạm hoặc hiện lại; điểm luật sư
 tính lại theo các đánh giá đang hiện.
