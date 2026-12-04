@@ -97,6 +97,14 @@ _PERSON_WORDS = frozenset(
 )
 _BIRTH = frozenset({"sinh", "sn", "born", "birth", "dob"})
 
+# An age the law sets a limit at ("dưới 16 tuổi", "từ đủ 14 tuổi", "18 tuổi trở
+# lên"): it decides the offence and the penalty, and is no one's. A bare age
+# ("15 tuổi") is someone's and is not kept, nor is a birth year.
+_AGE_LIMIT = re.compile(
+    r"(?:(?:từ\s+đủ|chưa\s+đủ|từ|đủ|dưới|trên)\s+\d{1,2}\s+tuổi(?:\s+trở\s+lên)?"
+    r"|\d{1,2}\s+tuổi\s+trở\s+lên)(?!\w)"
+)
+
 _TONES = "̣̀́̃̉"
 
 
@@ -263,6 +271,11 @@ def build_case_query(
             options.append((start, 2, LEGAL))
         if re.fullmatch(r"\d{1,3}", words[start]) and text[spans[start][1] : spans[start][1] + 1] == "%":
             options.append((start, 1, PLAIN))
+        if age := _AGE_LIMIT.match(text, spans[start][0]):
+            end = start
+            while end < len(words) and spans[end][1] <= age.end():
+                end += 1
+            options.append((start, end - start, LEGAL))
         if _year(words, start, spans, text):
             options.append((start, 1, YEAR))
         if not options:

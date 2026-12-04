@@ -144,6 +144,17 @@ def test_a_birth_year_or_a_date_is_no_year():
         assert build_case_query(query, search=True) == "", query
 
 
+def test_an_age_the_law_sets_a_limit_at_stays_a_bare_age_does_not():
+    query = "tội xâm hại tình dục người dưới 16 tuổi tố giác ở đâu"
+    assert build_case_query(query, search=False) == query
+    assert "từ đủ 14 tuổi" in build_case_query(
+        "người từ đủ 14 tuổi trộm cắp tài sản bị phạt thế nào", search=False
+    )
+    assert "15" not in build_case_query(
+        "em 15 tuổi trộm cắp tài sản bị phạt thế nào", search=False
+    )
+
+
 def test_either_tone_placement_matches():
     assert build_case_query("vận chuyển ma tuý ở Thanh Hoá năm 2024", search=True) == (
         "vận chuyển ma tuý Thanh Hoá năm 2024"
