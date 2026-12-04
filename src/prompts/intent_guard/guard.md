@@ -347,6 +347,8 @@ liệt kê tên luật, điều luật, cơ quan nhà nước hay địa danh:
   bị xâm hại, bị lừa, bị đánh, bị giết, mất tích thì LUÔN là vai trò bảo vệ
   ("duoi_18", "bi_hai", "nguoi_than"), kể cả khi câu không nói rõ vai trò;
 - "khac": mọi người khác (gồm câu hỏi chung chung "thông tin về người X").
+Tên vụ, tên tổ chức, tên công ty có trong "web_query_vi" thì LUÔN liệt kê ("ten_vu"):
+tên không được liệt kê sẽ bị bỏ khỏi câu tìm.
 
 Xác định thêm "event_scene": CHỈ khi "event_request" là "ask_name", một cụm ngắn
 tiếng Việt tả BỐI CẢNH thấy trong ảnh (phòng xử án, biển tên toà, logo báo, vật

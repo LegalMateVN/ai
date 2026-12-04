@@ -71,7 +71,7 @@ from src.services.private_details import (
     scrub_summary_details,
 )
 from src.services.reranker_service import RerankerService
-from src.services.event_query import build_case_query, tells_incident
+from src.services.event_query import build_case_query, may_name_someone, tells_incident
 from src.services.document_validity import (
     VALIDITY_METADATA_KEYS,
     apply_validity_weights,
@@ -2065,13 +2065,21 @@ class AskService:
         may leave (event_query): the guard says the attachment's case is asked
         about or the attachment is news or a scene, or, with no attachment,
         the question or the query tells an incident ("vụ", "mất tích", "bị
-        đánh"). A question about the law of a private paper keeps its own
-        query, names taken out (scrub_private_details)."""
+        đánh") and may name someone (event_query.may_name_someone). A
+        question about the law of a private paper keeps its own query, names
+        taken out (scrub_private_details), and so does one with no
+        attachment and no sign of a name."""
         if state.get("event_request") in ("search", "unverified"):
             return True
         if state.get("attachments"):
             return state.get("attachment_kind") in ("public_event", "other")
-        return tells_incident(state.get("question", ""), *queries)
+        # A question about the law that tells an incident ("bị đánh 15% thì
+        # phạt thế nào") keeps the guard's query unless someone may be named
+        # in it: the lists would take its topic away.
+        texts = (state.get("question", ""), *queries)
+        return tells_incident(*texts) and may_name_someone(
+            texts, state.get("event_names") or ()
+        )
 
     def _event_request(
         self, state: RAGState, classification: IntentClassification

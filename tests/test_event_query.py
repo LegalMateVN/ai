@@ -11,7 +11,7 @@ from src.core.config import get_settings
 from src.services import web_search_service
 from src.services.ask_service import EVENT_TOO_VAGUE_NOTE, AskService
 from src.services.attachment_service import ResolvedAttachment
-from src.services.event_query import build_case_query, tells_incident
+from src.services.event_query import build_case_query, may_name_someone, tells_incident
 from src.services.private_details import public_names
 from src.services.web_search_service import WebResult
 
@@ -159,6 +159,7 @@ def test_either_tone_placement_matches():
         "Trương Thị Mây mất tích 3 ngày",
         "mat tich bao lau thi tuyen bo chet",
         "vu an nay ra sao",
+        "Tim tren web vu an Le Thi Hoa lua dao",
     ],
 )
 def test_words_of_an_incident(text):
@@ -168,6 +169,12 @@ def test_words_of_an_incident(text):
 @pytest.mark.parametrize(
     "text",
     [
+        "bị ép nghỉ việc không lý do được bồi thường thế nào",
+        "thủ tục giải quyết vụ án tranh chấp đất đai không có sổ đỏ",
+        "vụ kiện đòi nợ không có giấy vay cần chứng cứ gì",
+        "án phí vụ án dân sự là bao nhiêu",
+        "thời hạn kháng cáo vụ án ly hôn chia tài sản chung",
+        "an phi vu an dan su la bao nhieu",
         "nghĩa vụ quân sự là gì",
         "dịch vụ cầm đồ cần giấy phép gì",
         "lợi dụng chức vụ để vụ lợi",
@@ -177,6 +184,36 @@ def test_words_of_an_incident(text):
 )
 def test_no_incident(text):
     assert not tells_incident(text)
+
+
+@pytest.mark.parametrize(
+    "text, names",
+    [
+        ("vụ án Rơ Châm Hyin bị đánh ở Gia Lai", ()),
+        ("Tim tren web vu an Le Thi Hoa lua dao", ()),
+        ("tim tren web vu an le thi hoa lua dao", ()),
+        ("vụ chị Mây mất tích ở Nghệ An", ()),
+        ("Vụ Vạn Thịnh Phát diễn biến thế nào?", ()),
+        ("vụ con bé bị đánh", (("Mây", "duoi_18"),)),
+    ],
+)
+def test_a_sign_of_a_name(text, names):
+    assert may_name_someone([text], names)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Tìm trên web: bị đánh gây thương tích 15% thì phạt thế nào theo Bộ luật Hình sự",
+        "vụ cháy ở Hà Nội năm 2023 xử lý thế nào",
+        "Tòa án nhân dân TP Hà Nội xử vụ án giết người thế nào",
+        "Luật Đất đai quy định vụ tranh chấp ranh giới thế nào",
+        "tư vấn văn bản hợp đồng, giá thị trường",
+        "BLHS quy định vụ án giết người thế nào",
+    ],
+)
+def test_no_sign_of_a_name(text):
+    assert not may_name_someone([text], (("Vạn Thịnh Phát", "ten_vu"),))
 
 
 def test_a_case_name_the_user_types_for_their_own_is_not_public():
@@ -232,6 +269,28 @@ def test_no_attachment_a_question_about_the_law_is_kept(service):
     assert service.seen == [
         "tội cố ý gây thương tích 15% bị phạt thế nào theo Bộ luật Hình sự"
     ]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        # Questions about the law with words of an incident and no name: the
+        # guard's query is searched as on develop (review of ai#68).
+        "bị ép nghỉ việc không lý do được bồi thường thế nào",
+        "công ty bị ép ký đơn xin nghỉ việc có đòi trợ cấp thôi việc được không",
+        "thủ tục giải quyết vụ án tranh chấp đất đai không có sổ đỏ",
+        "vụ kiện đòi nợ không có giấy vay cần chứng cứ gì",
+        "án phí vụ án dân sự là bao nhiêu",
+        "bị lừa chuyển khoản nhầm ngân hàng có phong tỏa được không",
+        "bị lừa mua đất nền dự án chưa đủ pháp lý có đòi lại tiền cọc được không",
+        "vợ chồng mất tích bao lâu thì được ly hôn",
+        "thời hạn kháng cáo vụ án ly hôn chia tài sản chung",
+        "mức phạt nồng độ cồn xe máy gây tai nạn",
+    ],
+)
+def test_no_attachment_a_question_about_the_law_keeps_the_guards_query(service, query):
+    service._web_search_node({"question": query, "web_query_vi": query})
+    assert service.seen == [query]
 
 
 def test_no_incident_no_change(service):
