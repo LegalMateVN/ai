@@ -164,16 +164,53 @@ _PRIVATE_PERSON = re.compile(
 TURN_BREAK = "\x1e"
 
 
+# The same, typed without diacritics ("con gai toi"): only read so when the
+# turn has none at all, "toi" may then be "tội" too, which only costs a search.
+_REQUEST_BARE = re.compile(
+    r"\b(?:cho|giup|gium|ho|ke|bao|noi)\s+(?:cho\s+)?(?:toi|minh|tui|to)\b|"
+    r"\b(?:toi|minh|tui|to)\s+(?:muon|hoi|can|tim|xin|nho|nghe|doc|dang\s+(?:hoi|tim))\b"
+)
+_OWN_BARE = re.compile(r"\b(?:toi|minh|tui|tao)\b")
+_PRIVATE_PERSON_BARE = re.compile(
+    r"\b(?:con\s+(?:gai|trai|ruot|nuoi|rieng|dau|re|cua)|chau|be|em\s+(?:gai|trai|be)|"
+    r"(?:anh|chi|em)\s+(?:ruot|ho|re|dau)|(?:ong|ba)\s+(?:noi|ngoai)|hang\s+xom|"
+    r"nguoi\s+(?:yeu|than|quen|nha|tinh|lam\s+chung)|ban\s+(?:gai|trai|than|hoc|cung)|"
+    r"ho\s+hang|vo|chong|me|cha|bo|nan\s+nhan|bi\s+hai|nhan\s+chung|hoc\s+sinh|"
+    r"tre\s+em|thieu\s+nien|lop\s+\d|(?:\d|1[0-7])\s+tuoi)\b"
+)
+# And in English.
+_REQUEST_EN = re.compile(
+    r"\b(?:tell|give|show|help|find|send)\s+me\b|"
+    r"\bi(?:'m|\s+am)?\s+(?:want|need|would\s+like|looking|asking|ask)\b",
+    re.IGNORECASE,
+)
+_PRIVATE_EN = re.compile(
+    r"\b(?:my|our|mine|me|myself|i|i'm|i\s+am|daughter|son|child|kid|wife|husband|"
+    r"mother|father|mom|mum|dad|brother|sister|cousin|neighbou?r|boyfriend|girlfriend|"
+    r"partner|relative|victim|witness|student|pupil|grade\s+\d|minor|"
+    r"(?:\d|1[0-7])[\s-]+years?[\s-]+old)\b",
+    re.IGNORECASE,
+)
+# Between the user's turns in `typed`.
+TURN_BREAK = "\x1e"
+
+
 def _is_private_person(name: str, typed: str) -> bool:
-    """Whether a turn that names `name` is about the asker or one of their own,
-    a victim, a witness or a child. Wide on purpose: wrongly so only costs a
-    search, and it is asked only of a name whose one claim is being typed."""
+    """Whether the user's turns say the asker, one of their own, a victim, a
+    witness or a child is concerned, so that a name the user typed may be
+    one of theirs. Every turn counts, not only the one with the name: the
+    first may say "my daughter" and the next give her name. Wide on purpose:
+    wrongly so only costs a search."""
     for turn in typed.split(TURN_BREAK):
-        if not _is_typed(name, turn):
-            continue
-        rest = _REQUEST.sub(" ", turn)
-        if _OWN.search(rest) or _PRIVATE_PERSON.search(rest):
+        rest = _without_name(turn, name)
+        if _PRIVATE_EN.search(_REQUEST_EN.sub(" ", rest)):
             return True
+        if _OWN.search(_REQUEST.sub(" ", rest)) or _PRIVATE_PERSON.search(rest):
+            return True
+        if not any(unicodedata.combining(char) or char in "đĐ" for char in unicodedata.normalize("NFD", turn)):
+            bare = _REQUEST_BARE.sub(" ", bare_text(_REQUEST_EN.sub(" ", rest)))
+            if _OWN_BARE.search(bare) or _PRIVATE_PERSON_BARE.search(bare):
+                return True
     return False
 
 
