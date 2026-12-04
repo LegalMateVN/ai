@@ -73,6 +73,7 @@ _NOT_A_NAME = frozenset(
 # ("bé Nguyễn Thị A"), whatever role the model gave it.
 _RELATION = re.compile(
     r"(?:^|\W)(?:em\s+bé|bé|cháu|em|con|nạn\s+nhân|bị\s+hại|người\s+bị\s+hại|"
+    r"tôi(?=\s+(?:là|tên))|mình(?=\s+(?:là|tên))|tên\s+(?:của\s+)?(?:tôi|mình)|"
     r"nhân\s+chứng|vợ|chồng|mẹ|cha|bố|ba|anh\s+trai|chị\s+gái|em\s+trai|em\s+gái)"
     r"(?:\s+(?:gái|trai|là|tên))*\s*[:,]?\s*$",
     re.IGNORECASE,
@@ -153,6 +154,60 @@ def _is_relation(name: str, *texts: str) -> bool:
     )
 
 
+def _without_name(text: str, name: str) -> str:
+    """Also when the model spelled it with other tones. One word alone is
+    matched as it is ("Mai" is not "mại")."""
+    text = _without(text, name)
+    wanted = bare_text(name).split()
+    if len(wanted) < 2:
+        return text
+    words = list(re.finditer(r"\w+", text))
+    for start in range(len(words) - len(wanted), -1, -1):
+        found = words[start : start + len(wanted)]
+        if [bare_text(word.group()) for word in found] == wanted:
+            text = text[: found[0].start()] + " " + text[found[-1].end() :]
+            words = list(re.finditer(r"\w+", text))
+    return text
+
+
+def _is_typed(name: str, typed: str) -> bool:
+    return f" {bare_text(name)} " in f" {bare_text(typed)} "
+
+
+def bare_text(text: str) -> str:
+    """Lowercase words without diacritics."""
+    decomposed = unicodedata.normalize("NFD", text.lower()).replace("đ", "d")
+    kept = "".join(char for char in decomposed if not unicodedata.combining(char))
+    return " ".join(re.findall(r"\w+", kept))
+
+
+def as_typed(name: str, typed: str) -> str:
+    """`name` as the user spelled it: the model sometimes gets a tone wrong
+    ("Đoản" for "Đoàn"). Unchanged when the user wrote it without diacritics."""
+    words = re.findall(r"\w+", unicodedata.normalize("NFC", typed))
+    wanted = bare_text(name).split()
+    for start in range(len(words) - len(wanted) + 1) if wanted else ():
+        found = words[start : start + len(wanted)]
+        spelled = " ".join(found)
+        if [bare_text(word) for word in found] == wanted and bare_text(spelled) != spelled.lower():
+            return spelled
+    return name
+
+
+_GENERIC = frozenset(
+    "vu an viec su thong tin ve cua trong anh tep file hinh nay do ket qua dien bien xet xu "
+    "toa tuyen khoi to bi cao can tin tuc nguoi ong ba chi em co chu be chau con la va voi "
+    "gi the nao ra sao hien nay moi nhat tim tren web mang cho toi biet giup hoi dieu tra "
+    "phien so tham phuc noi dung chi tiet lien quan den mot nhung cac".split()
+)
+
+
+def is_generic(query: str) -> bool:
+    """Nothing left to look a case up by ("thông tin về vụ án"): searching it
+    would bring some other case."""
+    return set(bare_text(query).split()) <= _GENERIC
+
+
 def _without(text: str, name: str, *, any_case: bool = True) -> str:
     flags = re.IGNORECASE if any_case else 0
     return re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " ", text, flags=flags)
@@ -164,6 +219,7 @@ def scrub_private_details(
     event_names: tuple[tuple[str, str], ...] = (),
     public_event: bool = False,
     question: str = "",
+    typed: str = "",
 ) -> str:
     """`query` without the private details of `attachments`, and without the
     names `event_names` says must never be searched. `public_event`: the
@@ -175,7 +231,12 @@ def scrub_private_details(
         (" ".join(unicodedata.normalize("NFC", name).split()), role)
         for name, role in event_names
     ]
-    asked = " ".join(unicodedata.normalize("NFC", question).split())
+    asked = " ".join(unicodedata.normalize("NFC", f"{typed} {question}").split())
+    # "The user typed it" is checked, not taken from the model.
+    names = [
+        (name, "khac" if role == "nguoi_dung_neu" and not _is_typed(name, asked) else role)
+        for name, role in names
+    ]
     names = [
         (name, "bi_hai" if role != "ten_vu" and _is_relation(name, asked, text) else role)
         for name, role in names
@@ -190,7 +251,7 @@ def scrub_private_details(
         and (role in _PROTECTED_ROLES or name.split()[0].lower() not in _LEGAL_START)
     }
     for name in sorted(never, key=len, reverse=True):
-        text = _without(text, name)
+        text = _without_name(text, name)
     if attachments and not public_event:
         # A private paper's names, whatever their role: a judgment or a post
         # about "a case" is someone's own. Only a case the user names stays.
