@@ -19,6 +19,7 @@ EXPECTED_NODES = {
     "generate_web",
     "reformat",
     "fallback",
+    "ask_event_name",
     "lawyer_lookup",
     "platform_guide",
     "staff_data",

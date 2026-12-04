@@ -385,6 +385,22 @@ is sent again and treated the same; one only the conversation's summary still
 tells has its names and numbers taken out too, unless the user types them in
 the current question.
 
+**A public case in the attachment.** The guard says what the attachment is
+(`attachment_kind`; unclear means `private_document`) and what the question wants
+about the case (`event_request`). `AskService._event_request` has the last word:
+- `search`: news from a press or state source, or a case the user names
+  themselves, goes straight to the web. This is the one exception to "topic
+  only": the case's name, and the person it is named after when they are a
+  defendant, an official or a name the user typed, may be in the query. Victims,
+  witnesses, minors, relatives and the user themselves never are, whoever typed
+  the name (`private_details.py`, `event_names`).
+- `ask_name`: nothing in the picture or the question names the case, so the turn
+  asks (`ask_event_name`, status `clarify`) and the next turn searches for the
+  name given. No one is recognised by their face or described.
+- `unverified`: asked about like a case but not one that may be looked up (a private
+  paper, a picture without a source): the case is not searched for (at most the
+  usual topic-only search), and the answer tells nothing in it as fact.
+
 ### Conversation memory
 
 Each prompt that reads the conversation (`generate`, `generate_web`,
