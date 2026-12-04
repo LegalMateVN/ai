@@ -62,6 +62,8 @@ from src.services.staff_data_client import StaffDataClient
 from src.services.node_metrics_service import NodeMetricsRecorder
 from src.services.private_details import (
     PUBLIC_ROLES,
+    as_typed,
+    is_generic,
     scrub_private_details,
     scrub_summary_details,
 )
@@ -1222,9 +1224,8 @@ class AskService:
                 "question_vi": classification.question_vi,
                 "retrieval_query_vi": classification.retrieval_query_vi,
                 "wants_web_search": classification.wants_web_search,
-                "web_query_vi": classification.web_query_vi,
                 "event_request": self._event_request(state, classification),
-                "event_names": classification.event_names,
+                **self._event_names(state, classification),
                 "event_scene": classification.event_scene,
                 "practice_area": classification.practice_area,
                 "token_usage": usage,
@@ -1650,8 +1651,10 @@ class AskService:
                             state.get("event_names") or (),
                             public_event=state.get("event_request") == "search",
                             question=state.get("question", ""),
+                            typed=self._typed_by_user(state),
                         )
                     )
+                    and not is_generic(scrubbed)
                 ]
             if state.get("history_summary"):
                 # A file too far back to be sent again may still be told in
@@ -1673,6 +1676,12 @@ class AskService:
                         )
                     )
                 ]
+            # Nothing to look the case up by once the names are out.
+            unsearched = (
+                {"event_request": "unverified"}
+                if not queries and state.get("event_request") == "search"
+                else {}
+            )
             results = []
             for query in queries:
                 self._log_node("web_search", query[:80])
@@ -1687,9 +1696,11 @@ class AskService:
                     "web_found": False,
                     "reference_text": state.get("reference_text") or "",
                     "citations": state.get("citations") or [],
+                    **unsearched,
                 }
             reference_text, citations = self._build_web_reference(results)
             return {
+                **unsearched,
                 "web_searched": True,
                 "web_found": bool(results),
                 "reference_text": reference_text,
@@ -2047,6 +2058,38 @@ class AskService:
             last is not None and history[last].status == AskStatus.CLARIFY.value
         )
         return request if request == "ask_name" and not clarified else "none"
+
+    def _typed_by_user(self, state: RAGState) -> str:
+        return "\n".join(
+            [
+                turn.content
+                for turn in state.get("history", [])
+                if turn.role == ChatRole.USER
+            ]
+            + [state.get("question", "")]
+        )
+
+    def _event_names(self, state: RAGState, classification: IntentClassification) -> dict:
+        """event_names and web_query_vi, names as the user spelled them. A
+        name typed right after we asked for one answers that question, also
+        when the guard calls it "khac"; a protected role stays what it is."""
+        typed = self._typed_by_user(state)
+        asked = self._just_asked_event_name(state)
+        question = state.get("question", "")
+        names, query = [], classification.web_query_vi
+        retrieval = classification.retrieval_query_vi
+        for name, role in classification.event_names:
+            spelled = as_typed(name, typed)
+            if asked and role == "khac" and as_typed(name, question).lower() in question.lower():
+                role = "nguoi_dung_neu"
+            if spelled != name:
+                query, retrieval = (q.replace(name, spelled) for q in (query, retrieval))
+            names.append((spelled, role))
+        return {
+            "event_names": tuple(names),
+            "web_query_vi": query,
+            "retrieval_query_vi": retrieval,
+        }
 
     def _just_asked_event_name(self, state: RAGState) -> bool:
         """Whether the last answer asked what the case is called. It and the

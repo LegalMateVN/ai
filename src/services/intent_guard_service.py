@@ -116,26 +116,36 @@ ATTACHMENT_KINDS = frozenset({"none", "private_document", "public_event", "other
 EVENT_REQUESTS = frozenset({"none", "search", "ask_name"})
 
 
-# A post retelling "a case" is someone's own, and so is a page about a paper.
+# A post retelling "a case" is someone's own, and so is a paper, whoever
+# issued it (a summons, an indictment): a title on it wins over its issuer.
 _PRIVATE_SOURCE = re.compile(
     r"facebook|\bfb\b|zalo|tiktok|youtube|messenger|instagram|threads|twitter|x\.com|"
     r"telegram|viber|linkedin|reddit|group|nhóm|fanpage|diễn đàn|hợp đồng|bản án|"
-    r"quyết định|căn cước|chứng minh|giấy chứng nhận|đơn |biên bản|khách hàng",
+    r"quyết định|căn cước|chứng minh|giấy\s|đơn\s|biên bản|khách hàng|cáo trạng|"
+    r"kết luận|thông báo|thụ lý|triệu tập|tống đạt|lệnh\s|lý lịch|phiếu|trích lục|"
+    r"kháng cáo|kháng nghị|công văn|bản khai|lời khai|hồ sơ|uỷ quyền|ủy quyền",
     re.IGNORECASE,
 )
+# The press by name or by its own site, the state by its portal: not any site
+# (a shop's, a company's) and not an authority's name, which its papers bear.
 _PUBLIC_SOURCE = re.compile(
-    r"\w\.(?:vn|com|net|org)\b|\bbáo\b|tạp chí|\bđài\b|truyền hình|thông tấn|\bvtv|\bvov\b|"
-    r"\bhtv|\bantv|cổng thông tin|online|công an|viện kiểm sát|toà án|tòa án|bộ tư pháp|"
-    r"vnexpress|tuổi trẻ|thanh niên|dân trí|vietnamnet|zing|lao động|tiền phong|nhân dân|"
-    r"pháp luật|người lao động|vietnamplus|soha|cafef|kenh14",
+    r"(?<!thông )\bbáo\b(?!\s+(?:cáo|giá|nợ|có))|tạp chí|đài truyền hình|đài tiếng nói|"
+    r"truyền hình|thông tấn|cổng thông tin|trang thông tin điện tử|\.gov\.vn\b|"
+    r"\bvtv\d*\b|\bvov\d*\b|\bhtv\d*\b|\bantv\b|vnexpress|tuổi trẻ online|"
+    r"vietnamnet|vietnamplus|\bznews|zingnews|\bzing\.vn|\bsoha\b|cafef|kenh14|dân trí|"
+    r"(?<![\w-])(?:tuoitre|thanhnien|dantri|laodong|tienphong|nhandan|plo|phapluat|"
+    r"nld|cand|congan|baochinhphu|sggp|hanoimoi|vneconomy|vtcnews|24h)\.(?:com\.)?vn\b",
     re.IGNORECASE,
 )
+_EMAIL = re.compile(r"\S+@\S+")
 
 
 def is_public_source(sources: tuple[str, ...]) -> bool:
     """Whether an attachment's sources are the press or the state, and nothing
     that makes it someone's own."""
-    names = [unicodedata.normalize("NFC", source) for source in sources]
+    names = [
+        _EMAIL.sub(" ", unicodedata.normalize("NFC", source)) for source in sources
+    ]
     return any(_PUBLIC_SOURCE.search(name) for name in names) and not any(
         _PRIVATE_SOURCE.search(name) for name in names
     )
@@ -154,14 +164,22 @@ def _has_diacritics(text: str) -> bool:
     )
 
 
+def _bare(word: str) -> str:
+    decomposed = unicodedata.normalize("NFD", word.lower()).replace("đ", "d")
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
 def _web_query(raw: object, retrieval_query_vi: str) -> str:
     """The web query, or "" (the retrieval query is searched instead, see
     AskService._web_search_node) when the model wrote it without diacritics:
-    Vietnamese sites barely match that."""
+    Vietnamese sites barely match that. Told by words the retrieval query has
+    with them, so names alone ("VinFast Evergrande") stay."""
     query = str(raw or "").strip()
-    if not _has_diacritics(query) and _has_diacritics(retrieval_query_vi):
-        return ""
-    return query
+    if _has_diacritics(query):
+        return query
+    words = set(re.findall(r"\w+", unicodedata.normalize("NFC", retrieval_query_vi.lower())))
+    stripped = {_bare(word) for word in words if _has_diacritics(word)} - words
+    return "" if stripped & set(re.findall(r"\w+", query.lower())) else query
 
 
 def _one_of(raw: object, allowed: frozenset[str], default: str) -> str:
