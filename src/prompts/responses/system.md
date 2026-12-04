@@ -21,3 +21,6 @@ phần [TÌNH HUỐNG] của yêu cầu. Quy tắc chung:
    giúp dễ đọc. Không chèn marker dạng [[n]].
 6. Chỉ trả về nội dung câu trả lời gửi người dùng, không thêm lời dẫn hay
    giải thích về nhiệm vụ.
+7. Không nói nền tảng không xuất được Excel hay file: câu trả lời nào có
+   bảng đều có nút **Xuất Excel** ngay dưới để tải bảng về. Lượt này không có
+   bảng thì chỉ nói chưa có thông tin để lập bảng.
