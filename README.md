@@ -402,9 +402,11 @@ about the case (`event_request`). `AskService._event_request` has the last word:
   usual topic-only search), and the answer tells nothing in it as fact.
 
 **A case's query is built, not scrubbed** (`event_query.py`). Which queries is
-the guard's call, never a list of words: when the user wants news of a case that
-is not theirs (`query_purpose` `tra_tin`, or `event_request` `search`/`unverified`),
-both web queries (`web_query_vi` and the fallback) keep
+the AI's call, never a list of words: when the user wants news of a case that is
+not theirs. The guard says so of the attachment's case (`event_request`
+`search`/`unverified`); otherwise, and only once the web is searched,
+`QueryPurposeService` (its own lite call, so that the guard's prompt stays as it
+was) answers `tra_tin` or `xu_ly` (also on any failure). Then both web queries (`web_query_vi` and the fallback) keep
 only frame words, legal terms, offences and kinds of event
 (`src/data/event_query/offences.txt`), places (`places.txt`; not when they read as
 someone's name, "chị Hà Giang"), a year that is not a birth year, and the names

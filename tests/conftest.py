@@ -74,3 +74,23 @@ def pytest_configure(config):
         "markers",
         "real_conditions_query: keep ConditionsQueryService.write unstubbed",
     )
+    config.addinivalue_line(
+        "markers",
+        "real_query_purpose: keep QueryPurposeService.classify unstubbed",
+    )
+
+
+@pytest.fixture(autouse=True)
+def no_real_query_purpose(monkeypatch, request):
+    """AskService asks QueryPurposeService (a lite Gemini call) when it
+    searches the web — with a fake key it would go to the network. Default:
+    "xu_ly", instantly. Tests of the call itself opt out with
+    @pytest.mark.real_query_purpose."""
+    if request.node.get_closest_marker("real_query_purpose"):
+        return
+    from src.schemas.token_usage import TokenUsage
+    from src.services.query_purpose_service import QueryPurposeService
+
+    monkeypatch.setattr(
+        QueryPurposeService, "classify", lambda self, *a, **k: ("xu_ly", TokenUsage())
+    )

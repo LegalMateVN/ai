@@ -39,6 +39,7 @@ from src.services.chat_history import (
 )
 from src.services.citation_formatter import CitationFormatter
 from src.services.conditions_query_service import ConditionsQueryService
+from src.services.query_purpose_service import QueryPurposeService
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
 from src.services.embedding_service import EmbeddingService
 from src.services.generation_service import (
@@ -416,7 +417,8 @@ class RAGState(TypedDict, total=False):
     event_request: str
     event_names: tuple[tuple[str, str], ...]
     event_scene: str
-    # IntentClassification.query_purpose: see _is_case_query.
+    # QueryPurposeService's answer, asked when the web is searched: see
+    # _is_case_query.
     query_purpose: str
     # The case was not looked up: its query had nothing to find it by
     # (event_query.build_case_query).
@@ -474,6 +476,8 @@ class AskService:
         # The conditions search (_maybe_start_conditions_search) runs on
         # its own thread with its own embedder.
         self.conditions_query = ConditionsQueryService(provider)
+        # Asked only when the web is searched (_is_case_query).
+        self.query_purpose = QueryPurposeService(provider)
         self.conditions_embedder = EmbeddingService(provider)
         self._conditions_search = None
         self.generator = GenerationService(provider, model)
@@ -1246,7 +1250,6 @@ class AskService:
                 "event_request": self._event_request(state, classification),
                 **self._event_names(state, classification),
                 "event_scene": classification.event_scene,
-                "query_purpose": classification.query_purpose,
                 "practice_area": classification.practice_area,
                 "token_usage": usage,
             }
@@ -1658,7 +1661,7 @@ class AskService:
                 )
                 if q
             ]
-            case = self._is_case_query(state)
+            case, purpose_state = self._is_case_query(state)
             event_names = state.get("event_names") or ()
             if not case:
                 # Asked about the law or one's own situation: the topic is
@@ -1748,6 +1751,7 @@ class AskService:
                 # Keep the documents found: the file is answered with them.
                 # (Asked to search the web straight away, there are none.)
                 return {
+                    **purpose_state,
                     "web_searched": True,
                     "web_found": False,
                     "reference_text": state.get("reference_text") or "",
@@ -1756,6 +1760,7 @@ class AskService:
                 }
             reference_text, citations = self._build_web_reference(results)
             return {
+                **purpose_state,
                 **unsearched,
                 "web_searched": True,
                 "web_found": bool(results),
@@ -2075,15 +2080,26 @@ class AskService:
             return f"{EVENT_UNSEARCHED_NOTE}\n{EVENT_TOO_VAGUE_NOTE}"
         return EVENT_UNSEARCHED_NOTE if request in ("search", "unverified") else ""
 
-    def _is_case_query(self, state: RAGState) -> bool:
+    def _is_case_query(self, state: RAGState) -> tuple[bool, dict]:
         """Whether the web query is built from what may leave (event_query):
-        the user wants news of a case that is not theirs. The guard says so
-        (query_purpose "tra_tin", or event_request "search"/"unverified" about
-        the attachment's case), never a list of words. Otherwise the query
-        keeps its topic and no person's name (_web_search_node)."""
-        return state.get("query_purpose") == "tra_tin" or state.get(
-            "event_request"
-        ) in ("search", "unverified")
+        the user wants news of a case that is not theirs. Told by the AI,
+        never a list of words: the guard already says so about the
+        attachment's case (event_request "search"/"unverified"); otherwise
+        QueryPurposeService is asked, here, only now that the web is
+        searched. Otherwise the query keeps its topic and no person's name
+        (_web_search_node). Also returns what goes into the state."""
+        if state.get("event_request") in ("search", "unverified"):
+            return True, {}
+        if state.get("query_purpose"):
+            return state["query_purpose"] == "tra_tin", {}
+        purpose, usage = self.query_purpose.classify(
+            state.get("question", ""), state.get("guard_history_text", "")
+        )
+        self._log_node("query_purpose", purpose)
+        return purpose == "tra_tin", {
+            "query_purpose": purpose,
+            "token_usage": state.get("token_usage", TokenUsage()) + usage,
+        }
 
     def _event_request(
         self, state: RAGState, classification: IntentClassification

@@ -802,12 +802,3 @@ def test_a_text_files_source_must_be_in_the_file(dummy_settings_env):
         _parsed([_news("bài đăng của tôi")], **fields).attachment_kind
         == "private_document"
     )
-
-
-@pytest.mark.parametrize(
-    "raw, expected",
-    [("tra_tin", "tra_tin"), ("xu_ly", "xu_ly"), (None, "xu_ly"), ("tin", "xu_ly"), (1, "xu_ly")],
-)
-def test_query_purpose_unclear_is_ones_own_situation(dummy_settings_env, raw, expected):
-    fields = {} if raw is None else {"query_purpose": raw}
-    assert _parsed(**fields).query_purpose == expected

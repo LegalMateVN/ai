@@ -110,16 +110,10 @@ class IntentClassification(NamedTuple):
     event_names: tuple[tuple[str, str], ...] = ()
     # What an "ask_name" picture shows apart from its people.
     event_scene: str = ""
-    # What the user asks for: "tra_tin" (news of a case that is not theirs:
-    # the web query is built from what may leave, event_query) or "xu_ly"
-    # (the law, or what to do about their own or their family's situation:
-    # the query keeps its topic and no person's name). Unclear is "xu_ly".
-    query_purpose: str = "xu_ly"
 
 
 ATTACHMENT_KINDS = frozenset({"none", "private_document", "public_event", "other"})
 EVENT_REQUESTS = frozenset({"none", "search", "ask_name"})
-QUERY_PURPOSES = frozenset({"tra_tin", "xu_ly"})
 
 
 # A post retelling "a case" is someone's own, and so is a paper, whoever
@@ -487,11 +481,6 @@ class IntentGuardService:
                     ),
                     event_names=_event_names(data.get("event_names")),
                     event_scene=str(data.get("event_scene") or "").strip(),
-                    query_purpose=(
-                        _one_of(data.get("query_purpose"), QUERY_PURPOSES, "xu_ly")
-                        if intent == AskIntent.LEGAL
-                        else "xu_ly"
-                    ),
                 )
 
             except Exception as exc:

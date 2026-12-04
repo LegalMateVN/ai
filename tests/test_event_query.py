@@ -13,6 +13,8 @@ from src.services.ask_service import EVENT_TOO_VAGUE_NOTE, AskService
 from src.services.attachment_service import ResolvedAttachment
 from src.services.event_query import build_case_query
 from src.services.private_details import public_names
+from src.services.query_purpose_service import QueryPurposeService
+from src.schemas.token_usage import TokenUsage
 from src.services.web_search_service import WebResult
 
 IMAGE = ResolvedAttachment("anh.jpg", "image/jpeg", b"x", None)
@@ -348,3 +350,84 @@ def test_the_fallback_query_is_built_too(service, monkeypatch):
 def test_the_answer_tells_what_only_the_file_says_as_the_files():
     for name in ("system.md", "system_web.md"):
         assert '"ảnh ghi..."' in (PROMPTS / name).read_text(encoding="utf-8")
+
+
+# --- Asking what the user wants, only when the web is searched ---------------
+
+
+def test_the_purpose_is_asked_only_when_the_web_is_searched(service, monkeypatch):
+    asked = []
+    monkeypatch.setattr(
+        service.query_purpose,
+        "classify",
+        lambda question, history="": asked.append(question) or ("tra_tin", TokenUsage()),
+    )
+    state = {
+        "question": "Tìm trên web vụ Trương Thị Mây mất tích ở Nghệ An",
+        "web_query_vi": "vụ Trương Thị Mây mất tích ở Nghệ An",
+    }
+    state.update(service._web_search_node(state))
+    assert asked == [state["question"]]
+    assert state["query_purpose"] == "tra_tin"
+    assert service.seen == ["vụ mất tích Nghệ An"]
+
+
+def test_the_guard_already_knows_the_attachments_case(service, monkeypatch):
+    monkeypatch.setattr(
+        service.query_purpose,
+        "classify",
+        lambda *a, **k: pytest.fail("not asked: event_request says it"),
+    )
+    service._web_search_node(
+        {
+            "question": "Cho tôi biết thông tin về vụ án trong ảnh này",
+            "web_query_vi": "vụ án Vạn Thịnh Phát kết quả xét xử",
+            "attachments": [IMAGE],
+            "event_request": "search",
+            "event_names": (("Vạn Thịnh Phát", "ten_vu"),),
+        }
+    )
+    assert service.seen == ["vụ án Vạn Thịnh Phát kết quả xét xử"]
+
+
+def _purpose_service(text=None, error=None):
+    service = QueryPurposeService.__new__(QueryPurposeService)
+    service.settings = type(
+        "S",
+        (),
+        {
+            "intent_guard_model": "m",
+            "conditions_query_thinking_budget": 0,
+            "conditions_query_timeout_seconds": 1.0,
+        },
+    )()
+
+    class _Models:
+        def generate_content(self, **kwargs):
+            if error:
+                raise error
+
+            class _Response:
+                usage_metadata = None
+
+            _Response.text = text
+            return _Response()
+
+    service.client = type("C", (), {"models": _Models()})()
+    return service
+
+
+@pytest.mark.real_query_purpose
+@pytest.mark.parametrize(
+    "text, error, expected",
+    [
+        ('{"query_purpose": "tra_tin"}', None, "tra_tin"),
+        ('{"query_purpose": "xu_ly"}', None, "xu_ly"),
+        ('{"query_purpose": "khac"}', None, "xu_ly"),
+        ("not json", None, "xu_ly"),
+        (None, TimeoutError("timed out"), "xu_ly"),
+    ],
+)
+def test_an_unclear_or_failed_answer_sends_no_name(text, error, expected):
+    purpose, _ = _purpose_service(text, error).classify("câu hỏi")
+    assert purpose == expected
