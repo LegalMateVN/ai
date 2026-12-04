@@ -221,6 +221,39 @@ def test_anything_else_keeps_the_usual_path(web_env, monkeypatch, kind):
     assert service._route_intent(state) == "hop_le"
 
 
+@pytest.mark.parametrize("kind", ["private_document", "other"])
+def test_a_case_not_looked_up_is_not_told_as_fact(web_env, monkeypatch, kind):
+    """A news picture the guard took for a private paper: nothing goes to the
+    web, and the answer is told that nothing in it is confirmed."""
+    service, seen = _service(
+        monkeypatch, attachment_kind=kind, event_request="search", web_query_vi="vụ án X"
+    )
+    state = {"question": "thông tin vụ này", "attachments": [IMAGE]}
+    state.update(service._intent_guard_node(state))
+    assert state["event_request"] == "unverified"
+    assert service._route_intent(state) == "hop_le"
+    assert ask_service.EVENT_UNSEARCHED_NOTE in service._question_for_answer(state, False)
+    assert "Hệ thống" not in service._question_for_answer(state, True)
+    assert seen["queries"] == []
+
+
+def test_the_note_is_only_for_a_case(web_env, monkeypatch):
+    service, _ = _service(monkeypatch, attachment_kind="private_document")
+    state = {"question": "hợp đồng này có hợp lệ không", "attachments": [IMAGE]}
+    state.update(service._intent_guard_node(state))
+    assert service._question_for_answer(state, False) == state["question"]
+
+
+def test_a_case_searched_in_vain_says_the_web_was_searched(web_env, monkeypatch):
+    service, _ = _service(
+        monkeypatch, attachment_kind="public_event", event_request="search"
+    )
+    state = {"question": "thông tin vụ này", "attachments": [IMAGE]}
+    state.update(service._intent_guard_node(state))
+    state["web_searched"] = True
+    assert ask_service.EVENT_UNVERIFIED_NOTE in service._question_for_answer(state, False)
+
+
 def test_nothing_names_the_case_so_it_is_asked(web_env, monkeypatch):
     service, seen = _service(
         monkeypatch,

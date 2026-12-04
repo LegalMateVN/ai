@@ -196,6 +196,15 @@ EVENT_UNVERIFIED_NOTE = (
     "đoạt\"). Không nêu tên nạn nhân, người dưới 18 tuổi, nhân chứng, người thân. "
     "Khuyên đối chiếu báo chính thống hoặc cơ quan chức năng.)"
 )
+# The same when the case was not looked up at all: a picture the guard took for
+# a private paper, or web search being off.
+EVENT_UNSEARCHED_NOTE = (
+    "(Hệ thống KHÔNG tra cứu vụ việc này trên web. Nói rõ thông tin trong ảnh/tệp "
+    "chưa được kiểm chứng, có thể sai hoặc cũ. Chỉ nêu ảnh/tệp VIẾT gì, mỗi ý đều "
+    "gắn với \"ảnh ghi\", không viết như sự việc đã xảy ra (không viết \"đã bị khởi "
+    "tố\", \"đã chiếm đoạt\"). Không nêu tên nạn nhân, người dưới 18 tuổi, nhân "
+    "chứng, người thân. Khuyên đối chiếu báo chính thống hoặc cơ quan chức năng.)"
+)
 
 # Translating thought-summary headings for the stream's status line (see
 # ThoughtStatuses): off the answer's path, so a slow translation never
@@ -386,7 +395,8 @@ class RAGState(TypedDict, total=False):
     wants_web_search: bool
     web_query_vi: str
     # See IntentClassification.event_* and _event_request: "search" looks the
-    # case in the attachment up on the web, "ask_name" asks what it is called.
+    # case in the attachment up on the web, "ask_name" asks what it is called,
+    # "unverified" does neither but tells nothing in it as fact.
     event_request: str
     event_names: tuple[tuple[str, str], ...]
     event_scene: str
@@ -1700,20 +1710,13 @@ class AskService:
             if target and target != (state.get("question_vi") or question).strip():
                 note += f". Câu hỏi pháp lý cần trả lời: {target}"
             note += ")"
-            if (
-                not web
-                and state.get("web_searched")
-                and state.get("event_request") == "search"
-            ):
-                note += f"\n{EVENT_UNVERIFIED_NOTE}"
+            if not web and (event_note := self._event_note(state)):
+                note += f"\n{event_note}"
             return f"{question}\n{note}"
+        if not web and (event_note := self._event_note(state)):
+            return f"{question}\n{event_note}"
         if not web and state.get("web_searched"):
-            note = (
-                EVENT_UNVERIFIED_NOTE
-                if state.get("event_request") == "search"
-                else ATTACHMENT_ONLY_NOTE
-            )
-            return f"{question}\n{note}"
+            return f"{question}\n{ATTACHMENT_ONLY_NOTE}"
         if not (web and state.get("wants_web_search")):
             return question
         target = (state.get("retrieval_query_vi") or "").strip()
@@ -1995,11 +1998,21 @@ class AskService:
 
     # --- Helpers --------------------------------------------------------------
 
+    def _event_note(self, state: RAGState) -> str:
+        """What the answer is told when the case in the attachment has no
+        source: what the picture says is not told as fact."""
+        request = state.get("event_request")
+        if request == "search" and state.get("web_searched"):
+            return EVENT_UNVERIFIED_NOTE
+        return EVENT_UNSEARCHED_NOTE if request in ("search", "unverified") else ""
+
     def _event_request(
         self, state: RAGState, classification: IntentClassification
     ) -> str:
         """What the turn does about the case in its attachment: "search"
-        (straight to the web), "ask_name" or "none". The guard proposes; a
+        (straight to the web), "ask_name", "unverified" (asked about like a
+        case, but not one that may be looked up: the usual path, and nothing in
+        it is told as fact) or "none". The guard proposes; a
         private paper never qualifies; a picture without a source only does
         when the user names the case, in the question or as the answer to
         our asking for it."""
@@ -2008,7 +2021,11 @@ class AskService:
             "public_event",
             "other",
         ):
-            return "none"
+            return (
+                "unverified"
+                if state.get("attachments") and request == "search"
+                else "none"
+            )
         if request == "search":
             typed = state.get("question", "").lower()
             # A bare person's name ("nguoi_dung_neu") is no case by itself.
@@ -2021,7 +2038,7 @@ class AskService:
                 if classification.attachment_kind == "public_event"
                 or self._just_asked_event_name(state)
                 or named
-                else "none"
+                else "unverified"
             )
         # Never asked twice in a row, whatever the first question was.
         history = state.get("history", [])
