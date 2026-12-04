@@ -578,7 +578,7 @@ def test_the_image_is_still_there_when_the_name_is_given(web_env, monkeypatch):
     )
     list(service.ask_stream("Đoàn Văn Sáng", ASKED_BACK))
     assert [a.object_key for a in resolved] == ["k"]
-    assert seen["queries"] == ["vụ án Đoàn Văn Sáng sđt"]
+    assert seen["queries"] == ["vụ án Đoàn Văn Sáng"]
 
 
 @pytest.mark.parametrize(
@@ -622,7 +622,7 @@ def test_a_victims_name_given_next_is_not_searched(web_env, monkeypatch):
         monkeypatch,
         attachment_kind="other",
         event_request="search",
-        web_query_vi="vụ án cướp tiệm vàng Trần Thị Bình",
+        web_query_vi="vụ án cướp tiệm vàng ở Huế Trần Thị Bình",
         event_names=(("Trần Thị Bình", "bi_hai"),),
     )
     list(service.ask_stream("nạn nhân Trần Thị Bình", ASKED_BACK))
@@ -673,7 +673,7 @@ def test_the_summary_takes_no_public_case_name_away(web_env, monkeypatch):
             "history_summary": "Người dùng hỏi vụ Đoàn Văn Sáng, nạn nhân Trần Thị Bình.",
         }
     )
-    assert seen["queries"] == ["vụ án Đoàn Văn Sáng và"]
+    assert seen["queries"] == ["vụ án Đoàn Văn Sáng"]
 
 
 def test_never_asked_twice_in_a_row(web_env, monkeypatch):

@@ -401,6 +401,21 @@ about the case (`event_request`). `AskService._event_request` has the last word:
   paper, a picture without a source): the case is not searched for (at most the
   usual topic-only search), and the answer tells nothing in it as fact.
 
+**A case's query is built, not scrubbed** (`event_query.py`). For `search` and
+`unverified`, for news or a scene in the attachment (`public_event`, `other`),
+and, with no attachment, for a question or query that tells an incident ("vụ",
+"mất tích", "bị đánh"), both web queries (`web_query_vi` and the fallback) keep
+only frame words, legal terms, offences and kinds of event
+(`src/data/event_query/offences.txt`), places (`places.txt`; not when they read as
+someone's name, "chị Hà Giang"), a year that is not a birth year, and the names
+`private_details.public_names` allows. Anything else stays home, a name nothing
+listed included. To search there must be an allowed name or two of offence/event,
+place, year; outside `search`, an offence with a legal term does too. Otherwise the
+case is not searched and the answer asks for the case's name, place, offence and
+year. A private paper asked about the law keeps its topic query, scrubbed as above.
+Whatever only the attachment says is written as what it says ("ảnh ghi…"), in
+`system.md` and `system_web.md`.
+
 ### Conversation memory
 
 Each prompt that reads the conversation (`generate`, `generate_web`,
