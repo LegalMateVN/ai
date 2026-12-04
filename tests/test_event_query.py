@@ -210,6 +210,8 @@ def test_a_sign_of_a_name(text, names):
         "Luật Đất đai quy định vụ tranh chấp ranh giới thế nào",
         "tư vấn văn bản hợp đồng, giá thị trường",
         "BLHS quy định vụ án giết người thế nào",
+        # Without its diacritics it reads "truong thi nguoi": no "Trương Thị".
+        "Con tôi bị đánh ở trường thì người đánh bị xử lý thế nào?",
     ],
 )
 def test_no_sign_of_a_name(text):

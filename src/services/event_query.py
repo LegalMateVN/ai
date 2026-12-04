@@ -360,8 +360,19 @@ def tells_incident(*texts: str) -> bool:
 # Sentence ends: a capitalised word right after one starts the sentence.
 _SENTENCE_END = re.compile(r"[.?!:;\n]\s*$")
 # A name typed in lowercase: a surname, "thị"/"văn", one more word that does
-# not make a common word of it ("văn bản", "thị trường").
+# not make a common word of it ("văn bản", "thị trường"). With diacritics as
+# typed ("trường thì người" is no "Trương Thị"), or without them when the text
+# has none.
+_LOWER_SURNAMES = (
+    "nguyễn|trần|lê|phạm|huỳnh|hoàng|phan|vũ|võ|đặng|bùi|đỗ|hồ|ngô|dương|lý|đinh|"
+    "trịnh|đoàn|lưu|trương|lương|đào|phùng"
+)
 _LOWER_NAME = re.compile(
+    rf"(?<!\w)(?:{_LOWER_SURNAMES})\s+"
+    r"(?:văn\s+(?!bản\b|phòng\b|hóa\b|hoá\b|học\b|kiện\b|bằng\b|minh\b|hiến\b)|"
+    r"thị\s+(?!trường\b|xã\b|trấn\b|thực\b|phần\b|chính\b|sát\b))\w+"
+)
+_LOWER_NAME_BARE = re.compile(
     r"\b(?:nguyen|tran|le|pham|huynh|hoang|phan|vu|vo|dang|bui|do|ho|ngo|duong|ly|dinh|"
     r"trinh|doan|luu|truong|luong|dao|phung)\s+"
     r"(?:van\s+(?!ban\b|phong\b|hoa\b|hoc\b|kien\b|bang\b|minh\b|hien\b)|"
@@ -417,6 +428,9 @@ def may_name_someone(
                 ):
                     return True
             start = end
-        if _LOWER_NAME.search(bare_text(text)):
+        lowered = text.lower()
+        if _LOWER_NAME.search(lowered) or (
+            not _has_diacritics(text) and _LOWER_NAME_BARE.search(bare_text(text))
+        ):
             return True
     return False
