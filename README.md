@@ -397,6 +397,9 @@ about the case (`event_request`). `AskService._event_request` has the last word:
 - `ask_name`: nothing in the picture or the question names the case, so the turn
   asks (`ask_event_name`, status `clarify`) and the next turn searches for the
   name given. No one is recognised by their face or described.
+- `unverified`: asked about like a case but not one that may be looked up (a private
+  paper, a picture without a source): the case is not searched for (at most the
+  usual topic-only search), and the answer tells nothing in it as fact.
 
 ### Conversation memory
 
