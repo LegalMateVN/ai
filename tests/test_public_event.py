@@ -217,14 +217,47 @@ def test_a_typed_name_of_a_public_case_stays(said):
     assert "Lê Thị Hoa" in result
 
 
-def test_only_the_turns_that_name_someone_say_who_they_are():
+@pytest.mark.parametrize(
+    "earlier,said",
+    [
+        ("con gái tôi bị đánh, cho tôi thông tin vụ này", "Lê Thị Hoa"),
+        ("cho tôi thông tin vụ này", "con gai toi Le Thi Hoa"),
+        ("cho tôi thông tin vụ này", "toi la Le Thi Hoa"),
+        ("cho tôi thông tin vụ này", "vo toi Le Thi Hoa"),
+        ("cho tôi thông tin vụ này", "my daughter Le Thi Hoa"),
+        ("cho tôi thông tin vụ này", "I'm Le Thi Hoa"),
+        ("cho tôi thông tin vụ này", "Le Thi Hoa, the victim"),
+        ("my neighbour was robbed", "Lê Thị Hoa"),
+    ],
+)
+def test_any_turn_saying_whose_the_name_is_keeps_it_off(earlier, said):
     result = scrub_private_details(
         "vụ án Lê Thị Hoa",
         [IMAGE],
         (("Lê Thị Hoa", "nguoi_dung_neu"),),
         public_event=True,
-        question="vụ Lê Thị Hoa",
-        typed="tôi bị sa thải\x1evụ Lê Thị Hoa",
+        question=said,
+        typed=earlier,
+    )
+    assert "Hoa" not in result
+
+
+@pytest.mark.parametrize(
+    "earlier,said",
+    [
+        ("Cho tôi biết thông tin về vụ án trong ảnh này", "Lê Thị Hoa"),
+        ("cho toi biet thong tin vu an trong anh", "le thi hoa"),
+        ("tell me about the case in this picture", "Le Thi Hoa"),
+    ],
+)
+def test_a_name_given_for_a_public_case_still_stays(earlier, said):
+    result = scrub_private_details(
+        "vụ án Lê Thị Hoa",
+        [IMAGE],
+        (("Lê Thị Hoa", "nguoi_dung_neu"),),
+        public_event=True,
+        question=said,
+        typed=earlier,
     )
     assert "Lê Thị Hoa" in result
 
