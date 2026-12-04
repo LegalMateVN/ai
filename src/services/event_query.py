@@ -35,9 +35,13 @@ from pathlib import Path
 import re
 import unicodedata
 
+from src.services.private_details import _BARE_SURNAMES, _SURNAMES, bare_text
+
 _DATA = Path(__file__).resolve().parent.parent / "data" / "event_query"
 
-FRAME, LEGAL, ACT, PLACE, YEAR, NAME = "frame", "legal", "act", "place", "year", "name"
+FRAME, PLAIN, LEGAL, ACT, PLACE, YEAR, NAME = (
+    "frame", "plain", "legal", "act", "place", "year", "name"
+)
 
 _FRAME = """
 vụ án|vụ việc|vụ|các vụ|kết quả xét xử|kết quả|xét xử|xét xử sơ thẩm|xét xử phúc thẩm|
@@ -53,29 +57,39 @@ bộ luật dân sự|BLDS|Bộ luật Lao động|Bộ luật Tố tụng hình
 Luật Hôn nhân và gia đình|Luật Đất đai|Luật Trẻ em|Luật Xử lý vi phạm hành chính|
 Luật Phòng, chống bạo lực gia đình|Luật Trật tự, an toàn giao thông đường bộ|
 Luật Giao thông đường bộ|Luật Phòng cháy và chữa cháy|Luật Phòng cháy, chữa cháy|
-theo Bộ luật Hình sự|theo luật|theo pháp luật|theo quy định|quy định|pháp luật|
-bị phạt|phạt|mức phạt|hình phạt|khung hình phạt|phạt tù|năm tù|tù|bao nhiêu năm tù|
+theo Bộ luật Hình sự|
+bị phạt|mức phạt|hình phạt|khung hình phạt|phạt tù|năm tù|tù|bao nhiêu năm tù|
 tử hình|chung thân|tù chung thân|án treo|cải tạo không giam giữ|phạt tiền|xử phạt|
-xử phạt hành chính|vi phạm hành chính|xử lý|bị xử lý|xử lý hình sự|xử lý thế nào|
+xử phạt hành chính|vi phạm hành chính|xử lý hình sự|
 trách nhiệm hình sự|truy cứu trách nhiệm hình sự|chịu trách nhiệm hình sự|
 tuổi chịu trách nhiệm hình sự|thời hiệu|thời hiệu truy cứu trách nhiệm hình sự|
 bồi thường|bồi thường thiệt hại|trách nhiệm bồi thường|tỷ lệ thương tật|
-tỷ lệ tổn thương cơ thể|tổn thương cơ thể|thương tật|giám định|thế nào|như thế nào|
-ra sao|bao lâu|bao nhiêu|là gì|tội gì|có bị|có phải|có được|bị gì|phạm tội|
-cấu thành tội phạm|tội phạm|tuyên bố|tuyên bố chết|tuyên bố đã chết|tuyên bố mất tích|
-tuyên bố một người đã chết|tuyên bố một người mất tích|đã chết|chết|người|người khác|
+tỷ lệ tổn thương cơ thể|tổn thương cơ thể|thương tật|giám định|phạm tội|
+cấu thành tội phạm|tuyên bố chết|tuyên bố đã chết|tuyên bố mất tích|
+tuyên bố một người đã chết|tuyên bố một người mất tích|tuyên bố là đã chết|
 người chưa thành niên|chưa thành niên|phòng vệ chính đáng|
-vượt quá giới hạn phòng vệ chính đáng|tố cáo|tố giác|trình báo|khởi kiện|kháng cáo|
-thủ tục|điều kiện|thời hạn|quyền|nghĩa vụ|trách nhiệm|hậu quả pháp lý|
-yêu cầu|tòa án|cơ quan công an|công an|hành vi|tình tiết tăng nặng|
+vượt quá giới hạn phòng vệ chính đáng|tố cáo|tố giác|tố giác tội phạm|trình báo|
+khởi kiện|kháng cáo|hậu quả pháp lý|tình tiết tăng nặng|
 tình tiết giảm nhẹ|đồng phạm|tái phạm|chuẩn bị phạm tội|phạm tội chưa đạt|
 mức bồi thường|xử lý hình sự hay hành chính|có bị đi tù|đi tù|ngồi tù|
-khi nào|trường hợp nào|ai chịu trách nhiệm|bao nhiêu tuổi|tuổi
+ai chịu trách nhiệm|bạo lực học đường|bạo lực gia đình
 """
-# Right before a place, says it is one.
-_PLACE_MARKERS = frozenset({"ở", "tại", "tỉnh", "phố", "tp", "quận", "huyện", "xã", "phường"})
-# Kept with the place ("quận Bình Thạnh"); "ở", "tại" are not.
-_UNIT_WORDS = frozenset({"tỉnh", "thành", "phố", "tp", "quận", "huyện", "thị", "xã", "phường"})
+# Words that say nothing of the case or the law by themselves: kept, never
+# enough.
+_PLAIN = """
+theo luật|theo pháp luật|theo quy định|quy định|pháp luật|phạt|xử lý|bị xử lý|
+xử lý thế nào|thế nào|như thế nào|ra sao|bao lâu|bao nhiêu|là gì|tội gì|có bị|
+có phải|có được|bị gì|tội phạm|tuyên bố|đã chết|chết|người|người khác|thủ tục|
+điều kiện|thời hạn|quyền|nghĩa vụ|trách nhiệm|yêu cầu|tòa án|cơ quan công an|
+công an|hành vi|khi nào|trường hợp nào|bao nhiêu tuổi|tuổi|ở đâu|làm gì|cần làm gì|
+học sinh|trẻ em|trường|trường học|nhà trường|giáo viên|người lao động|công ty|
+doanh nghiệp|tài sản|tiền|đất|nhà|xe máy|ô tô|mạng|qua mạng|trên mạng|đánh người|
+người đánh|người bị hại|bị hại|gây thương tích|thương tích|tỷ lệ thương tích|
+phần trăm|chiếm đoạt tài sản|thiệt hại|bồi thường thế nào
+"""
+# Kept with the place ("quận Bình Thạnh"), lowercase but for "TP"; "thị",
+# "thành" only in "thị xã", "thành phố" ("Nguyễn Thị Bình Dương" is someone).
+_UNITS = frozenset({"tỉnh", "quận", "huyện", "phường", "xã", "thị xã", "thành phố", "TP", "Tp"})
 # Right before a place, says it is someone ("chị Hà Giang").
 _PERSON_WORDS = frozenset(
     "anh chị em ông bà cô chú bác cậu dì mợ thím dượng bé cháu con bạn cụ cố cu ả "
@@ -124,6 +138,7 @@ def _vocabulary() -> dict[str, dict[str, list[tuple[str, ...]]]]:
     return {
         FRAME: _phrases(_FRAME.replace("\n", "").split("|")),
         LEGAL: _phrases(_LEGAL.replace("\n", "").split("|")),
+        PLAIN: _phrases(_PLAIN.replace("\n", "").split("|")),
         ACT: _phrases(_data_lines("offences.txt")),
         **{f"{PLACE}:{kind}": _phrases(names) for kind, names in places.items()},
     }
@@ -141,6 +156,35 @@ def _capitalised(word: str) -> bool:
     return word[:1].isupper()
 
 
+def _unit_before(words: list[str], start: int, joined: list[bool]) -> int:
+    """How many words right before `start` name an administrative unit."""
+    for length in (2, 1):
+        first = start - length
+        if first >= 0 and all(joined[first + 1 : start + 1]):
+            if " ".join(words[first:start]) in _UNITS:
+                return length
+    return 0
+
+
+def _marked(words: list[str], start: int, joined: list[bool]) -> bool:
+    """Whether the word right before `start` says a place comes."""
+    return bool(_unit_before(words, start, joined)) or (
+        start > 0 and joined[start] and words[start - 1] in ("ở", "tại")
+    )
+
+
+def _person_before(words: list[str], start: int, joined: list[bool]) -> bool:
+    """Whether the capitalised words right before `start` start with a
+    surname: "Nguyễn Thị Hà Giang" is someone, "Khương Hạ Hà Nội" a ward and
+    its city."""
+    first = start
+    while first and joined[first] and _capitalised(words[first - 1]):
+        first -= 1
+    if first == start or _unit_before(words, start, joined):
+        return False
+    return words[first].lower() in _SURNAMES or bare_text(words[first]) in _BARE_SURNAMES
+
+
 def _place(
     words: list[str], start: int, vocabulary, joined: list[bool]
 ) -> tuple[int, int]:
@@ -148,8 +192,8 @@ def _place(
     `joined[i]`: only spaces between word i - 1 and word i ("Khương Hạ, Hà
     Nội" holds two names, not one)."""
     before = words[start - 1] if start and joined[start] else ""
-    marked = before.lower() in _PLACE_MARKERS
-    if before.lower() == "quận" and start < len(words) and re.fullmatch(r"\d{1,2}", words[start]):
+    marked = _marked(words, start, joined)
+    if before == "quận" and re.fullmatch(r"\d{1,2}", words[start]):
         return start - 1, 2
     for kind in ("tinh", "moc", "quan"):
         length = _match(vocabulary[f"{PLACE}:{kind}"], words, start)
@@ -160,15 +204,12 @@ def _place(
         if kind != "tinh" and not marked:
             continue
         if not marked and (
-            (_capitalised(before) and before.lower() not in _UNIT_WORDS)
-            or before.lower() in _PERSON_WORDS
+            _person_before(words, start, joined) or before.lower() in _PERSON_WORDS
         ):
             continue
         if _capitalised(after):
             continue
-        unit = start
-        while unit and joined[unit] and words[unit - 1].lower() in _UNIT_WORDS:
-            unit -= 1
+        unit = start - _unit_before(words, start, joined)
         return unit, start + length - unit
     return 0, 0
 
@@ -212,7 +253,7 @@ def build_case_query(
                 options.append((start, len(name), NAME))
                 break
         first = words if start else [words[0][:1].lower() + words[0][1:], *words[1:]]
-        for kind in (ACT, LEGAL, FRAME):
+        for kind in (ACT, LEGAL, FRAME, PLAIN):
             if length := _match(vocabulary[kind], first, start):
                 options.append((start, length, kind))
         begin, length = _place(words, start, vocabulary, joined)
@@ -221,7 +262,7 @@ def build_case_query(
         if re.fullmatch(r"(?:Điều|điều|khoản|Khoản)", words[start]) and start + 1 < len(words) and re.fullmatch(r"\d+[a-z]?", words[start + 1]):
             options.append((start, 2, LEGAL))
         if re.fullmatch(r"\d{1,3}", words[start]) and text[spans[start][1] : spans[start][1] + 1] == "%":
-            options.append((start, 1, LEGAL))
+            options.append((start, 1, PLAIN))
         if _year(words, start, spans, text):
             options.append((start, 1, YEAR))
         if not options:
@@ -231,7 +272,7 @@ def build_case_query(
         piece_start = spans[begin][0]
         piece_end = spans[begin + length - 1][1]
         piece = text[piece_start:piece_end]
-        if kind == LEGAL and piece[-1:].isdigit() and text[piece_end : piece_end + 1] == "%":
+        if piece[-1:].isdigit() and text[piece_end : piece_end + 1] == "%":
             piece += "%"
         if kept and begin < kept[-1][1]:
             # A place's unit word ("quận") was kept already as a frame word.
@@ -240,7 +281,14 @@ def build_case_query(
         kinds.add(kind)
         start = begin + length
     content = len(kinds & {ACT, PLACE, YEAR})
-    enough = NAME in kinds or content >= 2 or (not search and ACT in kinds and LEGAL in kinds)
+    # Outside a look-up of the case: a question about the law. What is built
+    # holds no name, so a legal term alone, or an offence with any word of
+    # the law, is enough.
+    enough = (
+        NAME in kinds
+        or content >= 2
+        or (not search and (LEGAL in kinds or (ACT in kinds and PLAIN in kinds)))
+    )
     if not enough:
         return ""
     pieces = list(dict.fromkeys(piece for _, _, piece in kept))

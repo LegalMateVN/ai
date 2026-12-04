@@ -309,6 +309,10 @@ giết người
 đánh chết người
 hành hung
 đánh người
+đánh
+đâm
+chém
+giết
 gây rối
 cho vay nặng lãi
 tín dụng đen
@@ -342,13 +346,12 @@ huy động vốn trái phép
 đa cấp
 
 ## Loại sự kiện
-vụ cháy
 cháy
 cháy nhà
 cháy chung cư
+cháy chung cư mini
 cháy quán karaoke
 nổ
-vụ nổ
 nổ bình gas
 sập
 sập nhà

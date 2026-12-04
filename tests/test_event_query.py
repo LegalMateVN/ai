@@ -53,7 +53,12 @@ def test_the_parts_kept_are_in_their_order():
         build_case_query(
             "vụ cháy chung cư mini Khương Hạ, Hà Nội kết quả xét xử", search=True
         )
-        == "vụ cháy Hà Nội kết quả xét xử"
+        == "vụ cháy chung cư mini Hà Nội kết quả xét xử"
+    )
+    # A ward before its city, no comma: the city is no one's name.
+    assert (
+        build_case_query("Vụ cháy chung cư mini Khương Hạ Hà Nội", search=True)
+        == "Vụ cháy chung cư mini Hà Nội"
     )
 
 
@@ -86,6 +91,12 @@ def test_too_little_to_find_a_case_by_is_not_searched(query):
 def test_an_offence_and_a_legal_term_do_for_a_question_about_the_law():
     query = "tội cố ý gây thương tích 15% bị phạt thế nào theo Bộ luật Hình sự"
     assert build_case_query(query, search=False) == query
+    # A legal term alone too: what is built holds no name.
+    assert build_case_query(
+        "thời hiệu truy cứu trách nhiệm hình sự vụ án hình sự", search=False
+    ) == "thời hiệu truy cứu trách nhiệm hình sự vụ án"
+    # Words that say nothing by themselves are not enough.
+    assert build_case_query("Lê Thị Hoa 15% thế nào", search=False) == ""
     # Not to look up a case with: it would bring some other case.
     assert build_case_query("vụ án lừa đảo bị phạt thế nào", search=True) == ""
 
@@ -101,6 +112,7 @@ def test_an_offence_and_a_legal_term_do_for_a_question_about_the_law():
         "vụ Hà Giang lừa đảo năm 2023",
         "Hà Giang Nguyễn lừa đảo năm 2023",
         "Nguyễn Hòa Bình lừa đảo năm 2023",
+        "Trần Thị Bình Dương lừa đảo năm 2023",
         "quận trưởng Lê Chân lừa đảo năm 2023",
     ],
 )
