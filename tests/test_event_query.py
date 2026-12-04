@@ -192,31 +192,48 @@ def service(dummy_settings_env, monkeypatch):
     web_search_service._CACHE.clear()
 
 
-def test_no_attachment_a_named_person_builds_the_query(service):
-    # The guard says a person is named, and does not list the name.
+def test_news_of_a_case_builds_the_query(service):
+    # The guard says the user wants news of a case, and lists no name.
     service._web_search_node(
         {
             "question": "Tìm trên web vụ Trương Thị Mây mất tích ở Nghệ An",
             "web_query_vi": "vụ Trương Thị Mây mất tích ở Nghệ An",
             "wants_web_search": True,
-            "names_person": True,
+            "query_purpose": "tra_tin",
         }
     )
     assert service.seen == ["vụ mất tích Nghệ An"]
 
 
-def test_no_attachment_a_listed_person_builds_the_query_too(service):
-    # names_person said no, but the guard lists a person's name.
+@pytest.mark.parametrize(
+    "role", ["nguoi_dung_neu", "bi_can_bi_cao", "quan_chuc", "duoi_18", "khac", "ten_vu"]
+)
+def test_ones_own_situation_sends_no_persons_name(service, role):
+    # "Con gái tôi Lê Thị Hoa bị xâm hại thì phải làm gì": the topic only,
+    # whatever role the name was given (a case named like a person too).
     service._web_search_node(
         {
-            "question": "vụ Rơ Châm Hyin bị đánh ở Gia Lai",
-            "web_query_vi": "vụ Rơ Châm Hyin bị đánh ở Gia Lai",
+            "question": "Tìm trên web: con gái tôi Lê Thị Hoa bị xâm hại thì phải làm gì",
+            "web_query_vi": "Lê Thị Hoa bị xâm hại tình dục người dưới 16 tuổi tố giác ở đâu",
             "wants_web_search": True,
-            "names_person": False,
-            "event_names": (("Rơ Châm Hyin", "bi_hai"),),
+            "query_purpose": "xu_ly",
+            "event_names": (("Lê Thị Hoa", role),),
         }
     )
-    assert service.seen == ["vụ bị đánh Gia Lai"]
+    assert service.seen == ["bị xâm hại tình dục người dưới 16 tuổi tố giác ở đâu"]
+
+
+def test_ones_own_situation_keeps_an_organisations_name(service):
+    query = "Công ty TNHH Sao Mai nợ lương công nhân khởi kiện ở đâu"
+    service._web_search_node(
+        {
+            "question": "Công ty TNHH Sao Mai nợ lương tôi thì kiện ở đâu",
+            "web_query_vi": query,
+            "query_purpose": "xu_ly",
+            "event_names": (("Công ty TNHH Sao Mai", "ten_vu"),),
+        }
+    )
+    assert service.seen == [query]
 
 
 @pytest.mark.parametrize(
@@ -239,21 +256,22 @@ def test_no_attachment_a_listed_person_builds_the_query_too(service):
 )
 def test_no_attachment_no_person_keeps_the_guards_query(service, query):
     service._web_search_node(
-        {"question": query, "web_query_vi": query, "names_person": False}
+        {"question": query, "web_query_vi": query, "query_purpose": "xu_ly"}
     )
     assert service.seen == [query]
 
 
-def test_an_organisation_alone_is_no_person(service):
+def test_news_of_an_organisations_case_keeps_its_name(service):
     query = "vụ Vạn Thịnh Phát diễn biến thế nào"
     service._web_search_node(
         {
             "question": query,
             "web_query_vi": query,
+            "query_purpose": "tra_tin",
             "event_names": (("Vạn Thịnh Phát", "ten_vu"),),
         }
     )
-    assert service.seen == [query]
+    assert service.seen == ["vụ Vạn Thịnh Phát diễn biến thế nào"]
 
 
 def test_no_incident_no_change(service):
@@ -278,9 +296,10 @@ def test_a_private_paper_asked_about_the_law_keeps_its_query(service):
     assert service.seen == [query]
 
 
-def test_a_scene_picture_is_built_too(service):
+def test_news_of_a_case_in_a_picture_is_built_too(service):
     service._web_search_node(
         {
+            "query_purpose": "tra_tin",
             "question": "phòng xử này xử vụ gì",
             "web_query_vi": "phiên tòa xét xử Rơ Châm Hyin lừa đảo ở Gia Lai năm 2023",
             "attachments": [IMAGE],

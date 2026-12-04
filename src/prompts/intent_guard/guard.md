@@ -353,12 +353,14 @@ tiếng Việt tả BỐI CẢNH thấy trong ảnh (phòng xử án, biển tê
 dụng...). KHÔNG tả người: không khuôn mặt, tóc, tuổi, giới tính, vóc dáng, trang
 phục, dân tộc, và không đoán đó là ai. Các trường hợp khác để chuỗi rỗng.
 
-Xác định thêm "names_person": true khi câu hỏi hiện tại, các lượt trước của người
-dùng trong [LỊCH SỬ HỘI THOẠI] hoặc file/ảnh đính kèm có nêu TÊN RIÊNG của một
-người cụ thể: họ tên, tên gọi ("chị Mây", "anh Tuấn"), tên gõ không dấu hay viết
-thường, tên người nước ngoài hay dân tộc thiểu số. Tên tổ chức, công ty, tên vụ án
-mang tên tổ chức, địa danh, tên văn bản luật, cơ quan nhà nước KHÔNG tính. Các
-trường hợp khác để false.
+Xác định thêm "query_purpose" (người dùng hỏi để làm gì), chỉ xét khi label=LEGAL:
+- "tra_tin": người dùng muốn biết TIN về một vụ việc, sự kiện cụ thể xảy ra với người
+  hay tổ chức KHÁC, không liên quan tới họ: diễn biến, kết quả xét xử, ai bị bắt, bị
+  tuyên bao nhiêu năm, thông tin về vụ trong ảnh/tệp hay vụ được gọi tên.
+- "xu_ly": mọi trường hợp còn lại: hỏi luật, hỏi chính mình hoặc người nhà, người
+  quen nên làm gì, bị xử lý ra sao, kể cả khi kể tình huống có tên người, có ảnh/tệp,
+  hay nhờ "tìm trên web".
+Không chắc thì chọn "xu_ly".
 
 Xác định thêm "practice_area": khi label=LEGAL hoặc LAWYER, chọn ĐÚNG MỘT mã (slug) trong
 danh sách [LĨNH VỰC HÀNH NGHỀ] dưới đây mà vấn đề của người dùng thuộc về
@@ -388,7 +390,7 @@ Chỉ trả về JSON hợp lệ:
   "event_request": "none" hoặc "search" hoặc "ask_name",
   "event_names": [{{"name": "tên", "role": "vai trò"}}],
   "event_scene": "bối cảnh trong ảnh" hoặc "",
-  "names_person": true hoặc false,
+  "query_purpose": "tra_tin" hoặc "xu_ly",
   "practice_area": "mã lĩnh vực trong danh sách" hoặc null,
   "reason": "lý do ngắn"
 }}

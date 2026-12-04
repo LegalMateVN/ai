@@ -402,10 +402,9 @@ about the case (`event_request`). `AskService._event_request` has the last word:
   usual topic-only search), and the answer tells nothing in it as fact.
 
 **A case's query is built, not scrubbed** (`event_query.py`). Which queries is
-the guard's call, never a list of words: for `search` and `unverified`, for news
-or a scene in the attachment (`public_event`, `other`), and, with no attachment,
-when the guard says a person is named (`names_person`, or a name it lists with a
-person's role), both web queries (`web_query_vi` and the fallback) keep
+the guard's call, never a list of words: when the user wants news of a case that
+is not theirs (`query_purpose` `tra_tin`, or `event_request` `search`/`unverified`),
+both web queries (`web_query_vi` and the fallback) keep
 only frame words, legal terms, offences and kinds of event
 (`src/data/event_query/offences.txt`), places (`places.txt`; not when they read as
 someone's name, "chị Hà Giang"), a year that is not a birth year, and the names
@@ -413,7 +412,9 @@ someone's name, "chị Hà Giang"), a year that is not a birth year, and the nam
 listed included. To search there must be an allowed name or two of offence/event,
 place, year; outside `search`, an offence with a legal term does too. Otherwise the
 case is not searched and the answer asks for the case's name, place, offence and
-year. A private paper asked about the law keeps its topic query, scrubbed as above.
+year. Asked about the law or one's own or family's situation (`xu_ly`, the default),
+the query keeps its topic, scrubbed as above, and no person's name the guard lists,
+whatever its role (an organisation's stays).
 Whatever only the attachment says is written as what it says ("ảnh ghi…"), in
 `system.md` and `system_web.md`.
 

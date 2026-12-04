@@ -318,7 +318,7 @@ _BARE_SURNAMES = frozenset(
 )
 
 
-def _reads_as_person(name: str) -> bool:
+def reads_as_person(name: str) -> bool:
     """Two to four words, the first a common surname; compared without
     diacritics only when the name has none ("Vạn" is not "Văn")."""
     words = unicodedata.normalize("NFC", name).split()
@@ -358,7 +358,7 @@ def _checked_roles(
             )
             or (
                 role == "ten_vu"
-                and _reads_as_person(name)
+                and reads_as_person(name)
                 and _is_typed(name, asked)
                 and _is_private_person(name, turns)
             )

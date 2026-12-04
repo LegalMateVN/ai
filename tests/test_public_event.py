@@ -806,8 +806,8 @@ def test_a_text_files_source_must_be_in_the_file(dummy_settings_env):
 
 @pytest.mark.parametrize(
     "raw, expected",
-    [(True, True), ("true", True), (False, False), ("false", False), (None, False), (1, False)],
+    [("tra_tin", "tra_tin"), ("xu_ly", "xu_ly"), (None, "xu_ly"), ("tin", "xu_ly"), (1, "xu_ly")],
 )
-def test_names_person_is_read_as_the_guard_says(dummy_settings_env, raw, expected):
-    fields = {} if raw is None else {"names_person": raw}
-    assert _parsed(**fields).names_person is expected
+def test_query_purpose_unclear_is_ones_own_situation(dummy_settings_env, raw, expected):
+    fields = {} if raw is None else {"query_purpose": raw}
+    assert _parsed(**fields).query_purpose == expected

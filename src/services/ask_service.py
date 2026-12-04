@@ -67,6 +67,7 @@ from src.services.private_details import (
     is_generic,
     is_name_only,
     public_names,
+    reads_as_person,
     scrub_private_details,
     scrub_summary_details,
 )
@@ -415,10 +416,8 @@ class RAGState(TypedDict, total=False):
     event_request: str
     event_names: tuple[tuple[str, str], ...]
     event_scene: str
-    # IntentClassification.attachment_kind and names_person: see
-    # _is_case_query.
-    attachment_kind: str
-    names_person: bool
+    # IntentClassification.query_purpose: see _is_case_query.
+    query_purpose: str
     # The case was not looked up: its query had nothing to find it by
     # (event_query.build_case_query).
     event_too_vague: bool
@@ -1247,8 +1246,7 @@ class AskService:
                 "event_request": self._event_request(state, classification),
                 **self._event_names(state, classification),
                 "event_scene": classification.event_scene,
-                "attachment_kind": classification.attachment_kind,
-                "names_person": classification.names_person,
+                "query_purpose": classification.query_purpose,
                 "practice_area": classification.practice_area,
                 "token_usage": usage,
             }
@@ -1660,7 +1658,22 @@ class AskService:
                 )
                 if q
             ]
-            if state.get("attachments") or state.get("event_names"):
+            case = self._is_case_query(state)
+            event_names = state.get("event_names") or ()
+            if not case:
+                # Asked about the law or one's own situation: the topic is
+                # searched, no person's name, whatever role it has (a case
+                # named like a person included). An organisation's stays.
+                event_names = tuple(
+                    (
+                        name,
+                        role
+                        if role == "ten_vu" and not reads_as_person(name)
+                        else "khac",
+                    )
+                    for name, role in event_names
+                )
+            if state.get("attachments") or event_names:
                 # Their content is the user's own, and only its topic may
                 # leave: guard.md tells the model so, this makes sure.
                 queries = [
@@ -1670,7 +1683,7 @@ class AskService:
                         scrubbed := scrub_private_details(
                             q,
                             state.get("attachments") or [],
-                            state.get("event_names") or (),
+                            event_names,
                             public_event=state.get("event_request") == "search",
                             question=state.get("question", ""),
                             typed=self._typed_by_user(state),
@@ -1678,7 +1691,7 @@ class AskService:
                     )
                     and not is_generic(scrubbed)
                 ]
-            if self._is_case_query(state):
+            if case:
                 # Built from what may leave, not what is left once names are
                 # out: a name nothing listed would go out with the rest.
                 names = public_names(
@@ -2063,22 +2076,14 @@ class AskService:
         return EVENT_UNSEARCHED_NOTE if request in ("search", "unverified") else ""
 
     def _is_case_query(self, state: RAGState) -> bool:
-        """Whether the web query is built from what may leave (event_query)
-        rather than sent as the guard wrote it, names taken out
-        (scrub_private_details). Read off the guard's own fields, never off
-        the user's words: the attachment's case is asked about
-        (event_request), the attachment is news or a scene
-        (attachment_kind), or, with no attachment, a person is named
-        (names_person, or a name the guard lists with a person's role). A
-        question about the law with no name, or about a private paper, keeps
-        the guard's query."""
-        if state.get("event_request") in ("search", "unverified"):
-            return True
-        if state.get("attachments"):
-            return state.get("attachment_kind") in ("public_event", "other")
-        return bool(state.get("names_person")) or any(
-            role != "ten_vu" for _, role in state.get("event_names") or ()
-        )
+        """Whether the web query is built from what may leave (event_query):
+        the user wants news of a case that is not theirs. The guard says so
+        (query_purpose "tra_tin", or event_request "search"/"unverified" about
+        the attachment's case), never a list of words. Otherwise the query
+        keeps its topic and no person's name (_web_search_node)."""
+        return state.get("query_purpose") == "tra_tin" or state.get(
+            "event_request"
+        ) in ("search", "unverified")
 
     def _event_request(
         self, state: RAGState, classification: IntentClassification
