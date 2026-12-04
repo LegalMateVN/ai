@@ -62,8 +62,10 @@ from src.services.staff_data_client import StaffDataClient
 from src.services.node_metrics_service import NodeMetricsRecorder
 from src.services.private_details import (
     PUBLIC_ROLES,
+    TURN_BREAK,
     as_typed,
     is_generic,
+    is_name_only,
     scrub_private_details,
     scrub_summary_details,
 )
@@ -2060,7 +2062,7 @@ class AskService:
         return request if request == "ask_name" and not clarified else "none"
 
     def _typed_by_user(self, state: RAGState) -> str:
-        return "\n".join(
+        return TURN_BREAK.join(
             [
                 turn.content
                 for turn in state.get("history", [])
@@ -2071,8 +2073,9 @@ class AskService:
 
     def _event_names(self, state: RAGState, classification: IntentClassification) -> dict:
         """event_names and web_query_vi, names as the user spelled them. A
-        name typed right after we asked for one answers that question, also
-        when the guard calls it "khac"; a protected role stays what it is."""
+        name typed right after we asked for one, and nothing else with it,
+        answers that question also when the guard calls it "khac"; a protected
+        role stays what it is."""
         typed = self._typed_by_user(state)
         asked = self._just_asked_event_name(state)
         question = state.get("question", "")
@@ -2080,7 +2083,7 @@ class AskService:
         retrieval = classification.retrieval_query_vi
         for name, role in classification.event_names:
             spelled = as_typed(name, typed)
-            if asked and role == "khac" and as_typed(name, question).lower() in question.lower():
+            if asked and role == "khac" and is_name_only(question, name):
                 role = "nguoi_dung_neu"
             if spelled != name:
                 query, retrieval = (q.replace(name, spelled) for q in (query, retrieval))
