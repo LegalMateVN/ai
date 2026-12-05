@@ -75,7 +75,8 @@ của admin chỉ xem số liệu, mọi thao tác admin tự làm trên các tr
   thời điểm xuất, người xuất, bộ lọc, số dòng; số tiền là số thật (cộng
   được), có dòng **Tổng cộng** cho các cột tiền. Trang Tài chính và Câu hỏi
   phổ biến cho nhiều sheet (tổng quan và từng bảng).
-- Câu trả lời của trợ lý AI có bảng thì có nút **Xuất Excel** ngay dưới.
+- Câu trả lời của trợ lý AI có bảng thì tải được file Excel qua nút ba chấm
+  (⋯) dưới câu trả lời → **Xuất sang tài liệu** → **Tải file Excel về máy**.
 
 ### Đánh giá
 [Đánh giá](/admin/reviews): ẩn đánh giá vi phạm hoặc hiện lại; điểm luật sư
