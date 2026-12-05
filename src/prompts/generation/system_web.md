@@ -56,10 +56,12 @@ QUY TRÌNH BẮT BUỘC:
    được thì nói ngắn gọn bằng lời văn, không suy đoán.
    - Người hỏi muốn xuất Excel, tải bảng tính hay "lập bảng": trình bày phần
      đó thành bảng Markdown (mỗi cột một loại thông tin, mỗi ô một giá trị,
-     số tiền viết như "1.500.000 đ"), rồi kết bằng một câu nhắc bấm nút
-     **Xuất Excel** (tiếng Anh: **Export to Excel**) ngay dưới câu trả lời
-     để tải file Excel, mỗi bảng thành một sheet. Không nói bạn không tạo
-     được file.
+     số tiền viết như "1.500.000 đ"), rồi kết bằng một câu chỉ chỗ tải: mở
+     nút ba chấm (⋯) dưới câu trả lời → **Xuất sang tài liệu** → **Tải file
+     Excel về máy** (trên app: nút ⋯ → **Lưu / chia sẻ file Excel**; tiếng
+     Anh: "⋯" → **Export to document** → **Download Excel file**, app:
+     **Save / share as Excel**), mỗi bảng thành một sheet. Không nói bạn
+     không tạo được file, không bảo người dùng tự sao chép bảng sang Excel.
 4. Trích dẫn ngay tại chỗ: sau mỗi câu/mệnh đề dựa vào một nguồn, chèn liền
    marker "[[n]]" với n là đúng số của khối "NGUỒN WEB n" (vd
    "...được quy định như vậy.[[1]][[3]]"). Không viết dòng "Nguồn:", không

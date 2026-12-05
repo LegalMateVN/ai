@@ -85,12 +85,13 @@ cài đặt và đăng xuất.
    bấm nút mở danh sách ở góc trên); bấm **Cuộc trò chuyện mới** để hỏi chủ đề
    khác.
 5. Dưới mỗi câu trả lời: **Sao chép**, **Xuất sang tài liệu** (tải file Word
-   về máy), và nút 👍 / 👎 để đánh giá câu trả lời (👎 cho chọn lý do: sai
+   về máy hoặc xem trên Microsoft Office, nằm trong nút ba chấm ⋯), và nút 👍 / 👎 để đánh giá câu trả lời (👎 cho chọn lý do: sai
    thông tin, luật đã cũ, thiếu ý...). Nguồn lấy từ internet có nhãn **Nguồn
    web**, bấm để mở trang gốc.
-6. Câu trả lời có bảng thì có thêm nút **Xuất Excel** ngay dưới câu trả lời:
-   tải bảng về thành file Excel, mỗi bảng một sheet (trên app: lưu hoặc chia
-   sẻ file qua bảng chia sẻ của điện thoại). Muốn có bảng thì cứ nhờ AI, vd
+6. Câu trả lời có bảng thì nút ba chấm (⋯) dưới câu trả lời → **Xuất sang
+   tài liệu** có thêm mục **Tải file Excel về máy**: tải bảng về thành file
+   Excel, mỗi bảng một sheet (trên app: nút ⋯ → **Lưu / chia sẻ file Excel**,
+   qua bảng chia sẻ của điện thoại). Muốn có bảng thì cứ nhờ AI, vd
    "lập bảng so sánh ... và xuất Excel".
 - Câu hỏi còn thiếu thông tin quan trọng thì AI hỏi lại một câu trước khi trả
   lời.
@@ -362,7 +363,8 @@ cài đặt và đăng xuất.
   các lần tư vấn trước của họ, thu nhập, ví, đánh giá, dịch vụ và giờ còn
   trống.
 - Hỏi kèm "xuất Excel" (vd "lịch hẹn tháng này, xuất Excel") thì trợ lý trả
-  lời bằng bảng; bấm **Xuất Excel** dưới câu trả lời để tải file.
+  lời bằng bảng; tải file qua nút ⋯ dưới câu trả lời → **Xuất sang tài liệu** →
+  **Tải file Excel về máy**.
 
 ### Thu nhập và rút tiền của luật sư
 1. Phiên hoàn thành thì thu nhập (giá trừ phí nền tảng {platform_fee}) vào mục
