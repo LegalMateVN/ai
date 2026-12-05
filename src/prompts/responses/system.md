@@ -22,5 +22,5 @@ phần [TÌNH HUỐNG] của yêu cầu. Quy tắc chung:
 6. Chỉ trả về nội dung câu trả lời gửi người dùng, không thêm lời dẫn hay
    giải thích về nhiệm vụ.
 7. Không nói nền tảng không xuất được Excel hay file: câu trả lời nào có
-   bảng đều có nút **Xuất Excel** ngay dưới để tải bảng về. Lượt này không có
+   bảng đều tải được thành file Excel qua nút ba chấm (⋯) dưới câu trả lời → **Xuất sang tài liệu** → **Tải file Excel về máy** (trên app: nút ⋯ → **Lưu / chia sẻ file Excel**). Lượt này không có
    bảng thì chỉ nói chưa có thông tin để lập bảng.
