@@ -1,4 +1,5 @@
 import json
+import re
 import time
 import unicodedata
 from typing import NamedTuple
@@ -92,6 +93,134 @@ class IntentClassification(NamedTuple):
     # answer qualifies, not only legal ones ("dịch câu chào ban nãy").
     # See AskService._reformat_source_turn.
     reformat_answer: int = 1
+    # What the attachment is: "none", "private_document", "public_event" (news
+    # about a case) or "other" (a scene). Anything unclear is
+    # "private_document": only "public_event" lets a name reach the web.
+    attachment_kind: str = "private_document"
+    # Every source name read off the attachment; "public_event" without a
+    # press or state one, or with a social network, is not taken (see
+    # is_public_source).
+    attachment_sources: tuple[str, ...] = ()
+    # What the question wants to know about the case in the attachment:
+    # "search" (look it up), "ask_name" (nothing in the picture names it) or
+    # "none". See AskService._event_request.
+    event_request: str = "none"
+    # Names in the queries or the question, with the role of who bears them
+    # (see private_details.PUBLIC_ROLES).
+    event_names: tuple[tuple[str, str], ...] = ()
+    # What an "ask_name" picture shows apart from its people.
+    event_scene: str = ""
+
+
+ATTACHMENT_KINDS = frozenset({"none", "private_document", "public_event", "other"})
+EVENT_REQUESTS = frozenset({"none", "search", "ask_name"})
+
+
+# A post retelling "a case" is someone's own, and so is a paper, whoever
+# issued it (a summons, an indictment): a title on it wins over its issuer.
+_PRIVATE_SOURCE = re.compile(
+    r"facebook|\bfb\b|zalo|tiktok|youtube|messenger|instagram|threads|twitter|x\.com|"
+    r"telegram|viber|linkedin|reddit|group|nhóm|fanpage|diễn đàn|hợp đồng|bản án|"
+    r"quyết định|căn cước|chứng minh|giấy\s|đơn\s|biên bản|khách hàng|cáo trạng|"
+    r"kết luận|thông báo|thụ lý|triệu tập|tống đạt|lệnh\s|lý lịch|phiếu|trích lục|"
+    r"tin báo|tố giác|khai báo|tờ khai|trình báo|học bạ|bảng điểm|(?:^|\s)sổ\s|"
+    r"kháng cáo|kháng nghị|công văn|bản khai|lời khai|hồ sơ|uỷ quyền|ủy quyền",
+    re.IGNORECASE,
+)
+# The press by name or by its own site, the state by its portal: not any site
+# (a shop's, a company's) and not an authority's name, which its papers bear.
+_PUBLIC_SOURCE = re.compile(
+    r"(?:^|[-–|,:(]\s*)báo\s+(?!cáo|giá|nợ|có|điểm|động|hỏng|danh|tử|mất|ứng|lỗi|thức)|"
+    r"báo điện tử|tạp chí|"
+    r"^(?:tuổi trẻ|thanh niên|tiền phong|pháp luật tp\.?\s*hcm)(?: online)?$|"
+    r"đài truyền hình|đài tiếng nói|"
+    r"truyền hình|thông tấn|cổng thông tin|trang thông tin điện tử|\.gov\.vn\b|"
+    r"\bvtv\d*\b|\bvov\d*\b|\bhtv\d*\b|\bantv\b|vnexpress|tuổi trẻ online|"
+    r"vietnamnet|vietnamplus|\bznews|zingnews|\bzing\.vn|\bsoha\b|cafef|kenh14|dân trí|"
+    r"(?<![\w-])(?:tuoitre|thanhnien|dantri|laodong|tienphong|nhandan|plo|phapluat|"
+    r"nld|cand|congan|baochinhphu|sggp|hanoimoi|vneconomy|vtcnews|24h)\.(?:com\.)?vn\b",
+    re.IGNORECASE,
+)
+_EMAIL = re.compile(r"\S+@\S+")
+
+
+def is_public_source(sources: tuple[str, ...]) -> bool:
+    """Whether an attachment's sources are the press or the state, and nothing
+    that makes it someone's own."""
+    names = [
+        _EMAIL.sub(" ", unicodedata.normalize("NFC", source)) for source in sources
+    ]
+    return any(_PUBLIC_SOURCE.search(name) for name in names) and not any(
+        _PRIVATE_SOURCE.search(name) for name in names
+    )
+
+
+def _sources(raw: object) -> tuple[str, ...]:
+    if not isinstance(raw, list):
+        return ()
+    return tuple(str(item).strip() for item in raw if str(item).strip())
+
+
+def _has_diacritics(text: str) -> bool:
+    return any(
+        unicodedata.combining(char) or char in "đĐ"
+        for char in unicodedata.normalize("NFD", text)
+    )
+
+
+def _bare(word: str) -> str:
+    decomposed = unicodedata.normalize("NFD", word.lower()).replace("đ", "d")
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
+def _web_query(raw: object, retrieval_query_vi: str) -> str:
+    """The web query, or "" (the retrieval query is searched instead, see
+    AskService._web_search_node) when the model wrote it without diacritics:
+    Vietnamese sites barely match that. Told by words the retrieval query has
+    with them, so names alone ("VinFast Evergrande") stay."""
+    query = str(raw or "").strip()
+    if _has_diacritics(query):
+        return query
+    words = set(re.findall(r"\w+", unicodedata.normalize("NFC", retrieval_query_vi.lower())))
+    stripped = {_bare(word) for word in words if _has_diacritics(word)} - words
+    return "" if stripped & set(re.findall(r"\w+", query.lower())) else query
+
+
+def _one_of(raw: object, allowed: frozenset[str], default: str) -> str:
+    return raw if isinstance(raw, str) and raw in allowed else default
+
+
+def _attachment_kind(
+    data: dict, attachments: list[ResolvedAttachment] | None
+) -> str:
+    kind = _one_of(data.get("attachment_kind"), ATTACHMENT_KINDS, "private_document")
+    if kind != "public_event":
+        return kind
+    sources = _sources(data.get("attachment_sources"))
+    texts = [a.extracted_text for a in attachments or [] if a.extracted_text]
+    if attachments and len(texts) == len(attachments):
+        # Text can be checked: a source the file does not say is made up.
+        whole = unicodedata.normalize("NFC", "\n".join(texts)).lower()
+        sources = tuple(
+            source
+            for source in sources
+            if unicodedata.normalize("NFC", source).lower() in whole
+        )
+    return kind if is_public_source(sources) else "private_document"
+
+
+def _event_names(raw: object) -> tuple[tuple[str, str], ...]:
+    if not isinstance(raw, list):
+        return ()
+    names = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = " ".join(str(item.get("name") or "").split())
+        if name:
+            names.append((name, str(item.get("role") or "").strip()))
+    return tuple(names)
+
 
 # This keyword group is kept as a hard LLM-independent blocking layer for a
 # reason: these are questions deliberately targeting the classifier itself
@@ -331,7 +460,7 @@ class IntentGuardService:
                         and bool(data.get("wants_web_search", False))
                     ),
                     web_query_vi=(
-                        str(data.get("web_query_vi") or "").strip()
+                        _web_query(data.get("web_query_vi"), retrieval_query_vi)
                         if intent == AskIntent.LEGAL
                         else ""
                     ),
@@ -343,6 +472,15 @@ class IntentGuardService:
                         else None
                     ),
                     reformat_answer=_reformat_answer(data.get("reformat_answer")),
+                    attachment_kind=_attachment_kind(data, attachments),
+                    attachment_sources=_sources(data.get("attachment_sources")),
+                    event_request=(
+                        _one_of(data.get("event_request"), EVENT_REQUESTS, "none")
+                        if intent == AskIntent.LEGAL
+                        else "none"
+                    ),
+                    event_names=_event_names(data.get("event_names")),
+                    event_scene=str(data.get("event_scene") or "").strip(),
                 )
 
             except Exception as exc:

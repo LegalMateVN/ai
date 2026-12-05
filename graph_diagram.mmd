@@ -12,6 +12,7 @@ graph TD;
 	generate_web(generate_web)
 	reformat(reformat)
 	fallback(fallback)
+	ask_event_name(ask_event_name)
 	lawyer_lookup(lawyer_lookup)
 	platform_guide(platform_guide)
 	staff_data(staff_data)
@@ -23,6 +24,7 @@ graph TD;
 	__start__ --> intent_guard;
 	generate -. &nbsp;xong&nbsp; .-> __end__;
 	generate -. &nbsp;tim_tren_web&nbsp; .-> web_search;
+	intent_guard -. &nbsp;hoi_ten_vu_an&nbsp; .-> ask_event_name;
 	intent_guard -. &nbsp;luat_su&nbsp; .-> lawyer_lookup;
 	intent_guard -. &nbsp;ngoai_pham_vi&nbsp; .-> out_of_scope_fallback;
 	intent_guard -. &nbsp;huong_dan&nbsp; .-> platform_guide;
@@ -38,6 +40,7 @@ graph TD;
 	web_search -. &nbsp;khong_co_ket_qua&nbsp; .-> fallback;
 	web_search -. &nbsp;chi_co_tep&nbsp; .-> generate;
 	web_search -. &nbsp;co_ket_qua&nbsp; .-> generate_web;
+	ask_event_name --> __end__;
 	fallback --> __end__;
 	generate_web --> __end__;
 	lawyer_lookup --> __end__;

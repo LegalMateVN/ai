@@ -342,7 +342,14 @@ RESPONSE_AUDIENCE: dict[str, str] = {
 }
 RESPONSE_PROMPT_TEMPLATES: dict[str, str] = {
     kind: load_prompt(f"responses/{kind}.md")
-    for kind in ("unsafe", "out_of_scope", "greeting", "security", "no_context")
+    for kind in (
+        "unsafe",
+        "out_of_scope",
+        "greeting",
+        "security",
+        "no_context",
+        "event_name",
+    )
 }
 
 REWRITE_PROMPT_TEMPLATE = load_prompt("generation/rewrite_query.md")
@@ -883,10 +890,12 @@ class GenerationService:
         practice_area_name: str | None = None,
         persona: str = "client",
         asker_name: str | None = None,
+        scene: str = "",
     ) -> Iterator[str]:
         """Streams a freshly GENERATED reply for a turn that doesn't go
         through retrieval — kind is one of RESPONSE_PROMPT_TEMPLATES
-        ("unsafe", "out_of_scope", "greeting", "security", "no_context").
+        ("unsafe", "out_of_scope", "greeting", "security", "no_context",
+        "event_name" — the only one that uses scene).
         Replaces the old "one fixed sentence, translated" fallbacks: the
         reply follows what the user actually said, and repeat_count (how
         many times this session already got this kind of reply, see
@@ -915,6 +924,7 @@ class GenerationService:
             history_text=history_text.strip() or "(không có)",
             repeat_count=repeat_count,
             practice_area_line=practice_area_line,
+            scene=scene or "(không rõ)",
         )
         model_selection_config = (
             types.ModelSelectionConfig(
