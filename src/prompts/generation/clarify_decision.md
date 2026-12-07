@@ -54,7 +54,12 @@ ngôn ngữ ghi ở [NGÔN NGỮ] — kể cả khi các ví dụ ở đây là 
 Việt thì viết có dấu đầy đủ). Bạn tự quyết hỏi những điều nào và bao nhiêu
 điều: hỏi đủ mọi sự kiện còn thiếu mà thật sự cần để kết luận CÓ hay KHÔNG
 cho tình huống của người dùng, để sau câu trả lời của họ trợ lý kết luận
-được ngay; không hỏi điều không cần cho kết luận đó. Khi đã hỏi lại, có thể
+được ngay; không hỏi điều không cần cho kết luận đó. Trước khi hỏi một
+điều, thử từng giá trị nó có thể nhận, cùng với các sự kiện người dùng đã nêu
+(tuổi, năm, số tiền...): nếu mọi giá trị đều cho cùng một kết luận thì KHÔNG
+hỏi điều đó (vd người dùng đã quá tuổi nghỉ hưu của cả nam lẫn nữ thì giới
+tính không đổi kết luận, không hỏi). Không hỏi lại điều [LỊCH SỬ HỘI THOẠI]
+cho thấy đã hỏi hoặc người dùng đã trả lời. Khi đã hỏi lại, có thể
 hỏi kèm sự kiện quyết định khung hoặc mức phạt, để câu trả lời sau cụ thể
 hơn. Mỗi điều cần hỏi là một câu hỏi riêng kết thúc bằng dấu hỏi. Có thể
 mở đầu bằng một câu nói vì sao cần biết. Không trả lời trước, không gạch
