@@ -301,8 +301,26 @@ def test_the_image_is_still_there_when_the_name_is_given(web_env, monkeypatch):
 def test_the_question_for_a_name_warns_it_will_be_searched():
     from src.services.generation_service import RESPONSE_PROMPT_TEMPLATES
 
-    prompt = RESPONSE_PROMPT_TEMPLATES["event_name"]
-    assert "công cụ tìm kiếm" in prompt and "không gõ tên trẻ em" in prompt
+    prompt = " ".join(RESPONSE_PROMPT_TEMPLATES["event_name"].split())
+    assert "tìm trên web" in prompt and "trẻ em, nạn nhân, người nhà" in prompt
+    # Asked naturally: no fixed sentence, no "type only the name".
+    assert "gõ riêng" not in prompt and "3 câu" not in prompt
+
+
+def test_what_is_missing_is_told_to_the_reply(web_env, monkeypatch):
+    service, _ = _service(monkeypatch)
+    told = {}
+    monkeypatch.setattr(
+        service.generator,
+        "compose_response_stream",
+        lambda kind, *a, **k: told.update(kind=kind, **k) or iter(["Bạn kể thêm nhé."]),
+    )
+    state = {"question": "Lê Thị Hoa", "event_too_vague": True, "web_need": "ai"}
+    service._composed_reply(state, service._no_result_kind(state), "x")
+    assert told["kind"] == "event_too_vague"
+    assert told["need"] == ask_service.WEB_NEED["ai"]
+    note = service._event_note(state)
+    assert ask_service.WEB_NEED["ai"] in note
 
 
 def test_a_victims_name_given_next_is_not_searched(web_env, monkeypatch):
@@ -347,7 +365,7 @@ def test_what_no_source_confirms_is_not_told_as_fact(web_env, monkeypatch, histo
         lambda question, *a, **k: asked.append(question) or iter(["Chưa có nguồn."]),
     )
     list(service.ask_stream("thông tin vụ này", history))
-    assert "KHÔNG có nguồn nào" in asked[0]
+    assert "không có nguồn nào" in asked[0]
 
 
 def test_the_summary_takes_no_public_case_name_away(web_env, monkeypatch):

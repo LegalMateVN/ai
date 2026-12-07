@@ -62,9 +62,10 @@ QUY TRÌNH BẮT BUỘC:
 1. Kiểm tra các nguồn web có nội dung trả lời được [CÂU HỎI HIỆN TẠI] không.
    - KHÔNG nguồn nào liên quan (kể cả sau khi xét file/ảnh đính kèm, nếu có):
      trả lời đúng "{no_context_marker}" + 1 dấu
-     cách + một câu (bằng {language}) nói rằng chưa tìm thấy quy định phù
-     hợp cả trong cơ sở dữ liệu lẫn trên web và gợi ý trao đổi với luật sư
-     trên LegalMateVN — không viết gì thêm.
+     cách + một câu (bằng {language}), viết tự nhiên theo đúng việc người
+     dùng hỏi, nói rằng bạn chưa tìm được quy định phù hợp để trả lời chắc
+     chắn và gợi ý trao đổi với luật sư trên LegalMateVN; không nói về "hệ
+     thống" hay "cơ sở dữ liệu" — không viết gì thêm.
    - CÓ liên quan: sang bước 2, không chèn mã trên ở bất kỳ đâu.
 2. DÒNG ĐẦU TIÊN của câu trả lời BẮT BUỘC là một câu in nghiêng (bọc bằng
    dấu *) cho người dùng biết: cơ sở dữ liệu văn bản luật của LegalMateVN
