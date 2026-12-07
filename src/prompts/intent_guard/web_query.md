@@ -56,6 +56,12 @@ Trả về:
 [NGƯỜI ĐANG HỎI]
 {asker}
 
+[NGƯỜI CÔNG KHAI NHẬN RA TRONG ẢNH]
+{recognized}
+(Một bước trước đã nhận ra người này trong ảnh là nhân vật đã được báo chí nêu
+tên trong một vụ việc công khai. Nếu có tên ở đây: ghi tên đó là
+"bao_chi_neu", "sure" true, và câu tìm "tra_tin" tìm đúng vụ của người đó.)
+
 [LỊCH SỬ HỘI THOẠI]
 {history_text}
 

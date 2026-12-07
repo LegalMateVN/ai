@@ -140,12 +140,17 @@ def test_a_failed_call_sends_nothing(dummy_settings_env, monkeypatch):
 # --- In the turn --------------------------------------------------------------
 
 
+recognized_seen: list[str] = []
+
+
 def _turn(monkeypatch, reading, **state):
     service = AskService()
     calls, queries = [], []
+    recognized_seen.clear()
 
-    def write(question, history_text="", attachments=None, asker=""):
+    def write(question, history_text="", attachments=None, asker="", recognized=""):
         calls.append((question, history_text, asker))
+        recognized_seen.append(recognized)
         return reading, TokenUsage()
 
     monkeypatch.setattr(service.web_query, "write", write)
@@ -242,3 +247,26 @@ def test_a_case_with_nothing_sendable_is_unverified(dummy_settings_env, monkeypa
     assert queries == []
     assert out["event_request"] == "unverified"
     assert out["event_too_vague"] is True
+
+
+def test_a_recognised_public_figure_is_told_to_the_reader(dummy_settings_env, monkeypatch):
+    _turn(
+        monkeypatch,
+        WebQuery(purpose="tra_tin", names=[("Trương Mỹ Lan", "bao_chi_neu", True)],
+                 query="vụ án Trương Mỹ Lan Vạn Thịnh Phát"),
+        attachments=[IMAGE],
+        event_request="search",
+        recognized_person="Trương Mỹ Lan",
+    )
+    assert recognized_seen == ["Trương Mỹ Lan"]
+
+
+def test_a_recognised_public_figure_is_named_as_recognised_in_the_answer(dummy_settings_env):
+    service = AskService()
+    question = service._question_for_answer(
+        {"question": "cho tôi thông tin về vụ này", "recognized_person": "Trương Mỹ Lan"},
+        True,
+    )
+    assert "Người trong ảnh có vẻ là Trương Mỹ Lan" in question
+    plain = service._question_for_answer({"question": "cho tôi thông tin về vụ này"}, True)
+    assert plain == "cho tôi thông tin về vụ này"

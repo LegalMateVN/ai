@@ -116,9 +116,11 @@ class WebQueryService:
         history_text: str = "",
         attachments: list[ResolvedAttachment] | None = None,
         asker: str = "",
+        recognized: str = "",
     ) -> tuple[WebQuery, TokenUsage]:
         prompt = WEB_QUERY_PROMPT.format(
             asker=asker.strip() or "(chưa đăng nhập hoặc không rõ tên)",
+            recognized=recognized.strip() or "(không có)",
             history_text=history_text.strip() or "(không có)",
             question=question,
         )
