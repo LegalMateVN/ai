@@ -139,7 +139,12 @@ def test_a_name_called_typed_that_the_user_never_typed_goes():
     names = (("Nguyễn Văn An", "nguoi_dung_neu"),)
     for typed, kept in (("", False), ("vụ Nguyễn Văn An", True), ("vu nguyen van an", True)):
         result = scrub_private_details(
-            "vụ án Nguyễn Văn An", [IMAGE], names, public_event=True, typed=typed
+            "vụ án Nguyễn Văn An",
+            [IMAGE],
+            names,
+            public_event=True,
+            typed=typed,
+            bare_answer=typed,
         )
         assert ("Nguyễn" in result) is kept
 
@@ -196,25 +201,31 @@ def test_a_typed_name_of_the_askers_own_or_protected_goes(said):
 
 
 @pytest.mark.parametrize(
-    "said",
+    "said,kept",
     [
-        "Lê Thị Hoa",
-        "vụ Lê Thị Hoa",
-        "bà Lê Thị Hoa",
-        "vụ án bà Lê Thị Hoa lừa đảo",
-        "tôi hỏi về vụ Lê Thị Hoa",
-        "cho tôi biết vụ Lê Thị Hoa",
+        ("Lê Thị Hoa", True),
+        ("vụ Lê Thị Hoa", True),
+        ("bà Lê Thị Hoa", True),
+        ("vụ án bà Lê Thị Hoa lừa đảo", False),
+        ("tôi hỏi về vụ Lê Thị Hoa", False),
+        ("cho tôi biết vụ Lê Thị Hoa", False),
     ],
 )
-def test_a_typed_name_of_a_public_case_stays(said):
+@pytest.mark.parametrize("answering", [True, False])
+def test_a_typed_name_leaves_only_typed_alone_in_answer_to_our_question(
+    said, kept, answering
+):
+    # Our question for a name told beforehand that it will be searched
+    # (responses/event_name.md); a name typed any other way never leaves.
     result = scrub_private_details(
         "vụ án Lê Thị Hoa",
         [IMAGE],
         (("Lê Thị Hoa", "nguoi_dung_neu"),),
         public_event=True,
         question=said,
+        bare_answer=said if answering else "",
     )
-    assert "Lê Thị Hoa" in result
+    assert ("Lê Thị Hoa" in result) is (kept and answering)
 
 
 @pytest.mark.parametrize(
@@ -253,11 +264,13 @@ def test_any_turn_saying_whose_the_name_is_keeps_it_off(earlier, said):
         ("Le Thi Hoa, born in 2014", False),
         ("Lê Thị Hoa 15t", False),
         ("Lê Thị Hoa 15 t", False),
-        ("Lê Thị Hoa sinh năm 1980", True),
-        ("vụ Lê Thị Hoa năm 2015", True),
+        ("Lê Thị Hoa sinh năm 1980", False),
+        ("vụ Lê Thị Hoa năm 2015", False),
     ],
 )
 def test_a_birth_year_under_18_keeps_the_name_off(said, kept):
+    # Since the bare-answer rule none of these leaves (more than a name);
+    # kept as a check that the birth-year rule still holds on its own.
     result = scrub_private_details(
         "vụ án Lê Thị Hoa",
         [IMAGE],
@@ -284,6 +297,7 @@ def test_a_name_given_for_a_public_case_still_stays(earlier, said):
         public_event=True,
         question=said,
         typed=earlier,
+        bare_answer=said,
     )
     assert "Lê Thị Hoa" in result
 
@@ -502,6 +516,56 @@ def test_a_protected_name_given_next_leaves_nothing_to_search(web_env, monkeypat
     assert ask_service.EVENT_UNSEARCHED_NOTE in service._question_for_answer(state, False)
 
 
+def test_a_name_in_a_sentence_given_next_asks_for_the_name_alone(web_env, monkeypatch):
+    """Our question for a name answered with more than the name: not
+    searched, and the reply asks for the name typed alone, with the warning
+    (EVENT_NAME_ALONE_NOTE), not for the place and year of a vague case."""
+    service, seen = _service(
+        monkeypatch,
+        attachment_kind="other",
+        event_request="search",
+        web_query_vi="vụ án Đoàn Văn Sáng",
+        event_names=(("Đoàn Văn Sáng", "bi_can_bi_cao"),),
+    )
+    state = {
+        "question": "tôi hỏi về vụ Đoàn Văn Sáng",
+        "attachments": [IMAGE],
+        "history": ASKED_BACK,
+    }
+    state.update(service._intent_guard_node(state))
+    state.update(service._web_search_node(state))
+    assert seen["queries"] == []
+    assert state["event_name_alone"] is True
+    assert service._no_result_kind(state) == "event_name_alone"
+    told = service._question_for_answer(state, False)
+    assert ask_service.EVENT_NAME_ALONE_NOTE in told
+    assert ask_service.EVENT_TOO_VAGUE_NOTE not in told
+
+
+def test_the_name_alone_is_not_asked_for_without_a_name(web_env, monkeypatch):
+    service, _ = _service(
+        monkeypatch,
+        attachment_kind="other",
+        event_request="search",
+        web_query_vi="vụ án lừa đảo",
+        event_names=(("Công ty Sao Mai", "ten_vu"),),
+    )
+    state = {
+        "question": "vụ lừa đảo của Công ty Sao Mai",
+        "attachments": [IMAGE],
+        "history": ASKED_BACK,
+    }
+    state.update(service._intent_guard_node(state))
+    assert not service._name_in_sentence(state)
+
+
+def test_the_reply_for_the_name_alone_warns_it_will_be_searched():
+    from src.services.generation_service import RESPONSE_PROMPT_TEMPLATES
+
+    prompt = RESPONSE_PROMPT_TEMPLATES["event_name_alone"]
+    assert "gõ riêng" in prompt and "không gõ tên trẻ em" in prompt
+
+
 def test_a_name_after_a_usual_clarification_is_not_searched(web_env, monkeypatch):
     service, seen = _service(
         monkeypatch,
@@ -606,15 +670,47 @@ def test_a_protected_word_before_a_name_wins_over_the_models_role(question, atta
     assert "Ánh" not in result
 
 
-def test_a_defendant_with_no_such_word_stays():
+def test_a_defendant_typed_in_a_sentence_is_not_searched():
+    # Typed with more than the name, not in answer to our question for one:
+    # no warning was given, so it stays home whatever the model calls it.
+    for role in ("nguoi_dung_neu", "bi_can_bi_cao", "quan_chuc"):
+        result = scrub_private_details(
+            "vụ án Đoàn Văn Sáng",
+            [IMAGE],
+            (("Đoàn Văn Sáng", role),),
+            public_event=True,
+            question="bị cáo Đoàn Văn Sáng bị tuyên mấy năm, bị bắt khi nào",
+        )
+        assert "Sáng" not in result
+
+
+def test_a_name_read_off_the_picture_is_not_typed():
     result = scrub_private_details(
         "vụ án Đoàn Văn Sáng",
         [IMAGE],
-        (("Đoàn Văn Sáng", "nguoi_dung_neu"),),
+        (("Đoàn Văn Sáng", "bi_can_bi_cao"),),
         public_event=True,
-        question="bị cáo Đoàn Văn Sáng bị tuyên mấy năm, bị bắt khi nào",
+        question="bị cáo trong ảnh bị tuyên mấy năm",
     )
     assert result == "vụ án Đoàn Văn Sáng"
+
+
+def test_a_typed_organisation_still_stays():
+    result = scrub_private_details(
+        "vụ án Vạn Thịnh Phát",
+        [IMAGE],
+        (("Vạn Thịnh Phát", "ten_vu"),),
+        public_event=True,
+        question="vụ Vạn Thịnh Phát giờ ra sao",
+    )
+    assert result == "vụ án Vạn Thịnh Phát"
+
+
+def test_the_question_for_a_name_warns_it_will_be_searched():
+    from src.services.generation_service import RESPONSE_PROMPT_TEMPLATES
+
+    prompt = RESPONSE_PROMPT_TEMPLATES["event_name"]
+    assert "công cụ tìm kiếm" in prompt and "không gõ tên trẻ em" in prompt
 
 
 def test_a_victims_name_given_next_is_not_searched(web_env, monkeypatch):

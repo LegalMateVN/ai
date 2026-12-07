@@ -392,12 +392,18 @@ about the case (`event_request`). `AskService._event_request` has the last word:
 - `search`: news from a press or state source, or a case the user names
   themselves, goes straight to the web. This is the one exception to "topic
   only": the case's name, and the person it is named after when they are a
-  defendant, an official or a name the user typed, may be in the query. Victims,
-  witnesses, minors, relatives and the user themselves never are, whoever typed
-  the name (`private_details.py`, `event_names`).
+  defendant or an official read off the attachment, may be in the query. Victims,
+  witnesses, minors, relatives and the user themselves never are
+  (`private_details.py`, `event_names`). A person's name the user typed leaves
+  only one way: typed alone in answer to the `ask_name` question; typed anywhere
+  else it stays home (`_checked_roles`, `bare_answer`). Answered with the name
+  inside a sentence, the reply asks for it typed alone, with the same warning
+  (`event_name_alone`).
 - `ask_name`: nothing in the picture or the question names the case, so the turn
-  asks (`ask_event_name`, status `clarify`) and the next turn searches for the
-  name given. No one is recognised by their face or described.
+  asks (`ask_event_name`, status `clarify`), telling beforehand that the name typed
+  will be sent to a search engine and whose names not to type, and the next turn
+  searches for the name if it is given alone. No one is recognised by their face
+  or described.
 - `unverified`: asked about like a case but not one that may be looked up (a private
   paper, a picture without a source): the case is not searched for (at most the
   usual topic-only search), and the answer tells nothing in it as fact.
