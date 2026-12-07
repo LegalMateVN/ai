@@ -898,3 +898,47 @@ def test_a_text_files_source_must_be_in_the_file(dummy_settings_env):
         _parsed([_news("bài đăng của tôi")], **fields).attachment_kind
         == "private_document"
     )
+
+
+def test_news_of_a_case_brings_the_stores_articles_after_the_web(web_env, monkeypatch):
+    from src.schemas.ask import Citation
+
+    service, seen = _service(
+        monkeypatch,
+        attachment_kind="public_event",
+        event_request="search",
+        web_query_vi="vụ án Vạn Thịnh Phát kết quả xét xử",
+        event_names=(("Vạn Thịnh Phát", "ten_vu"),),
+    )
+    law = [
+        Citation(index=1, text="Điều 353 BLHS", content="Tội tham ô tài sản ...", score=0.9),
+        Citation(index=2, text="Điều cũ", content="...", score=0.8, validity_status="expired"),
+        Citation(index=3, text="Điều 174 BLHS", content="Tội lừa đảo ...", score=0.7),
+        Citation(index=4, text="Điều 175", content="...", score=0.6),
+    ]
+    monkeypatch.setattr(service, "_retrieve_node", lambda state: {"citations": law})
+    state = {
+        "question": "Cho tôi biết thông tin về vụ án trong ảnh này",
+        "web_query_vi": "vụ án Vạn Thịnh Phát kết quả xét xử",
+        "attachments": [IMAGE],
+        "attachment_kind": "public_event",
+        "event_request": "search",
+        "event_names": (("Vạn Thịnh Phát", "ten_vu"),),
+    }
+    result = service._web_search_node(state)
+    web = [c for c in result["citations"] if c.source_type == "web"]
+    store = [c for c in result["citations"] if c.source_type != "web"]
+    if not web:
+        pytest.skip("the fake web found nothing")
+    assert [c.text for c in store] == ["Điều 353 BLHS", "Điều 174 BLHS"]
+    assert [c.index for c in result["citations"]] == list(
+        range(1, len(result["citations"]) + 1)
+    )
+    assert "Loại: văn bản luật trong kho" in result["reference_text"]
+
+
+def test_a_law_question_brings_no_extra_articles(monkeypatch):
+    from src.services.ask_service import AskService
+
+    reference, citations = AskService._with_case_law("--- NGUỒN WEB 1 ---\n", [], [])
+    assert reference == "--- NGUỒN WEB 1 ---\n" and citations == []

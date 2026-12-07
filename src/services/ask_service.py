@@ -191,6 +191,14 @@ CONTEXT_DEPENDENT_WORDS = [
 _CLARIFY_DECISIONS = ThreadPoolExecutor(
     max_workers=16, thread_name_prefix="clarify-decision"
 )
+# Looks up the law a case in the news is about while the web is searched for
+# the case (AskService._case_law).
+_CASE_LAW = ThreadPoolExecutor(max_workers=8, thread_name_prefix="case-law")
+# How many of the store's articles go with the web results of a case.
+CASE_LAW_TOP_K = 2
+# How long the answer waits for them once the web has answered.
+CASE_LAW_TIMEOUT_SECONDS = 8
+
 # Added to the question when an attachment is asked about and the web had
 # nothing either (see _route_web_search): answered from the documents and the
 # file, as when nothing else is searched.
@@ -1804,6 +1812,13 @@ class AskService:
                 # by but what may not leave: the reply asks for the case's
                 # name, place, offence and year (_fallback_node).
                 unsearched = {"event_too_vague": True}
+            # News of a case: the store's articles on its offence go with the
+            # web results, looked up meanwhile (_case_law).
+            case_law = (
+                _CASE_LAW.submit(self._case_law, dict(state))
+                if queries and state.get("event_request") == "search"
+                else None
+            )
             results = []
             for query in queries:
                 self._log_node("web_search", query[:80])
@@ -1822,6 +1837,15 @@ class AskService:
                     **unsearched,
                 }
             reference_text, citations = self._build_web_reference(results)
+            if results and case_law is not None:
+                try:
+                    law = case_law.result(timeout=CASE_LAW_TIMEOUT_SECONDS)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[case_law] left out: {exc!r}")
+                    law = []
+                reference_text, citations = self._with_case_law(
+                    reference_text, citations, law
+                )
             return {
                 **purpose_state,
                 **unsearched,
@@ -1889,6 +1913,38 @@ class AskService:
                 )
             )
         return "\n".join(blocks), citations
+
+    def _case_law(self, state: RAGState) -> list[Citation]:
+        """The store's articles for a case in the news (event_request
+        "search"), searched the usual way (_retrieve_node: the guard's
+        retrieval query is the offence, never sent outside): at most
+        CASE_LAW_TOP_K, none that has expired."""
+        found = self._retrieve_node(state).get("citations") or []
+        return [
+            citation
+            for citation in found
+            if citation.validity_status != "expired"
+        ][:CASE_LAW_TOP_K]
+
+    @staticmethod
+    def _with_case_law(
+        reference_text: str, citations: list[Citation], law: list[Citation]
+    ) -> tuple[str, list[Citation]]:
+        """The web results of a case, then the store's articles as more
+        numbered sources of the same list (system_web.md tells them apart by
+        their "Loại")."""
+        blocks = [reference_text] if reference_text else []
+        merged = list(citations)
+        for citation in law:
+            index = len(merged) + 1
+            blocks.append(
+                f"--- NGUỒN WEB {index} ---\n"
+                f"Tiêu đề: {citation.text}\n"
+                f"Trang: Cơ sở dữ liệu LegalMateVN (Loại: văn bản luật trong kho)\n"
+                f"Nội dung: {citation.content}\n"
+            )
+            merged.append(citation.model_copy(update={"index": index}))
+        return "\n".join(blocks), merged
 
     def _fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "fallback"):
