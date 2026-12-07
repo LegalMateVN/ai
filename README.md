@@ -106,7 +106,7 @@ class):
 | `ANSWER_DEFAULT_THINKING_LEVEL`, `ANSWER_DEFAULT_MIN_OUTPUT_TOKENS` | medium / 16384 | the answer's thinking when the request names none, see ["Thinking level"](#thinking-level) |
 | `RETRIEVAL_AMENDMENTS_MAX_UNITS`, `RETRIEVAL_AMENDMENTS_MAX_ARTICLES` | 8 / 3 | items of amending laws added next to the articles they change (0 = off), and original articles fetched for amending items found, see [Amending laws](#amending-laws) |
 | `RETRIEVAL_CONDITIONS_TOP_K`, `RETRIEVAL_CONDITIONS_MIN_SIMILARITY`, `CONDITIONS_QUERY_THINKING_BUDGET`, `CONDITIONS_QUERY_TIMEOUT_SECONDS` | 1 / 0.90 / 0 / 4 | extra article for the general condition a case turns on (0 = off), see [Retrieval mechanics](#retrieval-mechanics) |
-| `QUERY_PURPOSE_THINKING_BUDGET`, `QUERY_PURPOSE_TIMEOUT_SECONDS` | 0 / 4 | the lite call that says whether a web search is news of a case (`tra_tin`) or about the law or one's own situation (`xu_ly`), see [Retrieval mechanics](#retrieval-mechanics) |
+| `WEB_QUERY_MODEL`, `WEB_QUERY_THINKING_BUDGET`, `WEB_QUERY_TIMEOUT_SECONDS` | guard's model / 0 / 6 | the lite call that reads the whole conversation and writes the web query of a turn with a file, a person's name or a summary, see [Retrieval mechanics](#retrieval-mechanics) |
 | `INTENT_GUARD_MAX_OUTPUT_TOKENS`, `INTENT_GUARD_THINKING_BUDGET`, `REWRITE_MAX_OUTPUT_TOKENS`, `TITLE_MAX_OUTPUT_TOKENS`, `REFORMAT_MAX_OUTPUT_TOKENS`, `TRANSLATE_FIXED_ANSWER_MAX_OUTPUT_TOKENS` | various | token/thinking-budget caps for the smaller, non-main-answer Gemini calls |
 | `NODE_METRICS_ENABLED`, `NODE_METRICS_LOG_PATH`, `NODE_METRICS_MAX_BYTES`, `NODE_METRICS_BACKUP_COUNT` | true / `logs/node_metrics.jsonl` / 5MB / 5 | per-node latency logging (request id + node name + duration only, no question/answer content) — see [scripts/](#debuggingops-scripts) for tools to read it |
 | `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | unset / `legalmate` | **only** used by `evals/run_eval.py` and `scripts/debug_ask.py` — tracing is deliberately never enabled on real traffic (data-privacy decision) |
@@ -378,58 +378,46 @@ when the question needs a legal basis to conclude ("có hợp lệ không") and 
 document applies does the turn go to the web (`system.md` step 1), and the
 answer then uses both: facts from the file, law from the web
 (`system_web.md`). When the web has nothing it is answered from the documents
-found and the file. Only the file's *topic* goes into the search query:
-`guard.md` says so and `private_details.py` takes out amounts, dates, phone and
-account numbers, e-mails and, for a text file, the names it spells out (an
-image has no text to compare names with). A file from an earlier turn
-is sent again and treated the same; one only the conversation's summary still
-tells has its names and numbers taken out too, unless the user types them in
-the current question.
+found and the file. What goes into the search query is written from the
+whole conversation, see "Who writes the web query" below.
 
 **A public case in the attachment.** The guard says what the attachment is
 (`attachment_kind`; unclear means `private_document`) and what the question wants
 about the case (`event_request`). `AskService._event_request` has the last word:
 - `search`: news from a press or state source, or a case the user names
-  themselves, goes straight to the web. This is the one exception to "topic
-  only": the case's name, and the person it is named after when they are a
-  defendant or an official read off the attachment, may be in the query. Victims,
-  witnesses, minors, relatives and the user themselves never are
-  (`private_details.py`, `event_names`). A person's name the user typed leaves
-  only one way: typed alone in answer to the `ask_name` question; typed anywhere
-  else it stays home (`_checked_roles`, `bare_answer`). Answered with the name
-  inside a sentence, the reply asks for it typed alone, with the same warning
-  (`event_name_alone`).
+  themselves, goes straight to the web. The query may name the case and the
+  people the press or the state named in it (defendants, officials); victims,
+  witnesses, minors, relatives and the user never (see below).
   Meanwhile the store is searched as usual for the offence (`_case_law`): up to
   `CASE_LAW_TOP_K` (2) articles that have not expired go after the web results,
   marked "văn bản luật trong kho", for a short "Quy định pháp luật liên quan" part
   of the answer (`system_web.md`). Nothing of it is sent outside.
 - `ask_name`: nothing in the picture or the question names the case, so the turn
   asks (`ask_event_name`, status `clarify`), telling beforehand that the name typed
-  will be sent to a search engine and whose names not to type, and the next turn
-  searches for the name if it is given alone. No one is recognised by their face
+  will be sent to a search engine and whose names not to type. The next turn's
+  answer is read in context, however it is worded. No one is recognised by their face
   or described.
 - `unverified`: asked about like a case but not one that may be looked up (a private
   paper, a picture without a source): the case is not searched for (at most the
   usual topic-only search), and the answer tells nothing in it as fact.
 
-**A case's query is built, not scrubbed** (`event_query.py`). Which queries is
-the AI's call, never a list of words: when the user wants news of a case that is
-not theirs. The guard says so of the attachment's case (`event_request`
-`search`/`unverified`); otherwise, and only once the web is searched,
-`QueryPurposeService` (its own lite call, so that the guard's prompt stays as it
-was) answers `tra_tin` or `xu_ly`; a failure is `loi` and is built like `tra_tin`,
-since only a built query leaves a name nothing listed at home. Then both web queries (`web_query_vi` and the fallback) keep
-only frame words, legal terms, offences and kinds of event
-(`src/data/event_query/offences.txt`), places (`places.txt`; not when they read as
-someone's name, "chị Hà Giang"), a year that is not a birth year, and the names
-`private_details.public_names` allows. Anything else stays home, a name nothing
-listed included. To search there must be an allowed name or two of offence/event,
-place, year; outside `search`, an offence with a legal term does too. Otherwise the
-case is not searched and the answer asks for the case's name, place, offence and
-year (with no attachment, the `event_too_vague` reply in `responses/`).
-The signed-in asker's own name (`asker_name`) is taken out of every web query. Asked about the law or one's own or family's situation (`xu_ly`, the default),
-the query keeps its topic, scrubbed as above, and no person's name the guard lists,
-whatever its role (an organisation's stays).
+**Who writes the web query** (`WebQueryService`, `intent_guard/web_query.md`).
+A turn with a file, a person's name (`event_names`) or a conversation summary
+has its query written by a lite model that reads the whole conversation, the
+file and the signed-in asker's name, like a person reading the chat: a name typed
+a turn later is placed by what was said before ("con gái tôi bị đánh", then
+"Lê Thị Hoa"), however the reply is worded. It returns the purpose (`tra_tin`:
+news of a case that is not the user's; `xu_ly`: everything else), every name with
+whose it is (`bao_chi_neu` for a name the press or the state made public, else
+`nguoi_hoi`, `nguoi_nha`, `nan_nhan`, `tre_em`, `chua_ro`) and whether that is sure,
+the private details (numbers, addresses...), a natural query, and what to ask the
+user when nothing can be searched (`need`: `ai` or `chi_tiet`). No word list
+decides any of it. The code does one mechanical check (`WebQuery.sendable`): a
+query that still carries a name not cleared (`bao_chi_neu` and sure), a listed
+private detail or the asker's own name is not sent. A failed call sends nothing.
+With nothing sent for news of a case or a `need`, the answer asks the user for
+more (`event_too_vague`). A law question with none of that uses the guard's
+`web_query_vi` and the store's query, the asker's name held back the same way.
 Whatever only the attachment says is written as what it says ("ảnh ghi…"), in
 `system.md` and `system_web.md`.
 
