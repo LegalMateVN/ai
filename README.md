@@ -396,7 +396,9 @@ about the case (`event_request`). `AskService._event_request` has the last word:
   witnesses, minors, relatives and the user themselves never are
   (`private_details.py`, `event_names`). A person's name the user typed leaves
   only one way: typed alone in answer to the `ask_name` question; typed anywhere
-  else it stays home (`_checked_roles`, `bare_answer`).
+  else it stays home (`_checked_roles`, `bare_answer`). Answered with the name
+  inside a sentence, the reply asks for it typed alone, with the same warning
+  (`event_name_alone`).
 - `ask_name`: nothing in the picture or the question names the case, so the turn
   asks (`ask_event_name`, status `clarify`), telling beforehand that the name typed
   will be sent to a search engine and whose names not to type, and the next turn

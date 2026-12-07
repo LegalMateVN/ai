@@ -66,6 +66,7 @@ from src.services.private_details import (
     PUBLIC_ROLES,
     TURN_BREAK,
     as_typed,
+    bare_text,
     is_generic,
     is_name_only,
     public_names,
@@ -159,6 +160,7 @@ COMPOSED_REPLY_STATUS: dict[str, str] = {
     # Not searched: the case asked about had nothing to find it by
     # (_web_search_node, event_too_vague) and the user is asked for more.
     "event_too_vague": AskStatus.NO_CONTEXT.value,
+    "event_name_alone": AskStatus.NO_CONTEXT.value,
     # A question back: the next turn answers it (see _clarify_mode).
     "event_name": AskStatus.CLARIFY.value,
 }
@@ -225,6 +227,16 @@ EVENT_TOO_VAGUE_NOTE = (
     "(Hệ thống chưa tìm vì ảnh/tệp và câu hỏi chưa đủ thông tin để tìm đúng vụ "
     "này. Cuối câu trả lời, mời người dùng cho biết tên vụ án hoặc tên tổ chức, nơi "
     "xảy ra, tội danh và năm xảy ra để tìm lại.)"
+)
+
+# Instead, when the user answered our question for a name with a person's
+# name inside a sentence: only a name typed alone is searched
+# (private_details._checked_roles), so they are asked for just that.
+EVENT_NAME_ALONE_NOTE = (
+    "(Hệ thống chưa tìm vì tên người chỉ được tìm khi người dùng gõ riêng tên đó "
+    "trong một tin nhắn, không kèm câu khác. Cuối câu trả lời, mời người dùng gõ lại "
+    "chỉ tên vụ án hoặc tên người đã được báo chí nêu là bị can, bị cáo hoặc quan "
+    "chức, và nhắc không gõ tên trẻ em, nạn nhân, người nhà hay của chính họ.)"
 )
 
 # Translating thought-summary headings for the stream's status line (see
@@ -427,6 +439,7 @@ class RAGState(TypedDict, total=False):
     # The case was not looked up: its query had nothing to find it by
     # (event_query.build_case_query).
     event_too_vague: bool
+    event_name_alone: bool
     # Who asks and, for a lawyer, the data token their own data is read
     # with (AskRequest.persona / data_token), and the pages a staff_data
     # answer links to — see StaffAssistantService.
@@ -1778,6 +1791,8 @@ class AskService:
                 if not queries and state.get("event_request") == "search"
                 else {}
             )
+            if unsearched and self._name_in_sentence(state):
+                unsearched["event_name_alone"] = True
             purpose = purpose_state.get("query_purpose") or state.get("query_purpose")
             if (
                 not unsearched
@@ -1886,7 +1901,10 @@ class AskService:
     def _no_result_kind(state: RAGState) -> str:
         """The generated reply when nothing was found: asking for the case's
         name, place, offence and year when its query was too vague to be
-        searched at all (_web_search_node)."""
+        searched at all (_web_search_node), or for a name typed alone when
+        one came inside a sentence."""
+        if state.get("event_name_alone"):
+            return "event_name_alone"
         return "event_too_vague" if state.get("event_too_vague") else "no_context"
 
     def _lawyer_lookup_node(self, state: RAGState) -> dict:
@@ -2133,6 +2151,8 @@ class AskService:
         request = state.get("event_request")
         if request == "search" and state.get("web_searched"):
             return EVENT_UNVERIFIED_NOTE
+        if state.get("event_name_alone"):
+            return f"{EVENT_UNSEARCHED_NOTE}\n{EVENT_NAME_ALONE_NOTE}"
         if state.get("event_too_vague"):
             return f"{EVENT_UNSEARCHED_NOTE}\n{EVENT_TOO_VAGUE_NOTE}"
         return EVENT_UNSEARCHED_NOTE if request in ("search", "unverified") else ""
@@ -2217,6 +2237,17 @@ class AskService:
         (_just_asked_event_name): only a name typed alone there may be
         searched (private_details._checked_roles)."""
         return state.get("question", "") if self._just_asked_event_name(state) else ""
+
+    def _name_in_sentence(self, state: RAGState) -> bool:
+        """The user answered our question for a name with a person's name
+        and more words: that name is never searched (_bare_answer)."""
+        question = self._bare_answer(state)
+        return bool(question) and any(
+            reads_as_person(name)
+            and f" {bare_text(name)} " in f" {bare_text(question)} "
+            and not is_name_only(question, name)
+            for name, _ in state.get("event_names") or ()
+        )
 
     def _event_names(self, state: RAGState, classification: IntentClassification) -> dict:
         """event_names and web_query_vi, names as the user spelled them. A

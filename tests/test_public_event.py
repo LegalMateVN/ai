@@ -516,6 +516,56 @@ def test_a_protected_name_given_next_leaves_nothing_to_search(web_env, monkeypat
     assert ask_service.EVENT_UNSEARCHED_NOTE in service._question_for_answer(state, False)
 
 
+def test_a_name_in_a_sentence_given_next_asks_for_the_name_alone(web_env, monkeypatch):
+    """Our question for a name answered with more than the name: not
+    searched, and the reply asks for the name typed alone, with the warning
+    (EVENT_NAME_ALONE_NOTE), not for the place and year of a vague case."""
+    service, seen = _service(
+        monkeypatch,
+        attachment_kind="other",
+        event_request="search",
+        web_query_vi="vụ án Đoàn Văn Sáng",
+        event_names=(("Đoàn Văn Sáng", "bi_can_bi_cao"),),
+    )
+    state = {
+        "question": "tôi hỏi về vụ Đoàn Văn Sáng",
+        "attachments": [IMAGE],
+        "history": ASKED_BACK,
+    }
+    state.update(service._intent_guard_node(state))
+    state.update(service._web_search_node(state))
+    assert seen["queries"] == []
+    assert state["event_name_alone"] is True
+    assert service._no_result_kind(state) == "event_name_alone"
+    told = service._question_for_answer(state, False)
+    assert ask_service.EVENT_NAME_ALONE_NOTE in told
+    assert ask_service.EVENT_TOO_VAGUE_NOTE not in told
+
+
+def test_the_name_alone_is_not_asked_for_without_a_name(web_env, monkeypatch):
+    service, _ = _service(
+        monkeypatch,
+        attachment_kind="other",
+        event_request="search",
+        web_query_vi="vụ án lừa đảo",
+        event_names=(("Công ty Sao Mai", "ten_vu"),),
+    )
+    state = {
+        "question": "vụ lừa đảo của Công ty Sao Mai",
+        "attachments": [IMAGE],
+        "history": ASKED_BACK,
+    }
+    state.update(service._intent_guard_node(state))
+    assert not service._name_in_sentence(state)
+
+
+def test_the_reply_for_the_name_alone_warns_it_will_be_searched():
+    from src.services.generation_service import RESPONSE_PROMPT_TEMPLATES
+
+    prompt = RESPONSE_PROMPT_TEMPLATES["event_name_alone"]
+    assert "gõ riêng" in prompt and "không gõ tên trẻ em" in prompt
+
+
 def test_a_name_after_a_usual_clarification_is_not_searched(web_env, monkeypatch):
     service, seen = _service(
         monkeypatch,
