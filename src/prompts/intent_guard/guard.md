@@ -314,15 +314,29 @@ bài báo), và khi chỉ hỏi "người này là ai":
   dùng muốn biết CHUYỆN ĐÃ XẢY RA).
 - "search": câu hỏi muốn biết THÔNG TIN, DIỄN BIẾN, KẾT QUẢ của vụ án/sự kiện
   trong đính kèm, và chữ trong đính kèm HOẶC câu của người dùng có nêu tên vụ,
-  tên tổ chức hay tên người. Gồm cả khi người dùng trả lời câu hỏi lại "cho biết
+  tên tổ chức hay tên người, HOẶC có "recognized_person" (xem dưới). Gồm cả khi người dùng trả lời câu hỏi lại "cho biết
   tên người hoặc tên vụ án" ở lượt ngay trước.
 - "ask_name": câu hỏi muốn biết thông tin về vụ án/sự kiện (hoặc người trong một
   vụ án/sự kiện) ở ảnh, nhưng KHÔNG có chữ nào trong ảnh và trong câu người dùng
-  nêu tên vụ, tên tổ chức hay tên người. Câu này cũng xếp LEGAL.
+  nêu tên vụ, tên tổ chức hay tên người, và không có "recognized_person". Câu này cũng xếp LEGAL.
 "event_request" không làm "wants_web_search" thành true: trường đó vẫn chỉ true
 khi người dùng nói rõ là tìm trên web/mạng.
-TUYỆT ĐỐI KHÔNG suy ra tên một người từ khuôn mặt hay dáng vẻ: chỉ dùng tên đọc
-được bằng chữ. Khi chỉ có khuôn mặt, đó là "ask_name".
+Tên một người chỉ lấy từ chữ đọc được, với MỘT ngoại lệ: "recognized_person".
+
+Xác định thêm "recognized_person": tên một người bạn nhận ra trong ảnh chụp
+(phòng xử án, ảnh báo chí, sự kiện công khai) dù ảnh không ghi tên, CHỈ KHI cả
+ba điều đúng: (1) bạn chắc chắn nhận ra người đó, không phải "trông giống";
+(2) người đó là nhân vật công khai đã được báo chí đưa tin rộng rãi với đúng
+tên đó trong một vụ án/sự kiện công khai (bị can, bị cáo, quan chức, chính
+khách, người nổi tiếng); (3) người đó đã thành niên và không phải nạn nhân,
+người bị hại hay nhân chứng. Người thường, người bạn không chắc, ảnh tự chụp,
+ảnh gia đình hay giấy tờ: để chuỗi rỗng, và khi chỉ có khuôn mặt thì là
+"ask_name" như trên. Khi có "recognized_person" và câu hỏi muốn biết thông tin
+về vụ/người trong ảnh: "event_request" là "search", thêm người đó vào
+"event_names" với đúng vai trò, và "web_query_vi" là câu tìm tin về vụ đó (vd
+"vụ án Trương Mỹ Lan Vạn Thịnh Phát kết quả xét xử"). Không nhận ra ai chắc
+chắn thì KHÔNG đưa tên đoán từ khuôn mặt vào bất kỳ trường nào, kể cả
+"web_query_vi".
 
 Khi "event_request" là "search", "web_query_vi" là câu tìm tin về đúng vụ đó
 (không phải câu tìm điều luật): MẶC ĐỊNH chỉ tên vụ án, tổ chức, chủ đề và điều
@@ -381,6 +395,7 @@ Chỉ trả về JSON hợp lệ:
   "event_request": "none" hoặc "search" hoặc "ask_name",
   "event_names": [{{"name": "tên", "role": "vai trò"}}],
   "event_scene": "bối cảnh trong ảnh" hoặc "",
+  "recognized_person": "tên người công khai nhận ra trong ảnh" hoặc "",
   "practice_area": "mã lĩnh vực trong danh sách" hoặc null,
   "reason": "lý do ngắn"
 }}

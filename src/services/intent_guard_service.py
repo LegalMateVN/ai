@@ -111,6 +111,10 @@ class IntentClassification(NamedTuple):
     event_names: tuple[tuple[str, str], ...] = ()
     # What an "ask_name" picture shows apart from its people.
     event_scene: str = ""
+    # A public figure the model recognised in a photo that names nobody
+    # (guard.md "recognized_person"): a defendant or official widely
+    # reported under that name. "" for anyone else.
+    recognized_person: str = ""
 
 
 ATTACHMENT_KINDS = frozenset({"none", "private_document", "public_event", "other"})
@@ -482,6 +486,11 @@ class IntentGuardService:
                     ),
                     event_names=_event_names(data.get("event_names")),
                     event_scene=str(data.get("event_scene") or "").strip(),
+                    recognized_person=(
+                        " ".join(str(data.get("recognized_person") or "").split())
+                        if intent == AskIntent.LEGAL and attachments
+                        else ""
+                    ),
                 )
 
             except Exception as exc:

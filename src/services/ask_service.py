@@ -216,6 +216,17 @@ EVENT_UNSEARCHED_NOTE = (
     "thống hoặc cơ quan chức năng. Không nói về \"hệ thống\" hay cách tìm kiếm.)"
 )
 
+# Added to the question when the guard recognised a public figure in a photo
+# that names nobody (recognized_person): said as recognised, so a wrong guess
+# can be corrected, and never as read off a badge or a sign.
+RECOGNIZED_NOTE = (
+    "(Ghi chú cho bạn: ảnh không ghi tên, nhưng người trong ảnh được nhận ra là "
+    "{name}, người đã được báo chí nêu tên trong một vụ việc công khai. Mở đầu "
+    "bằng một câu tự nhiên kiểu \"Người trong ảnh có vẻ là {name}\" rồi trả lời "
+    "về vụ việc. Không nói tên này đọc được từ chữ, thẻ hay biển trong ảnh, và "
+    "không tả khuôn mặt. Không nêu tên người khác trong ảnh.)"
+)
+
 # What is missing to search, by WebQuery.need: told to the answer
 # (EVENT_TOO_VAGUE_NOTE) and to the event_too_vague reply.
 WEB_NEED = {
@@ -433,6 +444,10 @@ class RAGState(TypedDict, total=False):
     event_request: str
     event_names: tuple[tuple[str, str], ...]
     event_scene: str
+    # A public figure the guard recognised in the photo (guard.md
+    # "recognized_person"): searched by name, and named in the answer as
+    # recognised, not as read off the picture.
+    recognized_person: str
     # WebQueryService's reading, when the web is searched: "tra_tin" (news
     # of a case not the user's) or "xu_ly", and what to ask the user for
     # when nothing could be searched ("ai", "chi_tiet" or "").
@@ -1268,6 +1283,11 @@ class AskService:
                 "event_request": self._event_request(state, classification),
                 **self._event_names(state, classification),
                 "event_scene": classification.event_scene,
+                "recognized_person": (
+                    classification.recognized_person
+                    if classification.attachment_kind in ("public_event", "other")
+                    else ""
+                ),
                 "practice_area": classification.practice_area,
                 "token_usage": usage,
             }
@@ -1686,6 +1706,7 @@ class AskService:
                 state.get("guard_history_text", ""),
                 state.get("attachments"),
                 asker,
+                recognized=state.get("recognized_person") or "",
             )
             self._log_node(
                 "web_query",
@@ -1791,6 +1812,8 @@ class AskService:
         points back to (retrieval_query_vi) is added so the answer covers
         that question instead of the request itself."""
         question = state["question"]
+        if recognized := (state.get("recognized_person") or "").strip():
+            question = f"{question}\n{RECOGNIZED_NOTE.format(name=recognized)}"
         if self._clarify_mode(state) == ClarifyMode.ANSWER_NOW:
             # The user is answering our clarifying question: point the
             # answer at the legal question it completes.
