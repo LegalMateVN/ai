@@ -239,9 +239,8 @@ def test_web_search_uses_web_query_then_falls_back_to_retrieval_query(web_env, m
 
     events = list(service.ask_stream("thu tieu nguoi nuoc ngoai", []))
 
-    # The stubbed reader writes the question itself, nobody named: the
-    # guard's query is tried next.
-    assert queries == ["thu tieu nguoi nuoc ngoai", "tội giết người nước ngoài"]
+    # Nobody named: the guard's query first, then the (stubbed) reader's.
+    assert queries == ["tội giết người nước ngoài", "thu tieu nguoi nuoc ngoai"]
     assert events[-1]["status"] == AskStatus.NO_CONTEXT.value
 
 
@@ -256,7 +255,7 @@ def test_web_query_hit_skips_the_fallback_query(web_env, monkeypatch):
 
     list(service.ask_stream("thu tieu", []))
 
-    assert queries == ["thu tieu"]
+    assert queries == ["tội giết người"]
     assert [c["web"] for c in calls] == [True]
 
 
@@ -425,7 +424,7 @@ def test_web_query_without_attachments_is_left_alone(web_env, monkeypatch):
     monkeypatch.setattr(
         service.web_query, "write", lambda *a, **k: (WebQuery(query=query), TokenUsage())
     )
-    service._web_search_node({"question": "q", "web_query_vi": "khác"})
+    service._web_search_node({"question": "q", "web_query_vi": query})
 
     assert seen == [query]
 

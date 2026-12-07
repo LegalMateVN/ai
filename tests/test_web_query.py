@@ -190,7 +190,7 @@ def test_a_law_question_is_written_by_the_reader_too(dummy_settings_env, monkeyp
     assert queries == []
 
 
-def test_with_nobody_named_the_guards_query_is_tried_next(dummy_settings_env, monkeypatch):
+def test_with_nobody_named_the_guards_query_goes_first(dummy_settings_env, monkeypatch):
     _, _, queries = _turn(
         monkeypatch,
         WebQuery(query="thời hạn báo trước nghỉ việc"),
@@ -198,7 +198,7 @@ def test_with_nobody_named_the_guards_query_is_tried_next(dummy_settings_env, mo
         retrieval_query="Nguyễn Văn An nghỉ việc",
         asker_name="Nguyễn Văn An",
     )
-    assert queries == ["thời hạn báo trước nghỉ việc", "thời hạn báo trước khi nghỉ việc"]
+    assert queries == ["thời hạn báo trước khi nghỉ việc", "thời hạn báo trước nghỉ việc"]
 
 
 def test_a_failed_reader_on_a_law_question_falls_back_to_the_guard(

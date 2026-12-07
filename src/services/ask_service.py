@@ -1684,8 +1684,13 @@ class AskService:
             ):
                 # A law question: neither the guard nor the reader saw a
                 # name or anything private. The guard's query (legal terms,
-                # typos fixed) and the store's are tried next when the
-                # first finds nothing.
+                # typos fixed) goes first, as before the reader; the
+                # reader's and the store's are tried when it finds nothing.
+                queries = [
+                    query
+                    for q in (state.get("web_query_vi"),)
+                    if q and (query := WebQuery(query=q).sendable(asker))
+                ] + queries
                 queries += [
                     query
                     for q in (state.get("web_query_vi"), fallback_query)

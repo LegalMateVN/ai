@@ -39,7 +39,8 @@ Trả về:
 - "private": các thông tin riêng khác có trong câu hỏi, lịch sử hay tệp/ảnh không
   được gửi đi: số giấy tờ, số điện thoại, email, địa chỉ nhà, số tài khoản, biển
   số, ngày sinh. Chép đúng như xuất hiện. Danh sách rỗng khi không có.
-- "query": câu tìm tự nhiên như một người gõ Google, tiếng Việt có dấu, khoảng
+- "query": câu tìm tự nhiên như một người gõ Google, tiếng Việt CÓ DẤU ĐẦY ĐỦ (kể
+  cả khi người dùng gõ không dấu hay bằng tiếng Anh), dùng thuật ngữ pháp lý chuẩn, khoảng
   5–20 từ, đủ chi tiết để tìm đúng (tên vụ, tổ chức, nơi chốn, năm, tội danh, chi
   tiết sự việc). Với "xu_ly": tìm theo chủ đề pháp lý, thuật ngữ chuẩn, không tên
   người. Với "tra_tin": tìm đúng vụ đó, CHỈ được chứa tên có "who" là
