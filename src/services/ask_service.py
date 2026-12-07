@@ -3,6 +3,7 @@ import random
 import re
 import threading
 import time
+import unicodedata
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
@@ -39,6 +40,7 @@ from src.services.chat_history import (
 )
 from src.services.citation_formatter import CitationFormatter
 from src.services.conditions_query_service import ConditionsQueryService
+from src.services.query_purpose_service import QueryPurposeService
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
 from src.services.embedding_service import EmbeddingService
 from src.services.generation_service import (
@@ -66,10 +68,13 @@ from src.services.private_details import (
     as_typed,
     is_generic,
     is_name_only,
+    public_names,
+    reads_as_person,
     scrub_private_details,
     scrub_summary_details,
 )
 from src.services.reranker_service import RerankerService
+from src.services.event_query import build_case_query
 from src.services.document_validity import (
     VALIDITY_METADATA_KEYS,
     apply_validity_weights,
@@ -151,6 +156,9 @@ COMPOSED_REPLY_STATUS: dict[str, str] = {
     "greeting": AskStatus.OUT_OF_SCOPE.value,
     "security": AskStatus.PROMPT_INJECTION.value,
     "no_context": AskStatus.NO_CONTEXT.value,
+    # Not searched: the case asked about had nothing to find it by
+    # (_web_search_node, event_too_vague) and the user is asked for more.
+    "event_too_vague": AskStatus.NO_CONTEXT.value,
     # A question back: the next turn answers it (see _clarify_mode).
     "event_name": AskStatus.CLARIFY.value,
 }
@@ -208,6 +216,15 @@ EVENT_UNSEARCHED_NOTE = (
     "gắn với \"ảnh ghi\", không viết như sự việc đã xảy ra (không viết \"đã bị khởi "
     "tố\", \"đã chiếm đoạt\"). Không nêu tên nạn nhân, người dưới 18 tuổi, nhân "
     "chứng, người thân. Khuyên đối chiếu báo chính thống hoặc cơ quan chức năng.)"
+)
+
+# Added to EVENT_UNSEARCHED_NOTE when the case had nothing to be looked up by
+# (event_query.build_case_query): the user is asked for more, a person's name
+# not among it.
+EVENT_TOO_VAGUE_NOTE = (
+    "(Hệ thống chưa tìm vì ảnh/tệp và câu hỏi chưa đủ thông tin để tìm đúng vụ "
+    "này. Cuối câu trả lời, mời người dùng cho biết tên vụ án hoặc tên tổ chức, nơi "
+    "xảy ra, tội danh và năm xảy ra để tìm lại.)"
 )
 
 # Translating thought-summary headings for the stream's status line (see
@@ -404,6 +421,12 @@ class RAGState(TypedDict, total=False):
     event_request: str
     event_names: tuple[tuple[str, str], ...]
     event_scene: str
+    # QueryPurposeService's answer, asked when the web is searched: see
+    # _is_case_query.
+    query_purpose: str
+    # The case was not looked up: its query had nothing to find it by
+    # (event_query.build_case_query).
+    event_too_vague: bool
     # Who asks and, for a lawyer, the data token their own data is read
     # with (AskRequest.persona / data_token), and the pages a staff_data
     # answer links to — see StaffAssistantService.
@@ -457,6 +480,8 @@ class AskService:
         # The conditions search (_maybe_start_conditions_search) runs on
         # its own thread with its own embedder.
         self.conditions_query = ConditionsQueryService(provider)
+        # Asked only when the web is searched (_is_case_query).
+        self.query_purpose = QueryPurposeService(provider)
         self.conditions_embedder = EmbeddingService(provider)
         self._conditions_search = None
         self.generator = GenerationService(provider, model)
@@ -1073,7 +1098,7 @@ class AskService:
             yield from self._stream_generate(state)
             return
         yield from self._stream_composed_reply(
-            state, "khong_co_du_lieu", "no_context", FALLBACK_ANSWER
+            state, "khong_co_du_lieu", self._no_result_kind(state), FALLBACK_ANSWER
         )
 
     def _stream_composed_reply(
@@ -1640,7 +1665,50 @@ class AskService:
                 )
                 if q
             ]
-            if state.get("attachments") or state.get("event_names"):
+            case, purpose_state = self._is_case_query(state)
+            event_names = state.get("event_names") or ()
+            # The signed-in asker's own name never leaves, whatever role the
+            # guard gave it: it is theirs, and no guess is needed to know it.
+            # Only that name is taken out: the rest of a law question's
+            # query is not scrubbed for it.
+            asker = " ".join(
+                unicodedata.normalize("NFC", state.get("asker_name") or "").split()
+            )
+            if len(asker) >= 3:
+                event_names = tuple(
+                    (name, "khac" if name.casefold() == asker.casefold() else role)
+                    for name, role in event_names
+                )
+                queries = [
+                    q
+                    for q in (
+                        " ".join(
+                            re.sub(
+                                rf"(?<!\w){re.escape(asker)}(?!\w)",
+                                " ",
+                                unicodedata.normalize("NFC", query),
+                                flags=re.IGNORECASE,
+                            ).split()
+                        )
+                        for query in queries
+                    )
+                    if q
+                ]
+            had_queries = bool(queries)
+            if not case:
+                # Asked about the law or one's own situation: the topic is
+                # searched, no person's name, whatever role it has (a case
+                # named like a person included). An organisation's stays.
+                event_names = tuple(
+                    (
+                        name,
+                        role
+                        if role == "ten_vu" and not reads_as_person(name)
+                        else "khac",
+                    )
+                    for name, role in event_names
+                )
+            if state.get("attachments") or event_names:
                 # Their content is the user's own, and only its topic may
                 # leave: guard.md tells the model so, this makes sure.
                 queries = [
@@ -1650,7 +1718,7 @@ class AskService:
                         scrubbed := scrub_private_details(
                             q,
                             state.get("attachments") or [],
-                            state.get("event_names") or (),
+                            event_names,
                             public_event=state.get("event_request") == "search",
                             question=state.get("question", ""),
                             typed=self._typed_by_user(state),
@@ -1658,6 +1726,30 @@ class AskService:
                     )
                     and not is_generic(scrubbed)
                 ]
+            if case:
+                # Built from what may leave, not what is left once names are
+                # out: a name nothing listed would go out with the rest.
+                names = public_names(
+                    " ".join(queries),
+                    event_names,
+                    question=state.get("question", ""),
+                    typed=self._typed_by_user(state),
+                )
+                built = [
+                    query
+                    for q in queries
+                    if (
+                        query := build_case_query(
+                            q,
+                            names,
+                            search=state.get("event_request") == "search",
+                            sourced=state.get("attachment_kind") == "public_event",
+                        )
+                    )
+                ]
+                if queries and not built:
+                    print("[web_search] case query too vague, not searched")
+                queries = list(dict.fromkeys(built))
             if state.get("history_summary"):
                 # A file too far back to be sent again may still be told in
                 # the summary (nearer ones are in "attachments"). A public case's
@@ -1680,10 +1772,21 @@ class AskService:
                 ]
             # Nothing to look the case up by once the names are out.
             unsearched = (
-                {"event_request": "unverified"}
+                {"event_request": "unverified", "event_too_vague": True}
                 if not queries and state.get("event_request") == "search"
                 else {}
             )
+            purpose = purpose_state.get("query_purpose") or state.get("query_purpose")
+            if (
+                not unsearched
+                and had_queries
+                and not queries
+                and purpose == "tra_tin"
+            ):
+                # News of a case asked for in words, with nothing to find it
+                # by but what may not leave: the reply asks for the case's
+                # name, place, offence and year (_fallback_node).
+                unsearched = {"event_too_vague": True}
             results = []
             for query in queries:
                 self._log_node("web_search", query[:80])
@@ -1694,6 +1797,7 @@ class AskService:
                 # Keep the documents found: the file is answered with them.
                 # (Asked to search the web straight away, there are none.)
                 return {
+                    **purpose_state,
                     "web_searched": True,
                     "web_found": False,
                     "reference_text": state.get("reference_text") or "",
@@ -1702,6 +1806,7 @@ class AskService:
                 }
             reference_text, citations = self._build_web_reference(results)
             return {
+                **purpose_state,
                 **unsearched,
                 "web_searched": True,
                 "web_found": bool(results),
@@ -1771,7 +1876,16 @@ class AskService:
     def _fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "fallback"):
             self._log_node("fallback")
-            return self._composed_reply(state, "no_context", FALLBACK_ANSWER)
+            return self._composed_reply(
+                state, self._no_result_kind(state), FALLBACK_ANSWER
+            )
+
+    @staticmethod
+    def _no_result_kind(state: RAGState) -> str:
+        """The generated reply when nothing was found: asking for the case's
+        name, place, offence and year when its query was too vague to be
+        searched at all (_web_search_node)."""
+        return "event_too_vague" if state.get("event_too_vague") else "no_context"
 
     def _lawyer_lookup_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "lawyer_lookup"):
@@ -2017,7 +2131,32 @@ class AskService:
         request = state.get("event_request")
         if request == "search" and state.get("web_searched"):
             return EVENT_UNVERIFIED_NOTE
+        if state.get("event_too_vague"):
+            return f"{EVENT_UNSEARCHED_NOTE}\n{EVENT_TOO_VAGUE_NOTE}"
         return EVENT_UNSEARCHED_NOTE if request in ("search", "unverified") else ""
+
+    def _is_case_query(self, state: RAGState) -> tuple[bool, dict]:
+        """Whether the web query is built from what may leave (event_query):
+        the user wants news of a case that is not theirs. Told by the AI,
+        never a list of words: the guard already says so about the
+        attachment's case (event_request "search"/"unverified"); otherwise
+        QueryPurposeService is asked, here, only now that the web is
+        searched. Otherwise the query keeps its topic and no person's name
+        (_web_search_node). Also returns what goes into the state."""
+        if state.get("event_request") in ("search", "unverified"):
+            return True, {}
+        if state.get("query_purpose"):
+            return state["query_purpose"] != "xu_ly", {}
+        purpose, usage = self.query_purpose.classify(
+            state.get("question", ""), state.get("guard_history_text", "")
+        )
+        self._log_node("query_purpose", purpose)
+        # "loi" (the call failed) is built too: only a built query is sure
+        # to leave a name nothing listed at home.
+        return purpose != "xu_ly", {
+            "query_purpose": purpose,
+            "token_usage": state.get("token_usage", TokenUsage()) + usage,
+        }
 
     def _event_request(
         self, state: RAGState, classification: IntentClassification

@@ -1,0 +1,155 @@
+# Places a case query may name (src/services/event_query.py).
+# "<kind>: <name>", "#" starts a comment. Matched as whole words, same case.
+#   tinh  — a province or city (63 before the 2025 merger; the 34 after it keep
+#           old names), kept anywhere but right after a capitalised word or a
+#           word for a person ("chị", "bé", "ông"...), or right before a
+#           capitalised word: "Nguyễn Thị Hà Giang" is someone.
+#   moc   — the same, but its first word is a surname or it is a common given
+#           name ("Hà Nam", "Thái Bình", "Lâm Đồng"): kept only right after
+#           "ở", "tại", "tỉnh", "thành phố", "TP".
+#   quan  — a district or town, kept only right after "quận", "huyện",
+#           "thị xã", "thành phố", "TP", "phường", "xã": many bear a person's
+#           name ("Lê Chân", "Ngô Quyền").
+
+tinh: An Giang
+tinh: Bà Rịa - Vũng Tàu
+tinh: Bà Rịa Vũng Tàu
+tinh: Vũng Tàu
+tinh: Bạc Liêu
+tinh: Bắc Giang
+tinh: Bắc Kạn
+tinh: Bắc Ninh
+tinh: Bến Tre
+tinh: Bình Dương
+tinh: Bình Định
+tinh: Bình Phước
+tinh: Bình Thuận
+tinh: Cà Mau
+tinh: Cần Thơ
+moc: Cao Bằng
+tinh: Đà Nẵng
+tinh: Đắk Lắk
+tinh: Đắk Nông
+tinh: Điện Biên
+tinh: Đồng Nai
+tinh: Đồng Tháp
+tinh: Gia Lai
+moc: Hà Giang
+moc: Hà Nam
+tinh: Hà Nội
+moc: Hà Tĩnh
+tinh: Hải Dương
+tinh: Hải Phòng
+tinh: Hậu Giang
+moc: Hòa Bình
+tinh: Hưng Yên
+tinh: Khánh Hòa
+tinh: Kiên Giang
+tinh: Kon Tum
+tinh: Lai Châu
+moc: Lâm Đồng
+tinh: Lạng Sơn
+tinh: Lào Cai
+tinh: Long An
+tinh: Nam Định
+tinh: Nghệ An
+tinh: Ninh Bình
+tinh: Ninh Thuận
+tinh: Phú Thọ
+tinh: Phú Yên
+tinh: Quảng Bình
+tinh: Quảng Nam
+tinh: Quảng Ngãi
+tinh: Quảng Ninh
+tinh: Quảng Trị
+tinh: Sóc Trăng
+tinh: Sơn La
+tinh: Tây Ninh
+moc: Thái Bình
+moc: Thái Nguyên
+tinh: Thanh Hóa
+tinh: Thừa Thiên Huế
+tinh: Thừa Thiên - Huế
+tinh: Huế
+tinh: Tiền Giang
+tinh: TP.HCM
+tinh: TP HCM
+tinh: TPHCM
+tinh: Hồ Chí Minh
+tinh: Sài Gòn
+tinh: Trà Vinh
+tinh: Tuyên Quang
+tinh: Vĩnh Long
+tinh: Vĩnh Phúc
+tinh: Yên Bái
+
+# Quận, huyện, thị xã lớn (đơn vị cấp huyện đã bỏ từ 1/7/2025, báo chí vẫn dùng)
+quan: Ba Đình
+quan: Hoàn Kiếm
+quan: Đống Đa
+quan: Hai Bà Trưng
+quan: Cầu Giấy
+quan: Thanh Xuân
+quan: Hoàng Mai
+quan: Long Biên
+quan: Tây Hồ
+quan: Bắc Từ Liêm
+quan: Nam Từ Liêm
+quan: Hà Đông
+quan: Sơn Tây
+quan: Đông Anh
+quan: Gia Lâm
+quan: Sóc Sơn
+quan: Thanh Trì
+quan: Bình Thạnh
+quan: Gò Vấp
+quan: Phú Nhuận
+quan: Tân Bình
+quan: Tân Phú
+quan: Bình Tân
+quan: Thủ Đức
+quan: Bình Chánh
+quan: Củ Chi
+quan: Hóc Môn
+quan: Nhà Bè
+quan: Cần Giờ
+quan: Hải Châu
+quan: Thanh Khê
+quan: Sơn Trà
+quan: Ngũ Hành Sơn
+quan: Liên Chiểu
+quan: Cẩm Lệ
+quan: Hòa Vang
+quan: Hồng Bàng
+quan: Lê Chân
+quan: Ngô Quyền
+quan: Kiến An
+quan: Hải An
+quan: Ninh Kiều
+quan: Biên Hòa
+quan: Thủ Dầu Một
+quan: Dĩ An
+quan: Thuận An
+quan: Nha Trang
+quan: Cam Ranh
+quan: Đà Lạt
+quan: Bảo Lộc
+quan: Buôn Ma Thuột
+quan: Pleiku
+quan: Quy Nhơn
+quan: Vinh
+quan: Hạ Long
+quan: Móng Cái
+quan: Cẩm Phả
+quan: Phú Quốc
+quan: Rạch Giá
+quan: Long Xuyên
+quan: Mỹ Tho
+quan: Phan Thiết
+quan: Sa Pa
+quan: Điện Bàn
+quan: Hội An
+quan: Tam Kỳ
+quan: Đồng Hới
+quan: Việt Trì
+quan: Từ Sơn

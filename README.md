@@ -106,6 +106,7 @@ class):
 | `ANSWER_DEFAULT_THINKING_LEVEL`, `ANSWER_DEFAULT_MIN_OUTPUT_TOKENS` | medium / 16384 | the answer's thinking when the request names none, see ["Thinking level"](#thinking-level) |
 | `RETRIEVAL_AMENDMENTS_MAX_UNITS`, `RETRIEVAL_AMENDMENTS_MAX_ARTICLES` | 8 / 3 | items of amending laws added next to the articles they change (0 = off), and original articles fetched for amending items found, see [Amending laws](#amending-laws) |
 | `RETRIEVAL_CONDITIONS_TOP_K`, `RETRIEVAL_CONDITIONS_MIN_SIMILARITY`, `CONDITIONS_QUERY_THINKING_BUDGET`, `CONDITIONS_QUERY_TIMEOUT_SECONDS` | 1 / 0.90 / 0 / 4 | extra article for the general condition a case turns on (0 = off), see [Retrieval mechanics](#retrieval-mechanics) |
+| `QUERY_PURPOSE_THINKING_BUDGET`, `QUERY_PURPOSE_TIMEOUT_SECONDS` | 0 / 4 | the lite call that says whether a web search is news of a case (`tra_tin`) or about the law or one's own situation (`xu_ly`), see [Retrieval mechanics](#retrieval-mechanics) |
 | `INTENT_GUARD_MAX_OUTPUT_TOKENS`, `INTENT_GUARD_THINKING_BUDGET`, `REWRITE_MAX_OUTPUT_TOKENS`, `TITLE_MAX_OUTPUT_TOKENS`, `REFORMAT_MAX_OUTPUT_TOKENS`, `TRANSLATE_FIXED_ANSWER_MAX_OUTPUT_TOKENS` | various | token/thinking-budget caps for the smaller, non-main-answer Gemini calls |
 | `NODE_METRICS_ENABLED`, `NODE_METRICS_LOG_PATH`, `NODE_METRICS_MAX_BYTES`, `NODE_METRICS_BACKUP_COUNT` | true / `logs/node_metrics.jsonl` / 5MB / 5 | per-node latency logging (request id + node name + duration only, no question/answer content) — see [scripts/](#debuggingops-scripts) for tools to read it |
 | `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | unset / `legalmate` | **only** used by `evals/run_eval.py` and `scripts/debug_ask.py` — tracing is deliberately never enabled on real traffic (data-privacy decision) |
@@ -400,6 +401,27 @@ about the case (`event_request`). `AskService._event_request` has the last word:
 - `unverified`: asked about like a case but not one that may be looked up (a private
   paper, a picture without a source): the case is not searched for (at most the
   usual topic-only search), and the answer tells nothing in it as fact.
+
+**A case's query is built, not scrubbed** (`event_query.py`). Which queries is
+the AI's call, never a list of words: when the user wants news of a case that is
+not theirs. The guard says so of the attachment's case (`event_request`
+`search`/`unverified`); otherwise, and only once the web is searched,
+`QueryPurposeService` (its own lite call, so that the guard's prompt stays as it
+was) answers `tra_tin` or `xu_ly`; a failure is `loi` and is built like `tra_tin`,
+since only a built query leaves a name nothing listed at home. Then both web queries (`web_query_vi` and the fallback) keep
+only frame words, legal terms, offences and kinds of event
+(`src/data/event_query/offences.txt`), places (`places.txt`; not when they read as
+someone's name, "chị Hà Giang"), a year that is not a birth year, and the names
+`private_details.public_names` allows. Anything else stays home, a name nothing
+listed included. To search there must be an allowed name or two of offence/event,
+place, year; outside `search`, an offence with a legal term does too. Otherwise the
+case is not searched and the answer asks for the case's name, place, offence and
+year (with no attachment, the `event_too_vague` reply in `responses/`).
+The signed-in asker's own name (`asker_name`) is taken out of every web query. Asked about the law or one's own or family's situation (`xu_ly`, the default),
+the query keeps its topic, scrubbed as above, and no person's name the guard lists,
+whatever its role (an organisation's stays).
+Whatever only the attachment says is written as what it says ("ảnh ghi…"), in
+`system.md` and `system_web.md`.
 
 ### Conversation memory
 

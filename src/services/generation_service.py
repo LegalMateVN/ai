@@ -349,6 +349,7 @@ RESPONSE_PROMPT_TEMPLATES: dict[str, str] = {
         "security",
         "no_context",
         "event_name",
+        "event_too_vague",
     )
 }
 

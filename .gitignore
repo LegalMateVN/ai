@@ -15,3 +15,5 @@ tmp/
 logs/
 .pytest_cache/
 
+.env.*
+!.env.example

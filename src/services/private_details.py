@@ -312,6 +312,86 @@ def _without(text: str, name: str, *, any_case: bool = True) -> str:
     return re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", " ", text, flags=flags)
 
 
+_BARE_SURNAMES = frozenset(
+    "".join(c for c in unicodedata.normalize("NFD", name).replace("đ", "d") if not unicodedata.combining(c))
+    for name in _SURNAMES
+)
+
+
+def reads_as_person(name: str) -> bool:
+    """Two to four words, the first a common surname; compared without
+    diacritics only when the name has none ("Vạn" is not "Văn")."""
+    words = unicodedata.normalize("NFC", name).split()
+    if not 2 <= len(words) <= 4:
+        return False
+    if bare_text(name) == " ".join(word.lower() for word in words):
+        return words[0].lower() in _BARE_SURNAMES
+    return words[0].lower() in _SURNAMES
+
+
+def _checked_roles(
+    text: str,
+    event_names: tuple[tuple[str, str], ...],
+    question: str,
+    typed: str,
+) -> list[tuple[str, str]]:
+    """`event_names` with the roles the user's own words take back: the
+    model's role is not taken on trust."""
+    names = [
+        (" ".join(unicodedata.normalize("NFC", name).split()), role)
+        for name, role in event_names
+    ]
+    turns = unicodedata.normalize("NFC", f"{typed}{TURN_BREAK}{question}")
+    asked = " ".join(turns.replace(TURN_BREAK, " ").split())
+    # "The user typed it" is checked, not taken from the model, and so is
+    # that it is no one of theirs. A case's name the user typed that reads as
+    # a person's is checked the same way: the model calls a person's name one
+    # ("con gái tôi Lê Thị Hoa" as "ten_vu"). A company's ("tôi mua trái
+    # phiếu của Vạn Thịnh Phát") and one read off the attachment are not.
+    names = [
+        (
+            name,
+            "khac"
+            if (
+                role == "nguoi_dung_neu"
+                and (not _is_typed(name, asked) or _is_private_person(name, turns))
+            )
+            or (
+                role == "ten_vu"
+                and reads_as_person(name)
+                and _is_typed(name, asked)
+                and _is_private_person(name, turns)
+            )
+            else role,
+        )
+        for name, role in names
+    ]
+    return [
+        (name, "bi_hai" if role != "ten_vu" and _is_relation(name, asked, text) else role)
+        for name, role in names
+    ]
+
+
+def public_names(
+    query: str,
+    event_names: tuple[tuple[str, str], ...],
+    question: str = "",
+    typed: str = "",
+) -> list[str]:
+    """The names of `event_names` that may be searched with `query`, by the
+    rules of scrub_private_details: a public role that the user's words do
+    not take back. The caller still only keeps those left in the scrubbed
+    query (event_query.build_case_query)."""
+    text = " ".join(unicodedata.normalize("NFC", query).split())
+    names = _checked_roles(text, event_names, question, typed)
+    never = {name.lower() for name, role in names if role not in PUBLIC_ROLES}
+    return [
+        name
+        for name, role in names
+        if role in PUBLIC_ROLES and name.lower() not in never
+    ]
+
+
 def scrub_private_details(
     query: str,
     attachments: list[ResolvedAttachment],
@@ -326,28 +406,7 @@ def scrub_private_details(
     an attachment's do, but a case named in the user's `question`."""
     text = " ".join(unicodedata.normalize("NFC", query).split())
     original = text
-    names = [
-        (" ".join(unicodedata.normalize("NFC", name).split()), role)
-        for name, role in event_names
-    ]
-    turns = unicodedata.normalize("NFC", f"{typed}{TURN_BREAK}{question}")
-    asked = " ".join(turns.replace(TURN_BREAK, " ").split())
-    # "The user typed it" is checked, not taken from the model, and so is
-    # that it is no one of theirs.
-    names = [
-        (
-            name,
-            "khac"
-            if role == "nguoi_dung_neu"
-            and (not _is_typed(name, asked) or _is_private_person(name, turns))
-            else role,
-        )
-        for name, role in names
-    ]
-    names = [
-        (name, "bi_hai" if role != "ten_vu" and _is_relation(name, asked, text) else role)
-        for name, role in names
-    ]
+    names = _checked_roles(text, event_names, question, typed)
     # Anything that is not a known public role counts as never, so that a role
     # the model made up does not let a name through.
     # (A law or an authority the model listed anyway is no one's name.)

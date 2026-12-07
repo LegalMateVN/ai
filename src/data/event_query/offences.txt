@@ -1,0 +1,397 @@
+# Offences and kinds of event a case query may name (src/services/event_query.py).
+# One phrase per line, lowercase except proper nouns; "#" starts a comment.
+# Matched as whole words, with the same case, any tone placement ("tuý" = "túy").
+# Only phrases of the law and of the news: no line may be a person's name.
+
+## Bộ luật Hình sự 2015 (sửa đổi 2017, 2025): tiêu đề điều, bỏ chữ "Tội"
+## (chép từ bản trong kho, đã sửa lỗi OCR; một tiêu đề có hai tội thì tách dòng)
+phản bội Tổ quốc
+hoạt động nhằm lật đổ chính quyền nhân dân
+gián điệp
+xâm phạm an ninh lãnh thổ
+bạo loạn
+khủng bố nhằm chống chính quyền nhân dân
+phá hoại cơ sở vật chất - kỹ thuật của nước Cộng hòa xã hội chủ nghĩa Việt Nam
+phá hoại việc thực hiện các chính sách kinh tế - xã hội
+phá hoại chính sách đoàn kết
+làm, tàng trữ, phát tán hoặc tuyên truyền thông tin, tài liệu, vật phẩm nhằm chống Nhà nước Cộng hòa xã hội chủ nghĩa Việt Nam
+phá rối an ninh
+chống phá cơ sở giam giữ
+tổ chức, cưỡng ép, xúi giục người khác trốn đi nước ngoài hoặc trốn ở lại nước ngoài nhằm chống chính quyền nhân dân
+trốn đi nước ngoài hoặc trốn ở lại nước ngoài nhằm chống chính quyền nhân dân
+giết người
+giết hoặc vứt bỏ con mới đẻ
+giết người trong trạng thái tinh thần bị kích động mạnh
+giết người do vượt quá giới hạn phòng vệ chính đáng hoặc do vượt quá mức cần thiết khi bắt giữ người phạm tội
+làm chết người trong khi thi hành công vụ
+vô ý làm chết người
+vô ý làm chết người do vi phạm quy tắc nghề nghiệp hoặc quy tắc hành chính
+bức tử
+xúi giục hoặc giúp người khác tự sát
+không cứu giúp người đang ở trong tình trạng nguy hiểm đến tính mạng
+đe dọa giết người
+cố ý gây thương tích hoặc gây tổn hại cho sức khỏe của người khác
+cố ý gây thương tích hoặc gây tổn hại cho sức khỏe của người khác trong trạng thái tinh thần bị kích động mạnh
+cố ý gây thương tích hoặc gây tổn hại cho sức khỏe của người khác do vượt quá giới hạn phòng vệ chính đáng
+gây thương tích hoặc gây tổn hại cho sức khỏe của người khác trong khi thi hành công vụ
+vô ý gây thương tích hoặc gây tổn hại cho sức khỏe của người khác
+vô ý gây thương tích hoặc gây tổn hại cho sức khỏe của người khác do vi phạm quy tắc nghề nghiệp hoặc quy tắc hành chính
+hành hạ người khác
+hiếp dâm
+hiếp dâm người dưới 16 tuổi
+cưỡng dâm
+cưỡng dâm người từ đủ 13 tuổi đến dưới 16 tuổi
+giao cấu hoặc thực hiện hành vi quan hệ tình dục khác với người từ đủ 13 tuổi đến dưới 16 tuổi
+dâm ô đối với người dưới 16 tuổi
+sử dụng người dưới 16 tuổi vào mục đích khiêu dâm
+lây truyền HIV cho người khác
+mua bán người
+mua bán người dưới 16 tuổi
+đánh tráo người dưới 01 tuổi
+chiếm đoạt người dưới 16 tuổi
+mua bán, chiếm đoạt mô hoặc bộ phận cơ thể người
+làm nhục người khác
+vu khống
+bắt, giữ hoặc giam người trái pháp luật
+xâm phạm chỗ ở của người khác
+xâm phạm bí mật hoặc an toàn thư tín, điện thoại, điện tín hoặc hình thức trao đổi thông tin riêng tư khác của người khác
+xâm phạm quyền của công dân về bầu cử, ứng cử hoặc biểu quyết khi Nhà nước trưng cầu ý dân
+làm sai lệch kết quả bầu cử, kết quả trưng cầu ý dân
+buộc công chức, viên chức thôi việc hoặc sa thải người lao động trái pháp luật
+xâm phạm quyền hội họp, lập hội của công dân
+xâm phạm quyền tự do tín ngưỡng, tôn giáo của người khác
+xâm phạm quyền bình đẳng giới
+xâm phạm quyền khiếu nại, tố cáo
+xâm phạm quyền tự do ngôn luận, tự do báo chí, tiếp cận thông tin, quyền biểu tình của công dân
+cướp tài sản
+bắt cóc nhằm chiếm đoạt tài sản
+cưỡng đoạt tài sản
+cướp giật tài sản
+công nhiên chiếm đoạt tài sản
+trộm cắp tài sản
+lừa đảo chiếm đoạt tài sản
+lạm dụng tín nhiệm chiếm đoạt tài sản
+chiếm giữ trái phép tài sản
+sử dụng trái phép tài sản
+hủy hoại hoặc cố ý làm hư hỏng tài sản
+thiếu trách nhiệm gây thiệt hại đến tài sản của Nhà nước, cơ quan, tổ chức, doanh nghiệp
+vô ý gây thiệt hại nghiêm trọng đến tài sản
+cưỡng ép kết hôn, ly hôn hoặc cản trở hôn nhân tự nguyện, tiến bộ, cản trở ly hôn tự nguyện
+vi phạm chế độ một vợ, một chồng
+tổ chức tảo hôn
+loạn luân
+ngược đãi hoặc hành hạ ông bà, cha mẹ, vợ chồng, con, cháu hoặc người có công nuôi dưỡng mình
+từ chối hoặc trốn tránh nghĩa vụ cấp dưỡng
+tổ chức mang thai hộ vì mục đích thương mại
+buôn lậu
+vận chuyển trái phép hàng hóa, tiền tệ qua biên giới
+sản xuất, buôn bán hàng cấm
+tàng trữ, vận chuyển hàng cấm
+sản xuất, buôn bán hàng giả
+sản xuất, buôn bán hàng giả là lương thực, thực phẩm, phụ gia thực phẩm
+sản xuất, buôn bán hàng giả là thuốc chữa bệnh, thuốc phòng bệnh
+sản xuất, buôn bán hàng giả là thức ăn dùng để chăn nuôi, phân bón, thuốc thú y, thuốc bảo vệ thực vật, giống cây trồng, vật nuôi
+đầu cơ
+quảng cáo gian dối
+lừa dối khách hàng
+vi phạm các quy định về cung ứng điện
+trốn thuế
+cho vay lãi nặng trong giao dịch dân sự
+làm, buôn bán tem giả, vé giả
+in, phát hành, mua bán trái phép hóa đơn, chứng từ thu nộp ngân sách nhà nước
+vi phạm quy định về bảo quản, quản lý hóa đơn, chứng từ thu nộp ngân sách nhà nước
+lập quỹ trái phép
+vi phạm quy định trong hoạt động của các tổ chức tín dụng, chi nhánh ngân hàng nước ngoài
+làm, tàng trữ, vận chuyển, lưu hành tiền giả
+làm, tàng trữ, vận chuyển, lưu hành công cụ chuyển nhượng giả hoặc các giấy tờ có giá giả khác
+cố ý công bố thông tin sai lệch hoặc che giấu thông tin trong hoạt động chứng khoán
+sử dụng thông tin nội bộ để mua bán chứng khoán
+thao túng thị trường chứng khoán
+làm giả tài liệu trong hồ sơ chào bán, niêm yết chứng khoán
+gian lận trong kinh doanh bảo hiểm
+gian lận bảo hiểm xã hội, bảo hiểm thất nghiệp
+gian lận bảo hiểm y tế
+trốn đóng bảo hiểm xã hội, bảo hiểm y tế, bảo hiểm thất nghiệp cho người lao động
+vi phạm quy định về cạnh tranh
+vi phạm quy định về kinh doanh theo phương thức đa cấp
+vi phạm quy định về hoạt động bán đấu giá tài sản
+vi phạm quy định về quản lý, sử dụng tài sản Nhà nước gây thất thoát, lãng phí
+vi phạm quy định của Nhà nước về quản lý và sử dụng vốn đầu tư công gây hậu quả nghiêm trọng
+vi phạm quy định của Nhà nước về kế toán gây hậu quả nghiêm trọng
+vi phạm quy định về đấu thầu gây hậu quả nghiêm trọng
+thông đồng, bao che cho người nộp thuế gây hậu quả nghiêm trọng
+vi phạm quy định về đầu tư công trình xây dựng gây hậu quả nghiêm trọng
+xâm phạm quyền tác giả, quyền liên quan
+xâm phạm quyền sở hữu công nghiệp
+vi phạm các quy định về nghiên cứu, thăm dò, khai thác tài nguyên
+vi phạm các quy định về sử dụng đất đai
+vi phạm các quy định về quản lý đất đai
+vi phạm quy định về bồi thường, hỗ trợ, tái định cư khi Nhà nước thu hồi đất
+cố ý làm trái quy định về phân phối tiền, hàng cứu trợ
+vi phạm các quy định về khai thác, bảo vệ rừng và quản lý lâm sản
+vi phạm các quy định về quản lý rừng
+vi phạm quy định về quản lý, bảo vệ động vật hoang dã
+gây ô nhiễm môi trường
+vi phạm quy định về quản lý chất thải nguy hại
+vi phạm quy định về phòng ngừa, ứng phó, khắc phục sự cố môi trường
+vi phạm quy định về bảo vệ an toàn công trình thủy lợi, đê điều và phòng, chống thiên tai
+đưa chất thải vào lãnh thổ Việt Nam
+làm lây lan dịch bệnh truyền nhiễm nguy hiểm cho người
+làm lây lan dịch bệnh nguy hiểm cho động vật, thực vật
+hủy hoại nguồn lợi thủy sản
+hủy hoại rừng
+vi phạm quy định về quản lý, bảo vệ động vật nguy cấp, quý, hiếm
+vi phạm các quy định về quản lý khu bảo tồn thiên nhiên
+nhập khẩu, phát tán các loài ngoại lai xâm hại
+trồng cây thuốc phiện, cây côca, cây cần sa hoặc các loại cây khác có chứa chất ma túy
+sản xuất trái phép chất ma túy
+tàng trữ trái phép chất ma túy
+vận chuyển trái phép chất ma túy
+mua bán trái phép chất ma túy
+chiếm đoạt chất ma túy
+tàng trữ, vận chuyển, mua bán hoặc chiếm đoạt tiền chất dùng vào việc sản xuất trái phép chất ma túy
+sản xuất, tàng trữ, vận chuyển hoặc mua bán phương tiện, dụng cụ dùng vào việc sản xuất hoặc sử dụng trái phép chất ma túy
+tổ chức sử dụng trái phép chất ma túy
+chứa chấp việc sử dụng trái phép chất ma túy
+cưỡng bức người khác sử dụng trái phép chất ma túy
+lôi kéo người khác sử dụng trái phép chất ma túy
+sử dụng trái phép chất ma túy
+vi phạm quy định về quản lý, sử dụng chất ma túy, tiền chất, thuốc gây nghiện, thuốc hướng thần
+vi phạm quy định về tham gia giao thông đường bộ
+cản trở giao thông đường bộ
+tổ chức đua xe trái phép
+đua xe trái phép
+vi phạm quy định về điều khiển phương tiện giao thông đường sắt
+cản trở giao thông đường sắt
+vi phạm quy định về điều khiển phương tiện giao thông đường thủy
+cản trở giao thông đường thủy
+vi phạm quy định điều khiển tàu bay
+cản trở giao thông đường không
+vi phạm quy định về duy tu, sửa chữa, quản lý các công trình giao thông
+chiếm đoạt tàu bay, tàu thủy
+sản xuất, mua bán, trao đổi hoặc tặng cho công cụ, thiết bị, phần mềm để sử dụng vào mục đích trái pháp luật
+phát tán chương trình tin học gây hại cho hoạt động của mạng máy tính, mạng viễn thông, phương tiện điện tử
+cản trở hoặc gây rối loạn hoạt động của mạng máy tính, mạng viễn thông, phương tiện điện tử
+đưa hoặc sử dụng trái phép thông tin mạng máy tính, mạng viễn thông
+xâm nhập trái phép vào mạng máy tính, mạng viễn thông hoặc phương tiện điện tử của người khác
+sử dụng mạng máy tính, mạng viễn thông, phương tiện điện tử thực hiện hành vi chiếm đoạt tài sản
+thu thập, tàng trữ, trao đổi, mua bán, công khai hóa trái phép thông tin về tài khoản ngân hàng
+cố ý gây nhiễu có hại
+vi phạm quy định về an toàn lao động, vệ sinh lao động, về an toàn ở những nơi đông người
+vi phạm quy định về sử dụng người lao động dưới 16 tuổi
+cưỡng bức lao động
+vi phạm quy định về xây dựng gây hậu quả nghiêm trọng
+khủng bố
+tài trợ khủng bố
+bắt cóc con tin
+cướp biển
+phá hủy công trình, cơ sở, phương tiện quan trọng về an ninh quốc gia
+vi phạm quy định về quản lý vũ khí, vật liệu nổ, công cụ hỗ trợ
+vi phạm quy định về quản lý chất phóng xạ, vật liệu hạt nhân
+vi phạm quy định về quản lý chất cháy, chất độc
+vi phạm quy định về phòng cháy, chữa cháy
+vi phạm quy định về an toàn vận hành công trình điện
+vi phạm quy định về khám bệnh, chữa bệnh, sản xuất, pha chế thuốc, cấp phát thuốc, bán thuốc hoặc dịch vụ y tế khác
+phá thai trái phép
+vi phạm quy định về vệ sinh an toàn thực phẩm
+vi phạm quy định về an toàn thực phẩm
+gây rối trật tự công cộng
+xâm phạm thi thể, mồ mả, hài cốt
+hành nghề mê tín, dị đoan
+đánh bạc
+tổ chức đánh bạc hoặc gá bạc
+chứa chấp hoặc tiêu thụ tài sản do người khác phạm tội mà có
+rửa tiền
+dụ dỗ, ép buộc hoặc chứa chấp người dưới 18 tuổi phạm pháp
+truyền bá văn hóa phẩm đồi trụy
+chứa mại dâm
+môi giới mại dâm
+mua dâm người dưới 18 tuổi
+chống người thi hành công vụ
+lợi dụng các quyền tự do dân chủ xâm phạm lợi ích của Nhà nước, quyền, lợi ích hợp pháp của tổ chức, cá nhân
+trốn tránh nghĩa vụ quân sự
+đăng ký hộ tịch trái pháp luật
+cố ý làm lộ bí mật nhà nước
+chiếm đoạt, mua bán, tiêu hủy tài liệu bí mật nhà nước
+giả mạo chức vụ, cấp bậc, vị trí công tác
+sửa chữa và sử dụng giấy chứng nhận, các tài liệu của cơ quan, tổ chức
+làm giả con dấu, tài liệu của cơ quan, tổ chức
+sử dụng con dấu, tài liệu giả của cơ quan, tổ chức
+chiếm đoạt, mua bán, tiêu hủy con dấu, tài liệu của cơ quan, tổ chức
+vi phạm các quy định về quản lý nhà ở
+vi phạm quy định về xuất cảnh, nhập cảnh
+tổ chức, môi giới cho người khác xuất cảnh, nhập cảnh hoặc ở lại Việt Nam trái phép
+tổ chức, môi giới cho người khác trốn đi nước ngoài hoặc ở lại nước ngoài trái phép
+tham ô tài sản
+nhận hối lộ
+lạm dụng chức vụ, quyền hạn chiếm đoạt tài sản
+lợi dụng chức vụ, quyền hạn trong khi thi hành công vụ
+lạm quyền trong khi thi hành công vụ
+lợi dụng chức vụ, quyền hạn gây ảnh hưởng đối với người khác để trục lợi
+giả mạo trong công tác
+thiếu trách nhiệm gây hậu quả nghiêm trọng
+cố ý làm lộ bí mật công tác
+đào nhiệm
+đưa hối lộ
+môi giới hối lộ
+lợi dụng ảnh hưởng đối với người có chức vụ quyền hạn để trục lợi
+truy cứu trách nhiệm hình sự người không có tội
+không truy cứu trách nhiệm hình sự người có tội
+ra bản án trái pháp luật
+ra quyết định trái pháp luật
+dùng nhục hình
+bức cung
+làm sai lệch hồ sơ vụ án, vụ việc
+không thi hành án
+không chấp hành án
+cản trở việc thi hành án
+cung cấp tài liệu sai sự thật hoặc khai báo gian dối
+trốn khỏi nơi giam, giữ hoặc trốn khi đang bị áp giải, đang bị xét xử
+che giấu tội phạm
+không tố giác tội phạm
+gây rối trật tự phiên tòa
+đào ngũ
+hành hung đồng đội
+làm nhục đồng đội
+tuyển mộ, huấn luyện hoặc sử dụng lính đánh thuê
+làm lính đánh thuê
+
+## Cách gọi ngắn (báo chí, câu hỏi thường dùng)
+giết người cướp tài sản
+cướp
+cướp tiệm vàng
+cướp ngân hàng
+trộm
+trộm xe
+cố ý gây thương tích
+gây thương tích
+cướp giật
+cưỡng đoạt
+trộm cắp
+lừa đảo
+lừa đảo chiếm đoạt
+lừa đảo qua mạng
+lừa đảo trực tuyến
+lạm dụng tín nhiệm
+tham ô
+hối lộ
+nhận hối lộ
+đưa hối lộ
+tham nhũng
+rửa tiền
+trốn thuế
+buôn lậu
+đánh bạc
+tổ chức đánh bạc
+cá độ
+cá độ bóng đá
+đánh bạc qua mạng
+ma túy
+mua bán ma túy
+vận chuyển ma túy
+tàng trữ ma túy
+tàng trữ trái phép chất ma túy
+mại dâm
+xâm hại tình dục
+dâm ô
+hiếp dâm trẻ em
+bạo hành
+bạo hành trẻ em
+bạo lực gia đình
+bạo lực học đường
+hành hạ
+ngược đãi
+bắt cóc
+bắt cóc trẻ em
+mua bán người
+giết người
+đâm chết người
+đánh chết người
+hành hung
+đánh người
+đánh
+đâm
+chém
+giết
+gây rối
+cho vay nặng lãi
+tín dụng đen
+đòi nợ thuê
+làm giả con dấu
+làm giả giấy tờ
+làm giả tài liệu
+buôn bán hàng giả
+hàng giả
+hàng cấm
+thao túng chứng khoán
+thao túng giá chứng khoán
+lạm dụng chức vụ
+lợi dụng chức vụ
+vi phạm quy định về đấu thầu
+vi phạm quy định về đầu tư công
+vi phạm quy định về kế toán
+vi phạm quy định về quản lý đất đai
+gây ô nhiễm môi trường
+ô nhiễm môi trường
+hủy hoại rừng
+phá rừng
+khủng bố
+đua xe
+vu khống
+nâng khống giá
+nâng khống
+chiếm đoạt tài sản
+phát hành trái phiếu
+huy động vốn trái phép
+đa cấp
+
+## Loại sự kiện
+cháy
+cháy nhà
+cháy chung cư
+cháy chung cư mini
+cháy quán karaoke
+nổ
+nổ bình gas
+sập
+sập nhà
+sập cầu
+sập công trình
+tai nạn
+tai nạn giao thông
+tai nạn lao động
+tai nạn hàng không
+ngộ độc
+ngộ độc thực phẩm
+mất tích
+đuối nước
+chết đuối
+lật thuyền
+chìm tàu
+lật xe
+rơi máy bay
+sạt lở
+sạt lở đất
+lũ quét
+lũ lụt
+thiên tai
+tử vong
+thiệt mạng
+bị đánh
+bị đâm
+bị giết
+bị sát hại
+bị bắt cóc
+bị xâm hại
+bị bạo hành
+bị hành hung
+bị cướp
+bị lừa
+bị lừa đảo
+bị mất tích
+đánh nhau
+hỗn chiến
+vỡ nợ
+vỡ đê
+tràn dầu
+dịch bệnh
