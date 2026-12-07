@@ -399,6 +399,10 @@ about the case (`event_request`). `AskService._event_request` has the last word:
   else it stays home (`_checked_roles`, `bare_answer`). Answered with the name
   inside a sentence, the reply asks for it typed alone, with the same warning
   (`event_name_alone`).
+  Meanwhile the store is searched as usual for the offence (`_case_law`): up to
+  `CASE_LAW_TOP_K` (2) articles that have not expired go after the web results,
+  marked "văn bản luật trong kho", for a short "Quy định pháp luật liên quan" part
+  of the answer (`system_web.md`). Nothing of it is sent outside.
 - `ask_name`: nothing in the picture or the question names the case, so the turn
   asks (`ask_event_name`, status `clarify`), telling beforehand that the name typed
   will be sent to a search engine and whose names not to type, and the next turn
