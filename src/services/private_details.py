@@ -334,9 +334,16 @@ def _checked_roles(
     event_names: tuple[tuple[str, str], ...],
     question: str,
     typed: str,
+    bare_answer: str = "",
 ) -> list[tuple[str, str]]:
     """`event_names` with the roles the user's own words take back: the
-    model's role is not taken on trust."""
+    model's role is not taken on trust.
+
+    A person's name the user typed may only be searched when it came the one
+    narrow way: typed alone (`bare_answer`, is_name_only) in answer to our
+    question for a name, which tells beforehand that the name will be sent
+    to a search engine (responses/event_name.md). Typed anywhere else, it is
+    "khac" and never leaves. Names read off the attachment are not typed."""
     names = [
         (" ".join(unicodedata.normalize("NFC", name).split()), role)
         for name, role in event_names
@@ -366,6 +373,18 @@ def _checked_roles(
         )
         for name, role in names
     ]
+    names = [
+        (
+            name,
+            "khac"
+            if role in PUBLIC_ROLES
+            and (role != "ten_vu" or reads_as_person(name))
+            and _is_typed(name, asked)
+            and not (bare_answer and is_name_only(bare_answer, name))
+            else role,
+        )
+        for name, role in names
+    ]
     return [
         (name, "bi_hai" if role != "ten_vu" and _is_relation(name, asked, text) else role)
         for name, role in names
@@ -377,13 +396,14 @@ def public_names(
     event_names: tuple[tuple[str, str], ...],
     question: str = "",
     typed: str = "",
+    bare_answer: str = "",
 ) -> list[str]:
     """The names of `event_names` that may be searched with `query`, by the
     rules of scrub_private_details: a public role that the user's words do
     not take back. The caller still only keeps those left in the scrubbed
     query (event_query.build_case_query)."""
     text = " ".join(unicodedata.normalize("NFC", query).split())
-    names = _checked_roles(text, event_names, question, typed)
+    names = _checked_roles(text, event_names, question, typed, bare_answer)
     never = {name.lower() for name, role in names if role not in PUBLIC_ROLES}
     return [
         name
@@ -399,6 +419,7 @@ def scrub_private_details(
     public_event: bool = False,
     question: str = "",
     typed: str = "",
+    bare_answer: str = "",
 ) -> str:
     """`query` without the private details of `attachments`, and without the
     names `event_names` says must never be searched. `public_event`: the
@@ -406,7 +427,7 @@ def scrub_private_details(
     an attachment's do, but a case named in the user's `question`."""
     text = " ".join(unicodedata.normalize("NFC", query).split())
     original = text
-    names = _checked_roles(text, event_names, question, typed)
+    names = _checked_roles(text, event_names, question, typed, bare_answer)
     # Anything that is not a known public role counts as never, so that a role
     # the model made up does not let a name through.
     # (A law or an authority the model listed anyway is no one's name.)

@@ -1722,6 +1722,7 @@ class AskService:
                             public_event=state.get("event_request") == "search",
                             question=state.get("question", ""),
                             typed=self._typed_by_user(state),
+                            bare_answer=self._bare_answer(state),
                         )
                     )
                     and not is_generic(scrubbed)
@@ -1734,6 +1735,7 @@ class AskService:
                     event_names,
                     question=state.get("question", ""),
                     typed=self._typed_by_user(state),
+                    bare_answer=self._bare_answer(state),
                 )
                 built = [
                     query
@@ -2209,6 +2211,12 @@ class AskService:
             ]
             + [state.get("question", "")]
         )
+
+    def _bare_answer(self, state: RAGState) -> str:
+        """The user's turn when it answers our question for a name
+        (_just_asked_event_name): only a name typed alone there may be
+        searched (private_details._checked_roles)."""
+        return state.get("question", "") if self._just_asked_event_name(state) else ""
 
     def _event_names(self, state: RAGState, classification: IntentClassification) -> dict:
         """event_names and web_query_vi, names as the user spelled them. A
