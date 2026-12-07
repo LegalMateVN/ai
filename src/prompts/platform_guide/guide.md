@@ -40,8 +40,10 @@ cài đặt và đăng xuất.
    để đọc) rồi gửi. Đăng ký xong trang hiện **"Kiểm tra email của bạn"**: hệ
    thống gửi email "Xác nhận email đăng ký LegalMateVN" tới địa chỉ vừa nhập.
 2. Mở email, bấm **Xác nhận email**, rồi bấm **Xác nhận email** một lần nữa ở
-   trang vừa mở. Xác nhận xong trang tự chuyển về trang đăng nhập. Link hết hạn
-   sau 1 ngày.
+   trang vừa mở. Xác nhận xong trang tự chuyển về trang đăng nhập. Đăng ký trên
+   app thì trang không chuyển sang web: mở email trên điện thoại thì
+   bấm **Mở ứng dụng LegalMateVN** để về app đăng nhập; mở email trên máy tính
+   thì quay lại app trên điện thoại để đăng nhập. Link hết hạn sau 1 ngày.
    - Chưa xác nhận thì chưa đăng nhập được: trang đăng nhập báo email chưa được
      xác nhận và có nút **Gửi lại email xác nhận** (mỗi phút gửi được một lần).
    - Không thấy email thì xem mục Spam/Quảng cáo, hoặc bấm gửi lại.
