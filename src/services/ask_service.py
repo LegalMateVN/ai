@@ -188,37 +188,55 @@ CASE_LAW_TIMEOUT_SECONDS = 8
 # nothing either (see _route_web_search): answered from the documents and the
 # file, as when nothing else is searched.
 ATTACHMENT_ONLY_NOTE = (
-    "(Hệ thống đã tìm cả trên web nhưng không có quy định áp dụng được. Hãy trả "
+    "(Ghi chú cho bạn: đã tìm cả trên web nhưng không có quy định áp dụng được. Hãy trả "
     "lời phần dựa được vào tài liệu và file/ảnh đính kèm, và nói ngắn gọn phần "
     "nào chưa có căn cứ pháp luật, nên hỏi luật sư. Chỉ dùng mã không có dữ liệu "
     "khi file/ảnh đính kèm cũng hoàn toàn không liên quan tới câu hỏi.)"
 )
 # The same, for a public case in the attachment (_event_request): what the
-# picture says may be made up.
+# picture says may be made up. Told as the situation, in the answer's own
+# words: a canned line ("Hệ thống...") reads like a machine.
 EVENT_UNVERIFIED_NOTE = (
-    "(Hệ thống đã tìm trên web nhưng KHÔNG có nguồn nào nói về vụ việc này. Mở đầu "
-    "bằng việc nói rõ chưa tìm thấy nguồn nào xác nhận, thông tin trong ảnh/tệp có "
-    "thể sai hoặc cũ. Sau đó chỉ nêu ảnh/tệp VIẾT gì, mỗi ý đều gắn với \"ảnh ghi\", "
-    "không viết như sự việc đã xảy ra (không viết \"đã bị khởi tố\", \"đã chiếm "
-    "đoạt\"). Không nêu tên nạn nhân, người dưới 18 tuổi, nhân chứng, người thân. "
-    "Khuyên đối chiếu báo chính thống hoặc cơ quan chức năng.)"
+    "(Ghi chú cho bạn: đã tìm trên web nhưng không có nguồn nào nói về vụ việc "
+    "này. Mở đầu bằng việc nói, bằng lời tự nhiên, rằng chưa thấy nguồn nào xác "
+    "nhận, nên thông tin trong ảnh/tệp có thể sai hoặc cũ. Sau đó chỉ nêu ảnh/tệp "
+    "VIẾT gì, mỗi ý đều gắn với \"ảnh ghi\", không viết như sự việc đã xảy ra "
+    "(không viết \"đã bị khởi tố\", \"đã chiếm đoạt\"). Không nêu tên nạn nhân, "
+    "người dưới 18 tuổi, nhân chứng, người thân. Khuyên đối chiếu báo chính thống "
+    "hoặc cơ quan chức năng. Không nói về \"hệ thống\" hay cách tìm kiếm.)"
 )
 # The same when the case was not looked up at all: a picture the guard took for
 # a private paper, or web search being off.
 EVENT_UNSEARCHED_NOTE = (
-    "(Hệ thống KHÔNG tra cứu vụ việc này trên web. Nói rõ thông tin trong ảnh/tệp "
-    "chưa được kiểm chứng, có thể sai hoặc cũ. Chỉ nêu ảnh/tệp VIẾT gì, mỗi ý đều "
-    "gắn với \"ảnh ghi\", không viết như sự việc đã xảy ra (không viết \"đã bị khởi "
-    "tố\", \"đã chiếm đoạt\"). Không nêu tên nạn nhân, người dưới 18 tuổi, nhân "
-    "chứng, người thân. Khuyên đối chiếu báo chính thống hoặc cơ quan chức năng.)"
+    "(Ghi chú cho bạn: lượt này không tra cứu vụ việc trên web. Nói, bằng lời tự "
+    "nhiên, rằng thông tin trong ảnh/tệp chưa được kiểm chứng, có thể sai hoặc cũ. "
+    "Chỉ nêu ảnh/tệp VIẾT gì, mỗi ý đều gắn với \"ảnh ghi\", không viết như sự việc "
+    "đã xảy ra (không viết \"đã bị khởi tố\", \"đã chiếm đoạt\"). Không nêu tên nạn "
+    "nhân, người dưới 18 tuổi, nhân chứng, người thân. Khuyên đối chiếu báo chính "
+    "thống hoặc cơ quan chức năng. Không nói về \"hệ thống\" hay cách tìm kiếm.)"
 )
 
+# What is missing to search, by WebQuery.need: told to the answer
+# (EVENT_TOO_VAGUE_NOTE) and to the event_too_vague reply.
+WEB_NEED = {
+    "ai": (
+        "chưa rõ người được nhắc là ai: người đã được báo chí nêu tên trong một vụ "
+        "việc, hay người nhà, người quen của người dùng"
+    ),
+    "chi_tiet": (
+        "chưa đủ chi tiết để xác định đúng vụ việc (tên vụ hoặc tổ chức, nơi xảy "
+        "ra, loại sự việc hay tội danh, năm)"
+    ),
+    "": (
+        "chưa đủ chi tiết để xác định đúng vụ việc mà không gửi đi tên người (tên "
+        "vụ hoặc tổ chức, nơi xảy ra, loại sự việc hay tội danh, năm)"
+    ),
+}
 # Added to EVENT_UNSEARCHED_NOTE when nothing could be searched without what
-# may not leave (WebQuery.sendable): the user is asked for more.
+# may not leave (WebQuery.sendable): the user is asked for what is missing.
 EVENT_TOO_VAGUE_NOTE = (
-    "(Hệ thống chưa tìm vì ảnh/tệp và câu hỏi chưa đủ thông tin để tìm đúng vụ "
-    "này. Cuối câu trả lời, mời người dùng cho biết tên vụ án hoặc tên tổ chức, nơi "
-    "xảy ra, tội danh và năm xảy ra để tìm lại.)"
+    "(Chưa tìm vì {need}. Cuối câu trả lời, hỏi người dùng đúng điều đó một cách "
+    "tự nhiên; không hỏi lại điều lịch sử cho thấy đã hỏi.)"
 )
 
 # Translating thought-summary headings for the stream's status line (see
@@ -1603,6 +1621,11 @@ class AskService:
                 if kind == "event_name"
                 else {}
             ),
+            **(
+                {"need": self._web_need(state)}
+                if kind == "event_too_vague"
+                else {}
+            ),
         )
 
     def _composed_reply(
@@ -2106,6 +2129,10 @@ class AskService:
 
     # --- Helpers --------------------------------------------------------------
 
+    @staticmethod
+    def _web_need(state: RAGState) -> str:
+        return WEB_NEED.get(state.get("web_need") or "", WEB_NEED[""])
+
     def _event_note(self, state: RAGState) -> str:
         """What the answer is told when the case in the attachment has no
         source: what the picture says is not told as fact."""
@@ -2113,7 +2140,8 @@ class AskService:
         if request == "search" and state.get("web_searched"):
             return EVENT_UNVERIFIED_NOTE
         if state.get("event_too_vague"):
-            return f"{EVENT_UNSEARCHED_NOTE}\n{EVENT_TOO_VAGUE_NOTE}"
+            too_vague = EVENT_TOO_VAGUE_NOTE.format(need=self._web_need(state))
+            return f"{EVENT_UNSEARCHED_NOTE}\n{too_vague}"
         return EVENT_UNSEARCHED_NOTE if request in ("search", "unverified") else ""
 
     def _event_request(

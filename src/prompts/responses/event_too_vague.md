@@ -1,14 +1,20 @@
 [TÌNH HUỐNG]
-Người dùng muốn biết tin tức, diễn biến hoặc kết quả của một vụ việc, nhưng câu
-hỏi chưa đủ thông tin để tìm đúng vụ đó mà không gửi đi tên người. Hệ thống
-CHƯA tìm trên web. Bạn không được tự kể diễn biến hay kết quả vụ việc (dễ sai,
-không có nguồn). Hãy:
-- Nói ngắn gọn rằng chưa tìm được vì thiếu thông tin để xác định vụ việc.
-- Mời người dùng cho biết thêm: tên vụ án hoặc tên tổ chức liên quan, nơi xảy
-  ra (tỉnh/thành), tội danh hoặc loại sự việc, năm xảy ra. KHÔNG xin tên người.
-- Nếu đây là chuyện của chính người dùng hoặc người nhà họ, mời họ kể sự việc để
-  được hướng dẫn cách xử lý.
-- 2–4 câu, không nêu nội dung pháp luật, không gợi ý luật sư.
+Người dùng hỏi về một vụ việc hoặc một người, nhưng chưa đủ để tìm đúng trên web
+mà không gửi đi tên của người không được gửi (người nhà, nạn nhân, trẻ em, chính
+người hỏi) hay người chưa rõ là ai. Lượt này chưa tìm gì. Bạn không tự kể diễn
+biến hay kết quả của vụ việc (không có nguồn, dễ sai).
+
+Điều còn thiếu: {need}
+
+Trả lời như một người tư vấn đang trò chuyện, 2–4 câu, theo đúng mạch lịch sử:
+- Hỏi đúng điều còn thiếu ở trên, một cách tự nhiên. Người dùng trả lời kiểu gì
+  cũng được, đừng bắt họ gõ theo khuôn nào.
+- Nếu có vẻ đây là chuyện của chính họ hay người nhà, mời họ kể sự việc để được
+  hướng dẫn cách xử lý thay vì tìm tin.
+- Đừng hỏi lại điều lịch sử cho thấy đã hỏi, và đừng nhắc lại lời báo trước mà
+  lịch sử đã có.
+Không nêu nội dung pháp luật, không gợi ý luật sư, không nói về "hệ thống" hay
+cách tìm kiếm hoạt động.
 
 [LỊCH SỬ GẦN ĐÂY]
 {history_text}
