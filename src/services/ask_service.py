@@ -3,6 +3,7 @@ import random
 import re
 import threading
 import time
+import unicodedata
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
@@ -155,6 +156,9 @@ COMPOSED_REPLY_STATUS: dict[str, str] = {
     "greeting": AskStatus.OUT_OF_SCOPE.value,
     "security": AskStatus.PROMPT_INJECTION.value,
     "no_context": AskStatus.NO_CONTEXT.value,
+    # Not searched: the case asked about had nothing to find it by
+    # (_web_search_node, event_too_vague) and the user is asked for more.
+    "event_too_vague": AskStatus.NO_CONTEXT.value,
     # A question back: the next turn answers it (see _clarify_mode).
     "event_name": AskStatus.CLARIFY.value,
 }
@@ -1094,7 +1098,7 @@ class AskService:
             yield from self._stream_generate(state)
             return
         yield from self._stream_composed_reply(
-            state, "khong_co_du_lieu", "no_context", FALLBACK_ANSWER
+            state, "khong_co_du_lieu", self._no_result_kind(state), FALLBACK_ANSWER
         )
 
     def _stream_composed_reply(
@@ -1663,6 +1667,34 @@ class AskService:
             ]
             case, purpose_state = self._is_case_query(state)
             event_names = state.get("event_names") or ()
+            # The signed-in asker's own name never leaves, whatever role the
+            # guard gave it: it is theirs, and no guess is needed to know it.
+            # Only that name is taken out: the rest of a law question's
+            # query is not scrubbed for it.
+            asker = " ".join(
+                unicodedata.normalize("NFC", state.get("asker_name") or "").split()
+            )
+            if len(asker) >= 3:
+                event_names = tuple(
+                    (name, "khac" if name.casefold() == asker.casefold() else role)
+                    for name, role in event_names
+                )
+                queries = [
+                    q
+                    for q in (
+                        " ".join(
+                            re.sub(
+                                rf"(?<!\w){re.escape(asker)}(?!\w)",
+                                " ",
+                                unicodedata.normalize("NFC", query),
+                                flags=re.IGNORECASE,
+                            ).split()
+                        )
+                        for query in queries
+                    )
+                    if q
+                ]
+            had_queries = bool(queries)
             if not case:
                 # Asked about the law or one's own situation: the topic is
                 # searched, no person's name, whatever role it has (a case
@@ -1699,7 +1731,7 @@ class AskService:
                 # out: a name nothing listed would go out with the rest.
                 names = public_names(
                     " ".join(queries),
-                    state.get("event_names") or (),
+                    event_names,
                     question=state.get("question", ""),
                     typed=self._typed_by_user(state),
                 )
@@ -1741,6 +1773,17 @@ class AskService:
                 if not queries and state.get("event_request") == "search"
                 else {}
             )
+            purpose = purpose_state.get("query_purpose") or state.get("query_purpose")
+            if (
+                not unsearched
+                and had_queries
+                and not queries
+                and purpose == "tra_tin"
+            ):
+                # News of a case asked for in words, with nothing to find it
+                # by but what may not leave: the reply asks for the case's
+                # name, place, offence and year (_fallback_node).
+                unsearched = {"event_too_vague": True}
             results = []
             for query in queries:
                 self._log_node("web_search", query[:80])
@@ -1830,7 +1873,16 @@ class AskService:
     def _fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "fallback"):
             self._log_node("fallback")
-            return self._composed_reply(state, "no_context", FALLBACK_ANSWER)
+            return self._composed_reply(
+                state, self._no_result_kind(state), FALLBACK_ANSWER
+            )
+
+    @staticmethod
+    def _no_result_kind(state: RAGState) -> str:
+        """The generated reply when nothing was found: asking for the case's
+        name, place, offence and year when its query was too vague to be
+        searched at all (_web_search_node)."""
+        return "event_too_vague" if state.get("event_too_vague") else "no_context"
 
     def _lawyer_lookup_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "lawyer_lookup"):
@@ -2091,12 +2143,14 @@ class AskService:
         if state.get("event_request") in ("search", "unverified"):
             return True, {}
         if state.get("query_purpose"):
-            return state["query_purpose"] == "tra_tin", {}
+            return state["query_purpose"] != "xu_ly", {}
         purpose, usage = self.query_purpose.classify(
             state.get("question", ""), state.get("guard_history_text", "")
         )
         self._log_node("query_purpose", purpose)
-        return purpose == "tra_tin", {
+        # "loi" (the call failed) is built too: only a built query is sure
+        # to leave a name nothing listed at home.
+        return purpose != "xu_ly", {
             "query_purpose": purpose,
             "token_usage": state.get("token_usage", TokenUsage()) + usage,
         }

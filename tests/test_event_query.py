@@ -397,8 +397,8 @@ def _purpose_service(text=None, error=None):
         (),
         {
             "intent_guard_model": "m",
-            "conditions_query_thinking_budget": 0,
-            "conditions_query_timeout_seconds": 1.0,
+            "query_purpose_thinking_budget": 0,
+            "query_purpose_timeout_seconds": 1.0,
         },
     )()
 
@@ -423,11 +423,77 @@ def _purpose_service(text=None, error=None):
     [
         ('{"query_purpose": "tra_tin"}', None, "tra_tin"),
         ('{"query_purpose": "xu_ly"}', None, "xu_ly"),
-        ('{"query_purpose": "khac"}', None, "xu_ly"),
-        ("not json", None, "xu_ly"),
-        (None, TimeoutError("timed out"), "xu_ly"),
+        ('{"query_purpose": "khac"}', None, "loi"),
+        ("not json", None, "loi"),
+        (None, TimeoutError("timed out"), "loi"),
     ],
 )
-def test_an_unclear_or_failed_answer_sends_no_name(text, error, expected):
+def test_an_unclear_or_failed_answer_is_told_apart(text, error, expected):
     purpose, _ = _purpose_service(text, error).classify("câu hỏi")
     assert purpose == expected
+
+
+def test_a_failed_purpose_builds_the_query(service, monkeypatch):
+    # "xu_ly" would send a name the guard did not list; a failure must not.
+    monkeypatch.setattr(
+        service.query_purpose, "classify", lambda *a, **k: ("loi", TokenUsage())
+    )
+    service._web_search_node(
+        {
+            "question": "Tìm trên web vụ Trương Thị Mây mất tích ở Nghệ An",
+            "web_query_vi": "vụ Trương Thị Mây mất tích ở Nghệ An",
+        }
+    )
+    assert service.seen == ["vụ mất tích Nghệ An"]
+
+
+def test_news_asked_in_words_too_vague_asks_for_the_case(service):
+    state = {
+        "question": "Tìm trên web vụ Le Thi Hoa giờ ra sao",
+        "web_query_vi": "vụ Le Thi Hoa giờ ra sao",
+        "query_purpose": "tra_tin",
+    }
+    state.update(service._web_search_node(state))
+    assert service.seen == []
+    assert state["event_too_vague"] is True
+    assert "event_request" not in state
+    assert service._route_web_search(state) == "khong_co_ket_qua"
+    assert service._no_result_kind(state) == "event_too_vague"
+
+
+def test_a_law_question_with_nothing_found_is_told_as_before(service):
+    assert service._no_result_kind({"question": "x"}) == "no_context"
+
+
+@pytest.mark.parametrize("purpose", ["xu_ly", "tra_tin"])
+def test_the_askers_own_name_never_leaves(service, purpose):
+    service._web_search_node(
+        {
+            "question": "Tôi Nguyễn Văn Bình bị lừa đảo ở Hà Nội năm 2024 thì sao",
+            "web_query_vi": "Nguyễn Văn Bình bị lừa đảo Hà Nội năm 2024",
+            "query_purpose": purpose,
+            "asker_name": "nguyễn văn bình",
+            "event_names": (("Nguyễn Văn Bình", "nguoi_dung_neu"),),
+        }
+    )
+    assert service.seen and all("Bình" not in q for q in service.seen)
+
+
+def test_the_askers_name_leaves_the_rest_of_a_law_query_alone(service):
+    query = "vay 50 triệu ngày 12/3/2025 không trả bị phạt thế nào"
+    service._web_search_node(
+        {
+            "question": query,
+            "web_query_vi": query,
+            "query_purpose": "xu_ly",
+            "asker_name": "Trần Thị Mai",
+        }
+    )
+    assert service.seen == [query]
+
+
+def test_the_vague_reply_asks_for_no_persons_name():
+    from src.services.generation_service import RESPONSE_PROMPT_TEMPLATES
+
+    prompt = RESPONSE_PROMPT_TEMPLATES["event_too_vague"]
+    assert "KHÔNG xin tên người" in prompt
