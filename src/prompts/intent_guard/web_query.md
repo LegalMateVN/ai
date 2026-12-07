@@ -10,6 +10,8 @@ một cái tên gõ ở lượt sau có thể là người đã được kể �
 bằng tiếng Anh. Không dựa vào hình thức câu chữ, chỉ dựa vào ý.
 
 Trả về:
+- "reason": một câu ngắn, viết trước: mỗi tên là ai và vì sao (từ đâu biết đã
+  lên báo, hay chưa rõ). Chỉ dùng nội bộ.
 - "purpose": "tra_tin" khi người dùng muốn biết tin tức, diễn biến, kết quả của một
   vụ việc KHÔNG phải của họ hay người nhà họ (vụ trên báo, vụ của một tổ chức);
   "xu_ly" cho mọi trường hợp còn lại (hỏi luật, hỏi việc của mình, người nhà,
@@ -24,10 +26,16 @@ Trả về:
   - "nan_nhan": nạn nhân, người bị hại, người mất tích, nhân chứng;
   - "tre_em": người dưới 18 tuổi;
   - "chua_ro": không biết là ai, hoặc chưa biết có phải người đã lên báo không.
-  và "sure": true chỉ khi ngữ cảnh cho thấy rõ. Tên một người đã lên báo mà người
-  dùng hỏi tin tức (vd "vụ Trương Mỹ Lan giờ sao") là "bao_chi_neu", sure true. Tên
-  lạ chưa rõ có lên báo hay không là "chua_ro". Một người có thể vừa là bị cáo
-  trên báo vừa là trẻ em hay nạn nhân: chọn vai được bảo vệ.
+  và "sure": true chỉ khi ngữ cảnh cho thấy rõ.
+  "bao_chi_neu" kèm "sure" true CHỈ khi: tệp/ảnh là bài báo hay văn bản nhà nước
+  nêu tên người đó; hoặc bạn thật sự biết vụ đó đã được báo chí đưa tin rộng rãi
+  với đúng tên người đó (vd "vụ Trương Mỹ Lan giờ sao"). Người dùng gọi là "vụ
+  án" hay bảo "tìm trên web" KHÔNG đủ để coi là đã lên báo. Tên bạn không nhận
+  ra là của một vụ đã đưa tin là "chua_ro", "sure" false. Người được kể là bị
+  đánh, bị lừa, bị hại, mất tích, bị xâm hại là "nan_nhan" dù câu hỏi gọi là
+  "vụ án ...". Một người có thể vừa là bị cáo trên báo vừa là trẻ em hay nạn
+  nhân: chọn vai được bảo vệ. Khi phân vân, chọn vai được bảo vệ hoặc
+  "chua_ro".
 - "private": các thông tin riêng khác có trong câu hỏi, lịch sử hay tệp/ảnh không
   được gửi đi: số giấy tờ, số điện thoại, email, địa chỉ nhà, số tài khoản, biển
   số, ngày sinh. Chép đúng như xuất hiện. Danh sách rỗng khi không có.
@@ -54,4 +62,4 @@ Trả về:
 {question}
 
 Chỉ trả về JSON:
-{{"purpose": "...", "names": [{{"name": "...", "who": "...", "sure": true}}], "private": [], "query": "...", "need": ""}}
+{{"reason": "...", "purpose": "...", "names": [{{"name": "...", "who": "...", "sure": true}}], "private": [], "query": "...", "need": ""}}

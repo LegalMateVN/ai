@@ -1654,38 +1654,49 @@ class AskService:
                 or state.get("question", "")
             )
             asker = " ".join((state.get("asker_name") or "").split())
-            purpose_state: dict = {}
-            written = None
-            if (
+            # The query is written by a model that reads the whole
+            # conversation, the file and the asker's name and says whose
+            # each name is (WebQueryService): any turn may carry a name the
+            # guard did not list.
+            written, usage = self.web_query.write(
+                state.get("question", ""),
+                state.get("guard_history_text", ""),
+                state.get("attachments"),
+                asker,
+            )
+            self._log_node(
+                "web_query",
+                f"{written.purpose} need={written.need or '-'} failed={written.failed}",
+            )
+            purpose_state = {
+                "query_purpose": written.purpose,
+                "web_need": written.need,
+                "token_usage": state.get("token_usage", TokenUsage()) + usage,
+            }
+            queries = [query] if (query := written.sendable(asker)) else []
+            guard_saw_nothing = not (
                 state.get("attachments")
                 or state.get("event_names")
                 or state.get("history_summary")
+            )
+            if guard_saw_nothing and not (
+                written.failed or written.names or written.private
             ):
-                # A file, a person's name or an older part of the
-                # conversation may hold what is not to leave: the query is
-                # written by a model that reads it all and says whose each
-                # name is (WebQueryService), not by the guard.
-                written, usage = self.web_query.write(
-                    state.get("question", ""),
-                    state.get("guard_history_text", ""),
-                    state.get("attachments"),
-                    asker,
-                )
-                self._log_node(
-                    "web_query",
-                    f"{written.purpose} need={written.need or '-'} "
-                    f"failed={written.failed}",
-                )
-                purpose_state = {
-                    "query_purpose": written.purpose,
-                    "web_need": written.need,
-                    "token_usage": state.get("token_usage", TokenUsage()) + usage,
-                }
-                queries = [query] if (query := written.sendable(asker)) else []
-            else:
-                # A law question with nothing of the user's in it: the
-                # guard's query (legal terms, typos fixed), then the one the
-                # document store used.
+                # A law question: neither the guard nor the reader saw a
+                # name or anything private. The guard's query (legal terms,
+                # typos fixed) and the store's are tried next when the
+                # first finds nothing.
+                queries += [
+                    query
+                    for q in (state.get("web_query_vi"), fallback_query)
+                    if q and (query := WebQuery(query=q).sendable(asker))
+                ]
+                queries = list(dict.fromkeys(" ".join(q.split()) for q in queries))
+            if written.failed and guard_saw_nothing:
+                # The call failed on a turn with no file, no name the guard
+                # saw and no summary: the guard's query (legal terms, typos
+                # fixed), then the one the document store used.
+                written = None
                 queries = [
                     query
                     for q in dict.fromkeys(

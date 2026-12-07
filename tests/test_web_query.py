@@ -179,22 +179,34 @@ def test_the_reader_writes_the_query_when_something_private_may_be_there(
     assert out["query_purpose"] == "xu_ly"
 
 
-def test_a_law_question_uses_the_guards_query(dummy_settings_env, monkeypatch):
-    out, calls, queries = _turn(
+def test_a_law_question_is_written_by_the_reader_too(dummy_settings_env, monkeypatch):
+    # A name the guard did not list may still be in it.
+    _, calls, queries = _turn(
         monkeypatch,
-        WebQuery(query="unused"),
-        web_query_vi="thời hạn báo trước khi nghỉ việc",
-        retrieval_query="nghỉ việc báo trước",
-        asker_name="Nguyễn Văn An",
+        WebQuery(names=[("Rơ Châm Hyin", "nan_nhan", True)], query="vụ Rơ Châm Hyin bị đánh"),
+        web_query_vi="vụ Rơ Châm Hyin bị đánh",
     )
-    assert calls == []
-    assert queries == ["thời hạn báo trước khi nghỉ việc", "nghỉ việc báo trước"]
+    assert len(calls) == 1
+    assert queries == []
 
 
-def test_a_law_question_naming_the_asker_is_not_sent(dummy_settings_env, monkeypatch):
+def test_with_nobody_named_the_guards_query_is_tried_next(dummy_settings_env, monkeypatch):
     _, _, queries = _turn(
         monkeypatch,
-        WebQuery(),
+        WebQuery(query="thời hạn báo trước nghỉ việc"),
+        web_query_vi="thời hạn báo trước khi nghỉ việc",
+        retrieval_query="Nguyễn Văn An nghỉ việc",
+        asker_name="Nguyễn Văn An",
+    )
+    assert queries == ["thời hạn báo trước nghỉ việc", "thời hạn báo trước khi nghỉ việc"]
+
+
+def test_a_failed_reader_on_a_law_question_falls_back_to_the_guard(
+    dummy_settings_env, monkeypatch
+):
+    _, _, queries = _turn(
+        monkeypatch,
+        WebQuery(failed=True),
         web_query_vi="Nguyễn Văn An bị sa thải",
         retrieval_query="sa thải trái luật",
         asker_name="Nguyễn Văn An",

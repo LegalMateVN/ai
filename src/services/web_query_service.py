@@ -28,6 +28,8 @@ NEEDS = ("ai", "chi_tiet")
 WEB_QUERY_SCHEMA = types.Schema(
     type=types.Type.OBJECT,
     properties={
+        # Written first: the model says whose each name is before naming it.
+        "reason": types.Schema(type=types.Type.STRING),
         "purpose": types.Schema(type=types.Type.STRING, enum=["tra_tin", "xu_ly"]),
         "names": types.Schema(
             type=types.Type.ARRAY,
@@ -49,7 +51,8 @@ WEB_QUERY_SCHEMA = types.Schema(
         # No enum: Gemini refuses an empty value in one; anything else is "".
         "need": types.Schema(type=types.Type.STRING),
     },
-    required=["purpose", "names", "private", "query", "need"],
+    required=["reason", "purpose", "names", "private", "query", "need"],
+    property_ordering=["reason", "purpose", "names", "private", "query", "need"],
 )
 ATTACHMENT_PREVIEW_CHARS = 4000
 
