@@ -72,6 +72,20 @@ def test_a_topic_query_without_names_is_sent():
 # --- The call -----------------------------------------------------------------
 
 
+def test_the_schema_has_no_empty_enum_value():
+    # Gemini answers 400 to an enum with "" in it.
+    from src.services.web_query_service import WEB_QUERY_SCHEMA
+
+    def enums(schema):
+        yield from schema.enum or []
+        for child in (schema.properties or {}).values():
+            yield from enums(child)
+        if schema.items:
+            yield from enums(schema.items)
+
+    assert all(enums(WEB_QUERY_SCHEMA))
+
+
 def _client(text=None, error=None):
     def generate_content(**kwargs):
         if error:

@@ -46,7 +46,8 @@ WEB_QUERY_SCHEMA = types.Schema(
         ),
         "private": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
         "query": types.Schema(type=types.Type.STRING),
-        "need": types.Schema(type=types.Type.STRING, enum=["", *NEEDS]),
+        # No enum: Gemini refuses an empty value in one; anything else is "".
+        "need": types.Schema(type=types.Type.STRING),
     },
     required=["purpose", "names", "private", "query", "need"],
 )
