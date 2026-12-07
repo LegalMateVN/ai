@@ -497,3 +497,11 @@ def test_the_vague_reply_asks_for_no_persons_name():
 
     prompt = RESPONSE_PROMPT_TEMPLATES["event_too_vague"]
     assert "KHÔNG xin tên người" in prompt
+
+
+def test_a_press_articles_kind_of_event_is_enough():
+    query = "Vụ cháy chung cư mini Khương Hạ tuyên án"
+    assert build_case_query(query, [], search=True) == ""
+    assert build_case_query(query, [], search=True, sourced=True) == (
+        "Vụ cháy chung cư mini tuyên án"
+    )

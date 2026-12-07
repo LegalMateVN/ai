@@ -1740,7 +1740,10 @@ class AskService:
                     for q in queries
                     if (
                         query := build_case_query(
-                            q, names, search=state.get("event_request") == "search"
+                            q,
+                            names,
+                            search=state.get("event_request") == "search",
+                            sourced=state.get("attachment_kind") == "public_event",
                         )
                     )
                 ]

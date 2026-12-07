@@ -233,7 +233,11 @@ def _year(words: list[str], start: int, raw_spans: list[tuple[int, int]], text: 
 
 
 def build_case_query(
-    query: str, names: list[str] | tuple[str, ...] = (), *, search: bool = False
+    query: str,
+    names: list[str] | tuple[str, ...] = (),
+    *,
+    search: bool = False,
+    sourced: bool = False,
 ) -> str:
     """The case query made of what `query` holds of the lists above and of
     `names`, or "" when that is not enough to look a case up by."""
@@ -297,9 +301,14 @@ def build_case_query(
     # Outside a look-up of the case: a question about the law. What is built
     # holds no name, so a legal term alone, or an offence with any word of
     # the law, is enough.
+    # `sourced`: the case is the one a press or state article attached tells
+    # (attachment_kind "public_event"); its kind of event is enough, the
+    # article having said which case it is ("vụ cháy chung cư mini tuyên án"
+    # when the ward is no listed place).
     enough = (
         NAME in kinds
         or content >= 2
+        or (sourced and ACT in kinds)
         or (not search and (LEGAL in kinds or (ACT in kinds and PLAIN in kinds)))
     )
     if not enough:
