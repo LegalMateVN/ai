@@ -286,11 +286,13 @@ class Settings(BaseSettings):
     # without it — it normally finishes during the intent guard.
     conditions_query_thinking_budget: int = 0
     conditions_query_timeout_seconds: float = 4.0
-    # The query purpose call (QueryPurposeService, lite model), made when
-    # the web is searched: whether a person's name may be searched at all
-    # depends on it, so it has its own settings.
-    query_purpose_thinking_budget: int = 0
-    query_purpose_timeout_seconds: float = 4.0
+    # The web query call (WebQueryService), made when the web is searched
+    # about a turn with an attachment or a person's name: it reads the
+    # conversation and says whose each name is and what may not leave.
+    # Empty model = intent_guard_model.
+    web_query_model: str = ""
+    web_query_thinking_budget: int = 0
+    web_query_timeout_seconds: float = 6.0
 
     # Items of amending laws added next to the articles they change, at
     # most (amendment_resolver.py), not counting those the search found
