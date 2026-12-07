@@ -74,3 +74,27 @@ def pytest_configure(config):
         "markers",
         "real_conditions_query: keep ConditionsQueryService.write unstubbed",
     )
+    config.addinivalue_line(
+        "markers",
+        "real_web_query: keep WebQueryService.write unstubbed",
+    )
+
+
+@pytest.fixture(autouse=True)
+def no_real_web_query(monkeypatch, request):
+    """AskService asks WebQueryService (a lite Gemini call) to write the web
+    query of a turn with a file or a person's name — with a fake key it
+    would go to the network. Default: the question itself, nobody named, a
+    law question ("xu_ly"). Tests that need a reading set their own
+    (tests/test_web_query.py); tests of the call opt out with
+    @pytest.mark.real_web_query."""
+    if request.node.get_closest_marker("real_web_query"):
+        return
+    from src.schemas.token_usage import TokenUsage
+    from src.services.web_query_service import WebQuery, WebQueryService
+
+    monkeypatch.setattr(
+        WebQueryService,
+        "write",
+        lambda self, question, *a, **k: (WebQuery(query=question), TokenUsage()),
+    )

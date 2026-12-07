@@ -105,8 +105,9 @@ class IntentClassification(NamedTuple):
     # "search" (look it up), "ask_name" (nothing in the picture names it) or
     # "none". See AskService._event_request.
     event_request: str = "none"
-    # Names in the queries or the question, with the role of who bears them
-    # (see private_details.PUBLIC_ROLES).
+    # Names in the queries or the question, with the role of who bears them.
+    # Only says that a name is there: whose it is for the web query is
+    # WebQueryService's call.
     event_names: tuple[tuple[str, str], ...] = ()
     # What an "ask_name" picture shows apart from its people.
     event_scene: str = ""

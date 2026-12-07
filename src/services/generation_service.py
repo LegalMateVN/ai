@@ -349,6 +349,7 @@ RESPONSE_PROMPT_TEMPLATES: dict[str, str] = {
         "security",
         "no_context",
         "event_name",
+        "event_too_vague",
     )
 }
 
@@ -891,11 +892,13 @@ class GenerationService:
         persona: str = "client",
         asker_name: str | None = None,
         scene: str = "",
+        need: str = "",
     ) -> Iterator[str]:
         """Streams a freshly GENERATED reply for a turn that doesn't go
         through retrieval — kind is one of RESPONSE_PROMPT_TEMPLATES
         ("unsafe", "out_of_scope", "greeting", "security", "no_context",
-        "event_name" — the only one that uses scene).
+        "event_name", the only one that uses scene; "event_too_vague", the
+        only one that uses need: what is missing to search).
         Replaces the old "one fixed sentence, translated" fallbacks: the
         reply follows what the user actually said, and repeat_count (how
         many times this session already got this kind of reply, see
@@ -925,6 +928,7 @@ class GenerationService:
             repeat_count=repeat_count,
             practice_area_line=practice_area_line,
             scene=scene or "(không rõ)",
+            need=need or "(không rõ)",
         )
         model_selection_config = (
             types.ModelSelectionConfig(

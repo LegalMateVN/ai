@@ -39,6 +39,7 @@ from src.services.chat_history import (
 )
 from src.services.citation_formatter import CitationFormatter
 from src.services.conditions_query_service import ConditionsQueryService
+from src.services.web_query_service import WebQuery, WebQueryService
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
 from src.services.embedding_service import EmbeddingService
 from src.services.generation_service import (
@@ -60,15 +61,6 @@ from src.services.platform_guide_service import PlatformGuideService
 from src.services.staff_assistant_service import StaffAssistantService
 from src.services.staff_data_client import StaffDataClient
 from src.services.node_metrics_service import NodeMetricsRecorder
-from src.services.private_details import (
-    PUBLIC_ROLES,
-    TURN_BREAK,
-    as_typed,
-    is_generic,
-    is_name_only,
-    scrub_private_details,
-    scrub_summary_details,
-)
 from src.services.reranker_service import RerankerService
 from src.services.document_validity import (
     VALIDITY_METADATA_KEYS,
@@ -151,6 +143,9 @@ COMPOSED_REPLY_STATUS: dict[str, str] = {
     "greeting": AskStatus.OUT_OF_SCOPE.value,
     "security": AskStatus.PROMPT_INJECTION.value,
     "no_context": AskStatus.NO_CONTEXT.value,
+    # Not searched: the case asked about had nothing to find it by
+    # (_web_search_node, event_too_vague) and the user is asked for more.
+    "event_too_vague": AskStatus.NO_CONTEXT.value,
     # A question back: the next turn answers it (see _clarify_mode).
     "event_name": AskStatus.CLARIFY.value,
 }
@@ -181,33 +176,67 @@ CONTEXT_DEPENDENT_WORDS = [
 _CLARIFY_DECISIONS = ThreadPoolExecutor(
     max_workers=16, thread_name_prefix="clarify-decision"
 )
+# Looks up the law a case in the news is about while the web is searched for
+# the case (AskService._case_law).
+_CASE_LAW = ThreadPoolExecutor(max_workers=8, thread_name_prefix="case-law")
+# How many of the store's articles go with the web results of a case.
+CASE_LAW_TOP_K = 2
+# How long the answer waits for them once the web has answered.
+CASE_LAW_TIMEOUT_SECONDS = 8
+
 # Added to the question when an attachment is asked about and the web had
 # nothing either (see _route_web_search): answered from the documents and the
 # file, as when nothing else is searched.
 ATTACHMENT_ONLY_NOTE = (
-    "(Hệ thống đã tìm cả trên web nhưng không có quy định áp dụng được. Hãy trả "
+    "(Ghi chú cho bạn: đã tìm cả trên web nhưng không có quy định áp dụng được. Hãy trả "
     "lời phần dựa được vào tài liệu và file/ảnh đính kèm, và nói ngắn gọn phần "
     "nào chưa có căn cứ pháp luật, nên hỏi luật sư. Chỉ dùng mã không có dữ liệu "
     "khi file/ảnh đính kèm cũng hoàn toàn không liên quan tới câu hỏi.)"
 )
 # The same, for a public case in the attachment (_event_request): what the
-# picture says may be made up.
+# picture says may be made up. Told as the situation, in the answer's own
+# words: a canned line ("Hệ thống...") reads like a machine.
 EVENT_UNVERIFIED_NOTE = (
-    "(Hệ thống đã tìm trên web nhưng KHÔNG có nguồn nào nói về vụ việc này. Mở đầu "
-    "bằng việc nói rõ chưa tìm thấy nguồn nào xác nhận, thông tin trong ảnh/tệp có "
-    "thể sai hoặc cũ. Sau đó chỉ nêu ảnh/tệp VIẾT gì, mỗi ý đều gắn với \"ảnh ghi\", "
-    "không viết như sự việc đã xảy ra (không viết \"đã bị khởi tố\", \"đã chiếm "
-    "đoạt\"). Không nêu tên nạn nhân, người dưới 18 tuổi, nhân chứng, người thân. "
-    "Khuyên đối chiếu báo chính thống hoặc cơ quan chức năng.)"
+    "(Ghi chú cho bạn: đã tìm trên web nhưng không có nguồn nào nói về vụ việc "
+    "này. Mở đầu bằng việc nói, bằng lời tự nhiên, rằng chưa thấy nguồn nào xác "
+    "nhận, nên thông tin trong ảnh/tệp có thể sai hoặc cũ. Sau đó chỉ nêu ảnh/tệp "
+    "VIẾT gì, mỗi ý đều gắn với \"ảnh ghi\", không viết như sự việc đã xảy ra "
+    "(không viết \"đã bị khởi tố\", \"đã chiếm đoạt\"). Không nêu tên nạn nhân, "
+    "người dưới 18 tuổi, nhân chứng, người thân. Khuyên đối chiếu báo chính thống "
+    "hoặc cơ quan chức năng. Không nói về \"hệ thống\" hay cách tìm kiếm.)"
 )
 # The same when the case was not looked up at all: a picture the guard took for
 # a private paper, or web search being off.
 EVENT_UNSEARCHED_NOTE = (
-    "(Hệ thống KHÔNG tra cứu vụ việc này trên web. Nói rõ thông tin trong ảnh/tệp "
-    "chưa được kiểm chứng, có thể sai hoặc cũ. Chỉ nêu ảnh/tệp VIẾT gì, mỗi ý đều "
-    "gắn với \"ảnh ghi\", không viết như sự việc đã xảy ra (không viết \"đã bị khởi "
-    "tố\", \"đã chiếm đoạt\"). Không nêu tên nạn nhân, người dưới 18 tuổi, nhân "
-    "chứng, người thân. Khuyên đối chiếu báo chính thống hoặc cơ quan chức năng.)"
+    "(Ghi chú cho bạn: lượt này không tra cứu vụ việc trên web. Nói, bằng lời tự "
+    "nhiên, rằng thông tin trong ảnh/tệp chưa được kiểm chứng, có thể sai hoặc cũ. "
+    "Chỉ nêu ảnh/tệp VIẾT gì, mỗi ý đều gắn với \"ảnh ghi\", không viết như sự việc "
+    "đã xảy ra (không viết \"đã bị khởi tố\", \"đã chiếm đoạt\"). Không nêu tên nạn "
+    "nhân, người dưới 18 tuổi, nhân chứng, người thân. Khuyên đối chiếu báo chính "
+    "thống hoặc cơ quan chức năng. Không nói về \"hệ thống\" hay cách tìm kiếm.)"
+)
+
+# What is missing to search, by WebQuery.need: told to the answer
+# (EVENT_TOO_VAGUE_NOTE) and to the event_too_vague reply.
+WEB_NEED = {
+    "ai": (
+        "chưa rõ người được nhắc là ai: người đã được báo chí nêu tên trong một vụ "
+        "việc, hay người nhà, người quen của người dùng"
+    ),
+    "chi_tiet": (
+        "chưa đủ chi tiết để xác định đúng vụ việc (tên vụ hoặc tổ chức, nơi xảy "
+        "ra, loại sự việc hay tội danh, năm)"
+    ),
+    "": (
+        "chưa đủ chi tiết để xác định đúng vụ việc mà không gửi đi tên người (tên "
+        "vụ hoặc tổ chức, nơi xảy ra, loại sự việc hay tội danh, năm)"
+    ),
+}
+# Added to EVENT_UNSEARCHED_NOTE when nothing could be searched without what
+# may not leave (WebQuery.sendable): the user is asked for what is missing.
+EVENT_TOO_VAGUE_NOTE = (
+    "(Chưa tìm vì {need}. Cuối câu trả lời, hỏi người dùng đúng điều đó một cách "
+    "tự nhiên; không hỏi lại điều lịch sử cho thấy đã hỏi.)"
 )
 
 # Translating thought-summary headings for the stream's status line (see
@@ -404,6 +433,13 @@ class RAGState(TypedDict, total=False):
     event_request: str
     event_names: tuple[tuple[str, str], ...]
     event_scene: str
+    # WebQueryService's reading, when the web is searched: "tra_tin" (news
+    # of a case not the user's) or "xu_ly", and what to ask the user for
+    # when nothing could be searched ("ai", "chi_tiet" or "").
+    query_purpose: str
+    web_need: str
+    # Nothing was searched: nothing to find the case by that may leave.
+    event_too_vague: bool
     # Who asks and, for a lawyer, the data token their own data is read
     # with (AskRequest.persona / data_token), and the pages a staff_data
     # answer links to — see StaffAssistantService.
@@ -457,6 +493,9 @@ class AskService:
         # The conditions search (_maybe_start_conditions_search) runs on
         # its own thread with its own embedder.
         self.conditions_query = ConditionsQueryService(provider)
+        # Writes the web query when the turn has a file or a person's name
+        # (_web_search_node).
+        self.web_query = WebQueryService(provider)
         self.conditions_embedder = EmbeddingService(provider)
         self._conditions_search = None
         self.generator = GenerationService(provider, model)
@@ -1073,7 +1112,7 @@ class AskService:
             yield from self._stream_generate(state)
             return
         yield from self._stream_composed_reply(
-            state, "khong_co_du_lieu", "no_context", FALLBACK_ANSWER
+            state, "khong_co_du_lieu", self._no_result_kind(state), FALLBACK_ANSWER
         )
 
     def _stream_composed_reply(
@@ -1582,6 +1621,11 @@ class AskService:
                 if kind == "event_name"
                 else {}
             ),
+            **(
+                {"need": self._web_need(state)}
+                if kind == "event_too_vague"
+                else {}
+            ),
         )
 
     def _composed_reply(
@@ -1632,57 +1676,78 @@ class AskService:
                 or state.get("question_vi")
                 or state.get("question", "")
             )
-            queries = [
-                q
-                for q in dict.fromkeys(
-                    " ".join(str(q).split())
+            asker = " ".join((state.get("asker_name") or "").split())
+            # The query is written by a model that reads the whole
+            # conversation, the file and the asker's name and says whose
+            # each name is (WebQueryService): any turn may carry a name the
+            # guard did not list.
+            written, usage = self.web_query.write(
+                state.get("question", ""),
+                state.get("guard_history_text", ""),
+                state.get("attachments"),
+                asker,
+            )
+            self._log_node(
+                "web_query",
+                f"{written.purpose} need={written.need or '-'} failed={written.failed}",
+            )
+            purpose_state = {
+                "query_purpose": written.purpose,
+                "web_need": written.need,
+                "token_usage": state.get("token_usage", TokenUsage()) + usage,
+            }
+            queries = [query] if (query := written.sendable(asker)) else []
+            guard_saw_nothing = not (
+                state.get("attachments")
+                or state.get("event_names")
+                or state.get("history_summary")
+            )
+            if guard_saw_nothing and not (
+                written.failed or written.names or written.private
+            ):
+                # A law question: neither the guard nor the reader saw a
+                # name or anything private. The guard's query (legal terms,
+                # typos fixed) goes first, as before the reader; the
+                # reader's and the store's are tried when it finds nothing.
+                queries = [
+                    query
+                    for q in (state.get("web_query_vi"),)
+                    if q and (query := WebQuery(query=q).sendable(asker))
+                ] + queries
+                queries += [
+                    query
                     for q in (state.get("web_query_vi"), fallback_query)
-                )
-                if q
-            ]
-            if state.get("attachments") or state.get("event_names"):
-                # Their content is the user's own, and only its topic may
-                # leave: guard.md tells the model so, this makes sure.
-                queries = [
-                    scrubbed
-                    for q in queries
-                    if (
-                        scrubbed := scrub_private_details(
-                            q,
-                            state.get("attachments") or [],
-                            state.get("event_names") or (),
-                            public_event=state.get("event_request") == "search",
-                            question=state.get("question", ""),
-                            typed=self._typed_by_user(state),
-                        )
-                    )
-                    and not is_generic(scrubbed)
+                    if q and (query := WebQuery(query=q).sendable(asker))
                 ]
-            if state.get("history_summary"):
-                # A file too far back to be sent again may still be told in
-                # the summary (nearer ones are in "attachments"). A public case's
-                # own names stay, as above.
-                kept = [state.get("question", "")]
-                if state.get("event_request") == "search":
-                    kept += [
-                        name
-                        for name, role in state.get("event_names") or ()
-                        if role in PUBLIC_ROLES
-                    ]
+                queries = list(dict.fromkeys(" ".join(q.split()) for q in queries))
+            if written.failed and guard_saw_nothing:
+                # The call failed on a turn with no file, no name the guard
+                # saw and no summary: the guard's query (legal terms, typos
+                # fixed), then the one the document store used.
+                written = None
                 queries = [
-                    scrubbed
-                    for q in queries
-                    if (
-                        scrubbed := scrub_summary_details(
-                            q, state["history_summary"], "\n".join(kept)
-                        )
+                    query
+                    for q in dict.fromkeys(
+                        " ".join(str(q).split())
+                        for q in (state.get("web_query_vi"), fallback_query)
                     )
+                    if q and (query := WebQuery(query=q).sendable(asker))
                 ]
-            # Nothing to look the case up by once the names are out.
-            unsearched = (
-                {"event_request": "unverified"}
-                if not queries and state.get("event_request") == "search"
-                else {}
+            unsearched: dict = {}
+            if not queries and state.get("event_request") == "search":
+                unsearched = {"event_request": "unverified", "event_too_vague": True}
+            elif not queries and written is not None and (
+                written.purpose == "tra_tin" or written.need
+            ):
+                # News of a case, or a person nobody can place: nothing is
+                # searched, and the reply asks what is needed (web_need).
+                unsearched = {"event_too_vague": True}
+            # News of a case: the store's articles on its offence go with the
+            # web results, looked up meanwhile (_case_law).
+            case_law = (
+                _CASE_LAW.submit(self._case_law, dict(state))
+                if queries and state.get("event_request") == "search"
+                else None
             )
             results = []
             for query in queries:
@@ -1694,6 +1759,7 @@ class AskService:
                 # Keep the documents found: the file is answered with them.
                 # (Asked to search the web straight away, there are none.)
                 return {
+                    **purpose_state,
                     "web_searched": True,
                     "web_found": False,
                     "reference_text": state.get("reference_text") or "",
@@ -1701,7 +1767,17 @@ class AskService:
                     **unsearched,
                 }
             reference_text, citations = self._build_web_reference(results)
+            if results and case_law is not None:
+                try:
+                    law = case_law.result(timeout=CASE_LAW_TIMEOUT_SECONDS)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[case_law] left out: {exc!r}")
+                    law = []
+                reference_text, citations = self._with_case_law(
+                    reference_text, citations, law
+                )
             return {
+                **purpose_state,
                 **unsearched,
                 "web_searched": True,
                 "web_found": bool(results),
@@ -1768,10 +1844,52 @@ class AskService:
             )
         return "\n".join(blocks), citations
 
+    def _case_law(self, state: RAGState) -> list[Citation]:
+        """The store's articles for a case in the news (event_request
+        "search"), searched the usual way (_retrieve_node: the guard's
+        retrieval query is the offence, never sent outside): at most
+        CASE_LAW_TOP_K, none that has expired."""
+        found = self._retrieve_node(state).get("citations") or []
+        return [
+            citation
+            for citation in found
+            if citation.validity_status != "expired"
+        ][:CASE_LAW_TOP_K]
+
+    @staticmethod
+    def _with_case_law(
+        reference_text: str, citations: list[Citation], law: list[Citation]
+    ) -> tuple[str, list[Citation]]:
+        """The web results of a case, then the store's articles as more
+        numbered sources of the same list (system_web.md tells them apart by
+        their "Loại")."""
+        blocks = [reference_text] if reference_text else []
+        merged = list(citations)
+        for citation in law:
+            index = len(merged) + 1
+            blocks.append(
+                f"--- NGUỒN WEB {index} ---\n"
+                f"Tiêu đề: {citation.text}\n"
+                f"Trang: Cơ sở dữ liệu LegalMateVN (Loại: văn bản luật trong kho)\n"
+                f"Nội dung: {citation.content}\n"
+            )
+            merged.append(citation.model_copy(update={"index": index}))
+        return "\n".join(blocks), merged
+
     def _fallback_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "fallback"):
             self._log_node("fallback")
-            return self._composed_reply(state, "no_context", FALLBACK_ANSWER)
+            return self._composed_reply(
+                state, self._no_result_kind(state), FALLBACK_ANSWER
+            )
+
+    @staticmethod
+    def _no_result_kind(state: RAGState) -> str:
+        """The generated reply when nothing was found: asking for the case's
+        name, place, offence and year when its query was too vague to be
+        searched at all (_web_search_node), or for a name typed alone when
+        one came inside a sentence."""
+        return "event_too_vague" if state.get("event_too_vague") else "no_context"
 
     def _lawyer_lookup_node(self, state: RAGState) -> dict:
         with self._timed_node(state, "lawyer_lookup"):
@@ -2011,12 +2129,19 @@ class AskService:
 
     # --- Helpers --------------------------------------------------------------
 
+    @staticmethod
+    def _web_need(state: RAGState) -> str:
+        return WEB_NEED.get(state.get("web_need") or "", WEB_NEED[""])
+
     def _event_note(self, state: RAGState) -> str:
         """What the answer is told when the case in the attachment has no
         source: what the picture says is not told as fact."""
         request = state.get("event_request")
         if request == "search" and state.get("web_searched"):
             return EVENT_UNVERIFIED_NOTE
+        if state.get("event_too_vague"):
+            too_vague = EVENT_TOO_VAGUE_NOTE.format(need=self._web_need(state))
+            return f"{EVENT_UNSEARCHED_NOTE}\n{too_vague}"
         return EVENT_UNSEARCHED_NOTE if request in ("search", "unverified") else ""
 
     def _event_request(
@@ -2040,19 +2165,10 @@ class AskService:
                 else "none"
             )
         if request == "search":
-            typed = state.get("question", "").lower()
-            # A bare person's name ("nguoi_dung_neu") is no case by itself.
-            named = any(
-                role in PUBLIC_ROLES - {"nguoi_dung_neu"} and name.lower() in typed
-                for name, role in classification.event_names
-            )
-            return (
-                request
-                if classification.attachment_kind == "public_event"
-                or self._just_asked_event_name(state)
-                or named
-                else "unverified"
-            )
+            # The guard says the case is named, in the attachment or by the
+            # user (guard.md); whose names may be searched is
+            # WebQueryService's call.
+            return request
         # Never asked twice in a row, whatever the first question was.
         history = state.get("history", [])
         last = self._last_assistant_index(history)
@@ -2061,51 +2177,15 @@ class AskService:
         )
         return request if request == "ask_name" and not clarified else "none"
 
-    def _typed_by_user(self, state: RAGState) -> str:
-        return TURN_BREAK.join(
-            [
-                turn.content
-                for turn in state.get("history", [])
-                if turn.role == ChatRole.USER
-            ]
-            + [state.get("question", "")]
-        )
-
     def _event_names(self, state: RAGState, classification: IntentClassification) -> dict:
-        """event_names and web_query_vi, names as the user spelled them. A
-        name typed right after we asked for one, and nothing else with it,
-        answers that question also when the guard calls it "khac"; a protected
-        role stays what it is."""
-        typed = self._typed_by_user(state)
-        asked = self._just_asked_event_name(state)
-        question = state.get("question", "")
-        names, query = [], classification.web_query_vi
-        retrieval = classification.retrieval_query_vi
-        for name, role in classification.event_names:
-            spelled = as_typed(name, typed)
-            if asked and role == "khac" and is_name_only(question, name):
-                role = "nguoi_dung_neu"
-            if spelled != name:
-                query, retrieval = (q.replace(name, spelled) for q in (query, retrieval))
-            names.append((spelled, role))
+        """event_names, web_query_vi and retrieval_query_vi as the guard
+        wrote them. Whose a name is and whether it may be searched is
+        WebQueryService's call, made with the whole conversation."""
         return {
-            "event_names": tuple(names),
-            "web_query_vi": query,
-            "retrieval_query_vi": retrieval,
+            "event_names": tuple(classification.event_names),
+            "web_query_vi": classification.web_query_vi,
+            "retrieval_query_vi": classification.retrieval_query_vi,
         }
-
-    def _just_asked_event_name(self, state: RAGState) -> bool:
-        """Whether the last answer asked what the case is called. It and the
-        usual clarifying question share the status CLARIFY (all fe-be keeps),
-        but the usual one is never asked with a file in the conversation
-        (_start_clarify_decision), and this one only with a file."""
-        history = state.get("history", [])
-        last = self._last_assistant_index(history)
-        return (
-            last is not None
-            and history[last].status == AskStatus.CLARIFY.value
-            and any(turn.attachments for turn in history[:last])
-        )
 
     def _last_assistant_index(self, history: list[ChatTurn]) -> int | None:
         return next(

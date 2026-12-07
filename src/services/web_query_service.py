@@ -1,0 +1,164 @@
+"""The web query, written by a lite model that reads the whole conversation
+(intent_guard/web_query.md), and what must not leave with it.
+
+Whose a name is, whether the user wants news of a case or help with their
+own situation, what is private: all told by the model from the conversation,
+never by matching words. The code then does one mechanical check
+(WebQuery.sendable): a query carrying a name the model did not clear, a
+private detail it listed or the signed-in asker's own name is not sent.
+"""
+
+import json
+import unicodedata
+from dataclasses import dataclass, field
+
+from google.genai import types
+
+from src.core.config import get_settings
+from src.core.gemini_provider import GeminiProvider
+from src.core.genai_client import build_genai_client
+from src.prompts import load_prompt
+from src.schemas.token_usage import TokenUsage, usage_from_response
+from src.services.attachment_service import ResolvedAttachment, build_multimodal_contents
+
+WEB_QUERY_PROMPT = load_prompt("intent_guard/web_query.md")
+# "who" of a name that may be searched (with "sure").
+CLEARED = "bao_chi_neu"
+NEEDS = ("ai", "chi_tiet")
+WEB_QUERY_SCHEMA = types.Schema(
+    type=types.Type.OBJECT,
+    properties={
+        # Written first: the model says whose each name is before naming it.
+        "reason": types.Schema(type=types.Type.STRING),
+        "purpose": types.Schema(type=types.Type.STRING, enum=["tra_tin", "xu_ly"]),
+        "names": types.Schema(
+            type=types.Type.ARRAY,
+            items=types.Schema(
+                type=types.Type.OBJECT,
+                properties={
+                    "name": types.Schema(type=types.Type.STRING),
+                    "who": types.Schema(
+                        type=types.Type.STRING,
+                        enum=[CLEARED, "nguoi_hoi", "nguoi_nha", "nan_nhan", "tre_em", "chua_ro"],
+                    ),
+                    "sure": types.Schema(type=types.Type.BOOLEAN),
+                },
+                required=["name", "who", "sure"],
+            ),
+        ),
+        "private": types.Schema(type=types.Type.ARRAY, items=types.Schema(type=types.Type.STRING)),
+        "query": types.Schema(type=types.Type.STRING),
+        # No enum: Gemini refuses an empty value in one; anything else is "".
+        "need": types.Schema(type=types.Type.STRING),
+    },
+    required=["reason", "purpose", "names", "private", "query", "need"],
+    property_ordering=["reason", "purpose", "names", "private", "query", "need"],
+)
+ATTACHMENT_PREVIEW_CHARS = 4000
+
+
+def _plain(text: str) -> str:
+    """Lowercase, no diacritics, single spaces: a name the model listed is
+    found in the query however it was spelled there."""
+    decomposed = unicodedata.normalize("NFD", text.casefold()).replace("đ", "d")
+    kept = "".join(char for char in decomposed if not unicodedata.combining(char))
+    return " ".join(kept.split())
+
+
+@dataclass
+class WebQuery:
+    purpose: str = "xu_ly"
+    names: list[tuple[str, str, bool]] = field(default_factory=list)
+    private: list[str] = field(default_factory=list)
+    query: str = ""
+    need: str = ""
+    failed: bool = False
+
+    def withheld(self, asker: str = "") -> list[str]:
+        """What must not leave: every name not cleared, every private
+        detail, the asker's own name."""
+        held = [name for name, who, sure in self.names if not (who == CLEARED and sure)]
+        held += self.private
+        if asker.strip():
+            held.append(asker)
+        return [item for item in held if _plain(item)]
+
+    def sendable(self, asker: str = "") -> str:
+        """The query, or "" when it carries something withheld.
+
+        A name of several words is found however it is spelled (no
+        diacritics, any case). A single word ("An", "Lan") keeps its
+        diacritics, or every query with "án" or "lan" would be held back."""
+        query = " ".join(self.query.split())
+        plain = f" {_plain(query)} "
+        cased = f" {query.casefold()} "
+
+        def carries(item: str) -> bool:
+            item = " ".join(item.split())
+            if len(item.split()) > 1:
+                return f" {_plain(item)} " in plain
+            return f" {item.casefold()} " in cased
+
+        if any(carries(item) for item in self.withheld(asker)):
+            print("[web_query] held back: it names what may not leave")
+            return ""
+        return query
+
+
+class WebQueryService:
+    def __init__(self, provider: GeminiProvider | None = None) -> None:
+        self.settings = get_settings()
+        self.client = build_genai_client(provider or self.settings.default_gemini_provider)
+
+    def write(
+        self,
+        question: str,
+        history_text: str = "",
+        attachments: list[ResolvedAttachment] | None = None,
+        asker: str = "",
+    ) -> tuple[WebQuery, TokenUsage]:
+        prompt = WEB_QUERY_PROMPT.format(
+            asker=asker.strip() or "(chưa đăng nhập hoặc không rõ tên)",
+            history_text=history_text.strip() or "(không có)",
+            question=question,
+        )
+        usage = TokenUsage()
+        try:
+            response = self.client.models.generate_content(
+                model=self.settings.web_query_model or self.settings.intent_guard_model,
+                contents=build_multimodal_contents(
+                    prompt, attachments, text_char_limit=ATTACHMENT_PREVIEW_CHARS
+                ),
+                config=types.GenerateContentConfig(
+                    temperature=0,
+                    response_mime_type="application/json",
+                    response_schema=WEB_QUERY_SCHEMA,
+                    thinking_config=types.ThinkingConfig(
+                        thinking_budget=self.settings.web_query_thinking_budget
+                    ),
+                    max_output_tokens=1024,
+                    http_options=types.HttpOptions(
+                        timeout=int(self.settings.web_query_timeout_seconds * 1000)
+                    ),
+                ),
+            )
+            usage = usage_from_response(response.usage_metadata)
+            data = json.loads(response.text or "")
+            return (
+                WebQuery(
+                    purpose=data.get("purpose") or "xu_ly",
+                    names=[
+                        (str(item.get("name") or ""), str(item.get("who") or ""), bool(item.get("sure")))
+                        for item in data.get("names") or []
+                        if item.get("name")
+                    ],
+                    private=[str(item) for item in data.get("private") or [] if item],
+                    query=str(data.get("query") or ""),
+                    need=data.get("need") if data.get("need") in NEEDS else "",
+                ),
+                usage,
+            )
+        except Exception as exc:  # noqa: BLE001
+            # Nothing is known about whose names are in it: nothing is searched.
+            print(f"[web_query] failed: {exc}")
+            return WebQuery(failed=True), usage
