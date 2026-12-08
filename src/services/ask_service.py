@@ -39,6 +39,7 @@ from src.services.chat_history import (
 )
 from src.services.citation_formatter import CitationFormatter
 from src.services.conditions_query_service import ConditionsQueryService
+from src.services.image_source_service import ImageSource, ImageSourceService
 from src.services.web_query_service import WebQuery, WebQueryService
 from src.services.elasticsearch_chunk_store import ElasticsearchChunkStore
 from src.services.embedding_service import EmbeddingService
@@ -203,7 +204,8 @@ EVENT_UNVERIFIED_NOTE = (
     "VIẾT gì, mỗi ý đều gắn với \"ảnh ghi\", không viết như sự việc đã xảy ra "
     "(không viết \"đã bị khởi tố\", \"đã chiếm đoạt\"). Không nêu tên nạn nhân, "
     "người dưới 18 tuổi, nhân chứng, người thân. Khuyên đối chiếu báo chính thống "
-    "hoặc cơ quan chức năng. Không nói về \"hệ thống\" hay cách tìm kiếm.)"
+    "hoặc cơ quan chức năng. Không nói về \"hệ thống\" hay cách tìm kiếm. Lịch sử "
+    "đã tả ảnh hay đã có lời báo này thì không nhắc lại: chỉ nói điều mới.)"
 )
 # The same when the case was not looked up at all: a picture the guard took for
 # a private paper, or web search being off.
@@ -213,7 +215,8 @@ EVENT_UNSEARCHED_NOTE = (
     "Chỉ nêu ảnh/tệp VIẾT gì, mỗi ý đều gắn với \"ảnh ghi\", không viết như sự việc "
     "đã xảy ra (không viết \"đã bị khởi tố\", \"đã chiếm đoạt\"). Không nêu tên nạn "
     "nhân, người dưới 18 tuổi, nhân chứng, người thân. Khuyên đối chiếu báo chính "
-    "thống hoặc cơ quan chức năng. Không nói về \"hệ thống\" hay cách tìm kiếm.)"
+    "thống hoặc cơ quan chức năng. Không nói về \"hệ thống\" hay cách tìm kiếm. "
+    "Lịch sử đã tả ảnh hay đã có lời báo này thì không nhắc lại: chỉ nói điều mới.)"
 )
 
 # Added to the question when the guard recognised a public figure in a photo
@@ -226,6 +229,30 @@ RECOGNIZED_NOTE = (
     "về vụ việc. Không nói tên này đọc được từ chữ, thẻ hay biển trong ảnh, và "
     "không tả khuôn mặt. Không nêu tên người khác trong ảnh.)"
 )
+
+# Added to the question when the photo was found on news or state pages
+# (_image_sources): the case comes from those papers, and the answer says so
+# instead of claiming to know the face.
+IMAGE_SOURCE_NOTE = (
+    "(Ghi chú cho bạn: ảnh không ghi tên, nhưng ảnh này đã được đăng trên các "
+    "trang sau (tên trang: tiêu đề bài):\n{sources}\nMở đầu bằng một câu tự "
+    "nhiên rằng ảnh này từng được đăng trên báo nào, trong bài về vụ việc gì. "
+    "Nếu nêu tên người trong ảnh thì chỉ theo tiêu đề bài báo và nói \"có vẻ "
+    "là\", không nói là nhận ra khuôn mặt, không tả khuôn mặt. Không nêu tên "
+    "nạn nhân, người bị hại, nhân chứng, người dưới 18 tuổi, người thân.)"
+)
+
+
+def _same_name(a: str, b: str) -> bool:
+    from src.services.web_query_service import _plain
+
+    a, b = _plain(a), _plain(b)
+    return bool(a and b) and (a in b or b in a)
+
+
+def _source_lines(sources) -> str:
+    return "\n".join(f"- {s.site}: {s.title}" for s in sources)
+
 
 # What is missing to search, by WebQuery.need: told to the answer
 # (EVENT_TOO_VAGUE_NOTE) and to the event_too_vague reply.
@@ -247,7 +274,8 @@ WEB_NEED = {
 # may not leave (WebQuery.sendable): the user is asked for what is missing.
 EVENT_TOO_VAGUE_NOTE = (
     "(Chưa tìm vì {need}. Cuối câu trả lời, hỏi người dùng đúng điều đó một cách "
-    "tự nhiên; không hỏi lại điều lịch sử cho thấy đã hỏi.)"
+    "tự nhiên; không hỏi lại điều lịch sử cho thấy đã hỏi, và không hỏi điều người "
+    "dùng đã nói là không biết.)"
 )
 
 # Translating thought-summary headings for the stream's status line (see
@@ -448,6 +476,10 @@ class RAGState(TypedDict, total=False):
     # "recognized_person"): searched by name, and named in the answer as
     # recognised, not as read off the picture.
     recognized_person: str
+    # News and state pages that published the photo, when nothing in it
+    # names anyone (_image_sources): what the case is, by the papers' own
+    # titles, never by the face.
+    image_sources: tuple[ImageSource, ...]
     # WebQueryService's reading, when the web is searched: "tra_tin" (news
     # of a case not the user's) or "xu_ly", and what to ask the user for
     # when nothing could be searched ("ai", "chi_tiet" or "").
@@ -511,6 +543,8 @@ class AskService:
         # Writes the web query when the turn has a file or a person's name
         # (_web_search_node).
         self.web_query = WebQueryService(provider)
+        # Where a news photo was published (_image_sources).
+        self.image_sources = ImageSourceService()
         self.conditions_embedder = EmbeddingService(provider)
         self._conditions_search = None
         self.generator = GenerationService(provider, model)
@@ -1270,6 +1304,12 @@ class AskService:
                 f"practice_area={classification.practice_area}",
             )
             usage = state.get("token_usage", TokenUsage()) + self.guard.last_usage
+            event_request = self._event_request(state, classification)
+            sources = self._image_sources(state, classification)
+            if sources:
+                # The papers that published the photo say which case it is:
+                # looked up like a case named in the photo.
+                event_request = "search"
             return {
                 "intent_status": classification.intent.value,
                 "is_reformat_only": classification.is_reformat_only,
@@ -1280,7 +1320,8 @@ class AskService:
                 "question_vi": classification.question_vi,
                 "retrieval_query_vi": classification.retrieval_query_vi,
                 "wants_web_search": classification.wants_web_search,
-                "event_request": self._event_request(state, classification),
+                "event_request": event_request,
+                "image_sources": sources,
                 **self._event_names(state, classification),
                 "event_scene": classification.event_scene,
                 "recognized_person": (
@@ -1707,6 +1748,7 @@ class AskService:
                 state.get("attachments"),
                 asker,
                 recognized=state.get("recognized_person") or "",
+                image_sources=state.get("image_sources") or (),
             )
             self._log_node(
                 "web_query",
@@ -1717,6 +1759,39 @@ class AskService:
                 "web_need": written.need,
                 "token_usage": state.get("token_usage", TokenUsage()) + usage,
             }
+            # A name only the reader cleared as typed by the user, or one the
+            # guard calls protected, is held back (WebQuery.agreed_with).
+            guard_names = tuple(state.get("event_names") or ())
+            if (
+                disputed := written.disputed(guard_names)
+            ) and self.settings.web_query_tiebreak_model:
+                # The guard (a lite model) did not agree that a name the user
+                # typed is one of a case in the news: a stronger model reads
+                # the turn again, and its agreement stands for the guard's.
+                second, second_usage = self.web_query.write(
+                    state.get("question", ""),
+                    state.get("guard_history_text", ""),
+                    state.get("attachments"),
+                    asker,
+                    recognized=state.get("recognized_person") or "",
+                    image_sources=state.get("image_sources") or (),
+                    model=self.settings.web_query_tiebreak_model,
+                )
+                purpose_state["token_usage"] = purpose_state["token_usage"] + second_usage
+                confirmed = {
+                    name for name, who, sure in second.names
+                    if who == "nguoi_dung_neu" and sure
+                }
+                self._log_node(
+                    "web_query_tiebreak",
+                    f"disputed={len(disputed)} confirmed={len(confirmed)} failed={second.failed}",
+                )
+                if not second.failed:
+                    guard_names += tuple(
+                        (name, "nguoi_dung_neu") for name in disputed
+                        if any(_same_name(name, other) for other in confirmed)
+                    )
+            written = written.agreed_with(guard_names)
             queries = [query] if (query := written.sendable(asker)) else []
             guard_saw_nothing = not (
                 state.get("attachments")
@@ -1814,6 +1889,8 @@ class AskService:
         question = state["question"]
         if recognized := (state.get("recognized_person") or "").strip():
             question = f"{question}\n{RECOGNIZED_NOTE.format(name=recognized)}"
+        elif sources := state.get("image_sources"):
+            question = f"{question}\n{IMAGE_SOURCE_NOTE.format(sources=_source_lines(sources))}"
         if self._clarify_mode(state) == ClarifyMode.ANSWER_NOW:
             # The user is answering our clarifying question: point the
             # answer at the legal question it completes.
@@ -2199,6 +2276,37 @@ class AskService:
             last is not None and history[last].status == AskStatus.CLARIFY.value
         )
         return request if request == "ask_name" and not clarified else "none"
+
+    def _image_sources(
+        self, state: RAGState, classification: IntentClassification
+    ) -> tuple[ImageSource, ...]:
+        """News and state pages that published the attached photo, or ().
+
+        The photo leaves for Google Cloud Vision only when all hold: a LEGAL
+        question about a case in the news ("ask_name", or "search" with no
+        name found); the attachment is a photo of people or a scene
+        ("public_event"/"other": never what the guard calls
+        "private_document", a paper, a chat or a social media post); nobody was recognised; and web search
+        is on. What comes back is only the papers' pages (ImageSourceService)."""
+        if not (self.image_sources.enabled and self.web_search.enabled):
+            return ()
+        if classification.intent != AskIntent.LEGAL:
+            return ()
+        if classification.attachment_kind not in ("public_event", "other"):
+            return ()
+        if classification.recognized_person:
+            return ()
+        request = classification.event_request
+        if not (
+            request == "ask_name"
+            or (request == "search" and not classification.event_names)
+        ):
+            return ()
+        images = [a.image_bytes for a in state.get("attachments") or [] if a.image_bytes]
+        if len(images) != 1:
+            # Several photos: which one the question is about is not known.
+            return ()
+        return tuple(self.image_sources.find(images[0]))
 
     def _event_names(self, state: RAGState, classification: IntentClassification) -> dict:
         """event_names, web_query_vi and retrieval_query_vi as the guard

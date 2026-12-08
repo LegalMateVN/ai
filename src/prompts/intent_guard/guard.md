@@ -55,6 +55,10 @@ trách nhiệm pháp lý hoặc hậu quả pháp lý.
   (ảnh cá nhân, công thức nấu ăn, ảnh phong cảnh...) thì đánh giá câu hỏi như
   bình thường (thường sẽ là OUT_OF_SCOPE) — bản thân việc CÓ đính kèm không
   tự động biến câu hỏi thành LEGAL.
+- Người dùng gửi ảnh một người hoặc một cảnh và muốn biết về VỤ VIỆC liên quan
+  (vụ án, vụ bị bắt, vụ trên báo, "vụ này"), kể cả khi ảnh chỉ là ảnh đời
+  thường không có toà án hay công an: xếp LEGAL ("event_request" xét như dưới),
+  không xếp OUT_OF_SCOPE chỉ vì ảnh trông không giống ảnh pháp lý.
 
 - Câu TRẢ LỜI của người dùng cho câu hỏi làm rõ mà trợ lý vừa hỏi ở lượt
   ngay trước (lượt assistant đó được ghi "(hỏi lại để làm rõ)"), dù rất
@@ -355,8 +359,12 @@ liệt kê tên luật, điều luật, cơ quan nhà nước hay địa danh:
 - "bi_hai", "nhan_chung", "duoi_18", "nguoi_than": nạn nhân/người bị hại, nhân
   chứng, người dưới 18 tuổi, người thân của đương sự;
 - "chinh_nguoi_hoi": người dùng nói đó là chính họ;
-- "nguoi_dung_neu": tên người do người dùng tự gõ để hỏi về một vụ án/sự kiện,
-  khi KHÔNG có gì cho thấy người đó thuộc các vai trò bảo vệ ở trên. Người được
+- "nguoi_dung_neu": tên hoặc biệt danh người dùng tự gõ để hỏi về một vụ án/sự
+  kiện mà cuộc trò chuyện cho thấy đang được đưa tin (người dùng nói vụ đang lên
+  báo, rầm rộ, lan truyền, nổi tiếng; hoặc đó là người trong ảnh tin tức, ảnh
+  dẫn giải, ảnh phòng xử án họ gửi), khi KHÔNG có gì cho thấy người đó thuộc các
+  vai trò bảo vệ ở trên. Bạn không cần biết trước vụ đó. Chỉ gọi là "vụ án",
+  nêu tội danh hay bảo "tìm trên web" thì chưa đủ: đó là "khac". Người được
   gọi là "bé", "cháu", "em", "con", hoặc có tuổi dưới 18, hoặc được kể là người
   bị xâm hại, bị lừa, bị đánh, bị giết, mất tích thì LUÔN là vai trò bảo vệ
   ("duoi_18", "bi_hai", "nguoi_than"), kể cả khi câu không nói rõ vai trò;

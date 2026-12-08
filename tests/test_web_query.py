@@ -26,6 +26,22 @@ def test_a_name_the_press_named_is_sent():
     assert reading.sendable() == "vụ Trịnh Văn Quyết FLC xét xử"
 
 
+def test_a_name_the_user_typed_for_a_case_in_the_news_is_sent():
+    # A nickname or a case too new for the model to know: the user said it is
+    # in the press, so the name they typed may be searched.
+    reading = WebQuery(
+        purpose="tra_tin",
+        names=[("Mr Pip", "nguoi_dung_neu", True)],
+        query="vụ án Mr Pip bị bắt",
+    )
+    assert reading.sendable() == "vụ án Mr Pip bị bắt"
+
+
+def test_a_user_typed_name_the_model_is_unsure_of_is_held_back():
+    reading = WebQuery(names=[("Mr Pip", "nguoi_dung_neu", False)], query="vụ án Mr Pip")
+    assert reading.sendable() == ""
+
+
 @pytest.mark.parametrize("who", ["nguoi_hoi", "nguoi_nha", "nan_nhan", "tre_em", "chua_ro"])
 def test_a_name_not_cleared_holds_the_query_back(who):
     reading = WebQuery(names=[("Lê Thị Hoa", who, True)], query="vụ Lê Thị Hoa bị đánh")
@@ -143,14 +159,19 @@ def test_a_failed_call_sends_nothing(dummy_settings_env, monkeypatch):
 recognized_seen: list[str] = []
 
 
+sources_seen: list = []
+
+
 def _turn(monkeypatch, reading, **state):
     service = AskService()
     calls, queries = [], []
     recognized_seen.clear()
+    sources_seen.clear()
 
-    def write(question, history_text="", attachments=None, asker="", recognized=""):
+    def write(question, history_text="", attachments=None, asker="", recognized="", image_sources=()):
         calls.append((question, history_text, asker))
         recognized_seen.append(recognized)
+        sources_seen.append(tuple(image_sources))
         return reading, TokenUsage()
 
     monkeypatch.setattr(service.web_query, "write", write)
@@ -270,3 +291,65 @@ def test_a_recognised_public_figure_is_named_as_recognised_in_the_answer(dummy_s
     assert "Người trong ảnh có vẻ là Trương Mỹ Lan" in question
     plain = service._question_for_answer({"question": "cho tôi thông tin về vụ này"}, True)
     assert plain == "cho tôi thông tin về vụ này"
+
+
+# --- A second opinion on names the user typed -------------------------------
+
+
+def test_a_user_typed_name_needs_the_guard_to_agree():
+    reading = WebQuery(purpose="tra_tin", names=[("Mr Pip", "nguoi_dung_neu", True)], query="vụ án Mr Pip")
+    assert reading.agreed_with((("mr pip", "nguoi_dung_neu"),)).sendable() == "vụ án Mr Pip"
+    assert reading.agreed_with(()).sendable() == ""
+    assert reading.agreed_with((("Mr Pip", "khac"),)).sendable() == ""
+
+
+@pytest.mark.parametrize("role", ["duoi_18", "bi_hai", "nguoi_than", "nhan_chung", "chinh_nguoi_hoi"])
+def test_a_name_the_guard_protects_is_never_sent(role):
+    reading = WebQuery(
+        purpose="tra_tin", names=[("Trần Gia Hân", "bao_chi_neu", True)], query="vụ bé Trần Gia Hân"
+    )
+    assert reading.agreed_with((("Trần Gia Hân", role),)).sendable() == ""
+    # Even one the reader did not list.
+    unlisted = WebQuery(purpose="tra_tin", query="vụ tran gia han bị bạo hành")
+    assert unlisted.agreed_with((("Trần Gia Hân", role),)).sendable() == ""
+
+
+def test_a_press_name_needs_no_agreement():
+    reading = WebQuery(purpose="tra_tin", names=[("Trịnh Văn Quyết", "bao_chi_neu", True)], query="vụ Trịnh Văn Quyết")
+    assert reading.agreed_with(()).sendable() == "vụ Trịnh Văn Quyết"
+
+
+def test_a_disputed_name_is_one_the_guard_neither_agrees_with_nor_protects():
+    reading = WebQuery(names=[("Mr Pip", "nguoi_dung_neu", True), ("Lê Thị Hoa", "nguoi_dung_neu", True)])
+    assert reading.disputed((("Mr Pip", "khac"), ("Lê Thị Hoa", "duoi_18"))) == ["Mr Pip"]
+    assert reading.disputed((("Mr Pip", "nguoi_dung_neu"), ("Lê Thị Hoa", "bi_hai"))) == []
+
+
+def _tiebreak(monkeypatch, second):
+    service = AskService()
+    service.settings.web_query_tiebreak_model = "big"
+    first = WebQuery(purpose="tra_tin", names=[("Mr Pip", "nguoi_dung_neu", True)], query="vụ án Mr Pip")
+    models, queries = [], []
+
+    def write(*args, model="", **kwargs):
+        models.append(model)
+        return (second if model else first), TokenUsage()
+
+    monkeypatch.setattr(service.web_query, "write", write)
+    monkeypatch.setattr(service.web_search, "search", lambda q: queries.append(q) or [])
+    monkeypatch.setattr(service, "_case_law", lambda state: [])
+    service._web_search_node({"question": "vụ Mr Pip rầm rộ", "event_names": (("Mr Pip", "khac"),)})
+    return models, queries
+
+
+def test_the_stronger_reading_settles_a_disputed_name(dummy_settings_env, monkeypatch):
+    models, queries = _tiebreak(monkeypatch, WebQuery(names=[("Mr Pip", "nguoi_dung_neu", True)]))
+    assert models == ["", "big"] and queries == ["vụ án Mr Pip"]
+
+
+@pytest.mark.parametrize(
+    "second", [WebQuery(names=[("Mr Pip", "chua_ro", False)]), WebQuery(failed=True)]
+)
+def test_without_the_stronger_reading_the_name_is_held(dummy_settings_env, monkeypatch, second):
+    _, queries = _tiebreak(monkeypatch, second)
+    assert queries == []
