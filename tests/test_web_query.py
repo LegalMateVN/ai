@@ -159,14 +159,19 @@ def test_a_failed_call_sends_nothing(dummy_settings_env, monkeypatch):
 recognized_seen: list[str] = []
 
 
+sources_seen: list = []
+
+
 def _turn(monkeypatch, reading, **state):
     service = AskService()
     calls, queries = [], []
     recognized_seen.clear()
+    sources_seen.clear()
 
-    def write(question, history_text="", attachments=None, asker="", recognized=""):
+    def write(question, history_text="", attachments=None, asker="", recognized="", image_sources=()):
         calls.append((question, history_text, asker))
         recognized_seen.append(recognized)
+        sources_seen.append(tuple(image_sources))
         return reading, TokenUsage()
 
     monkeypatch.setattr(service.web_query, "write", write)
@@ -286,3 +291,29 @@ def test_a_recognised_public_figure_is_named_as_recognised_in_the_answer(dummy_s
     assert "Người trong ảnh có vẻ là Trương Mỹ Lan" in question
     plain = service._question_for_answer({"question": "cho tôi thông tin về vụ này"}, True)
     assert plain == "cho tôi thông tin về vụ này"
+
+
+# --- A second opinion on names the user typed -------------------------------
+
+
+def test_a_user_typed_name_needs_the_guard_to_agree():
+    reading = WebQuery(purpose="tra_tin", names=[("Mr Pip", "nguoi_dung_neu", True)], query="vụ án Mr Pip")
+    assert reading.agreed_with((("mr pip", "nguoi_dung_neu"),)).sendable() == "vụ án Mr Pip"
+    assert reading.agreed_with(()).sendable() == ""
+    assert reading.agreed_with((("Mr Pip", "khac"),)).sendable() == ""
+
+
+@pytest.mark.parametrize("role", ["duoi_18", "bi_hai", "nguoi_than", "nhan_chung", "chinh_nguoi_hoi"])
+def test_a_name_the_guard_protects_is_never_sent(role):
+    reading = WebQuery(
+        purpose="tra_tin", names=[("Trần Gia Hân", "bao_chi_neu", True)], query="vụ bé Trần Gia Hân"
+    )
+    assert reading.agreed_with((("Trần Gia Hân", role),)).sendable() == ""
+    # Even one the reader did not list.
+    unlisted = WebQuery(purpose="tra_tin", query="vụ tran gia han bị bạo hành")
+    assert unlisted.agreed_with((("Trần Gia Hân", role),)).sendable() == ""
+
+
+def test_a_press_name_needs_no_agreement():
+    reading = WebQuery(purpose="tra_tin", names=[("Trịnh Văn Quyết", "bao_chi_neu", True)], query="vụ Trịnh Văn Quyết")
+    assert reading.agreed_with(()).sendable() == "vụ Trịnh Văn Quyết"
