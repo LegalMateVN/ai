@@ -25,13 +25,24 @@ Trả về:
   - "nguoi_nha": người nhà, người quen, hàng xóm, đồng nghiệp của người hỏi;
   - "nan_nhan": nạn nhân, người bị hại, người mất tích, nhân chứng;
   - "tre_em": người dưới 18 tuổi;
+  - "nguoi_dung_neu": tên hoặc biệt danh người dùng TỰ GÕ để hỏi tin một vụ việc,
+    CHỈ KHI cuộc trò chuyện cho thấy RÕ vụ đó đang được đưa tin công khai: người
+    dùng nói vụ đang lên báo, lên tin tức, lan truyền trên mạng, "rầm rộ", "nổi
+    tiếng", "ai cũng biết"; hoặc họ nêu tên người trong ảnh tin tức, ảnh bị dẫn
+    giải, ảnh phòng xử án mà họ gửi. Thêm vào đó, không có gì cho thấy người đó
+    là người nhà, người quen, nạn nhân, trẻ em hay chính người hỏi. Bạn không cần
+    biết trước vụ đó: vụ mới mấy ngày nay hay biệt danh ("mr pip") vẫn là
+    "nguoi_dung_neu". Chỉ gọi là "vụ án", nêu tội danh hay nơi xảy ra, hay bảo
+    "tìm trên web" thì CHƯA ĐỦ (vd "tìm trên web vụ bà Nguyễn Thị X lừa đảo ở Huế"
+    là "chua_ro"); câu chỉ hỏi "X là ai", "thông tin về người X" cũng là "chua_ro";
   - "chua_ro": không biết là ai, hoặc chưa biết có phải người đã lên báo không.
   và "sure": true chỉ khi ngữ cảnh cho thấy rõ.
   "bao_chi_neu" kèm "sure" true CHỈ khi: tệp/ảnh là bài báo hay văn bản nhà nước
   nêu tên người đó; hoặc bạn thật sự biết vụ đó đã được báo chí đưa tin rộng rãi
-  với đúng tên người đó (vd "vụ Trương Mỹ Lan giờ sao"). Người dùng gọi là "vụ
-  án" hay bảo "tìm trên web" KHÔNG đủ để coi là đã lên báo. Tên bạn không nhận
-  ra là của một vụ đã đưa tin là "chua_ro", "sure" false. Người được kể là bị
+  với đúng tên người đó (vd "vụ Trương Mỹ Lan giờ sao"). Tên bạn không nhận ra
+  nhưng người dùng tự gõ để hỏi tin một vụ trên báo là "nguoi_dung_neu" (xem
+  trên), không phải "bao_chi_neu"; chỉ gọi là "vụ án" hay bảo "tìm trên web" mà
+  không có gì cho thấy đó là vụ trên báo thì là "chua_ro", "sure" false. Người được kể là bị
   đánh, bị lừa, bị hại, mất tích, bị xâm hại là "nan_nhan" dù câu hỏi gọi là
   "vụ án ...". Một người có thể vừa là bị cáo trên báo vừa là trẻ em hay nạn
   nhân: chọn vai được bảo vệ. Khi phân vân, chọn vai được bảo vệ hoặc
@@ -44,14 +55,17 @@ Trả về:
   5–20 từ, đủ chi tiết để tìm đúng (tên vụ, tổ chức, nơi chốn, năm, tội danh, chi
   tiết sự việc). Với "xu_ly": tìm theo chủ đề pháp lý, thuật ngữ chuẩn, không tên
   người. Với "tra_tin": tìm đúng vụ đó, CHỈ được chứa tên có "who" là
-  "bao_chi_neu" và "sure" true. Không bao giờ chứa tên khác hay mục trong
+  "bao_chi_neu" hoặc "nguoi_dung_neu" và "sure" true; với tên "nguoi_dung_neu"
+  viết như người dùng gõ, thêm dấu nếu chắc, kèm chủ đề (vd "vụ án Mr Pip bị bắt"). Không bao giờ chứa tên khác hay mục trong
   "private". Câu hỏi nối tiếp thì ghép chủ đề từ lịch sử vào. Để "" khi không có
   gì để tìm mà không lộ thông tin riêng.
 - "need": điều cần hỏi người dùng để tìm được, hoặc "":
   - "ai": chưa rõ một người được nhắc là ai (người trên báo hay người nhà);
   - "chi_tiet": hỏi tin một vụ nhưng chưa đủ chi tiết để tìm đúng vụ (thiếu tên
     vụ, nơi, năm, tội danh).
-  Đừng hỏi điều lịch sử cho thấy đã hỏi rồi.
+  Đừng hỏi điều lịch sử cho thấy đã hỏi rồi. Khi "query" khác "" thì "need" là
+  "": cứ tìm, đừng hỏi thêm. Người dùng đã nói họ chỉ biết bấy nhiêu thì đừng
+  hỏi thêm chi tiết đó nữa.
 
 [NGƯỜI ĐANG HỎI]
 {asker}

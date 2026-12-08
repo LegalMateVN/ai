@@ -203,7 +203,8 @@ EVENT_UNVERIFIED_NOTE = (
     "VIẾT gì, mỗi ý đều gắn với \"ảnh ghi\", không viết như sự việc đã xảy ra "
     "(không viết \"đã bị khởi tố\", \"đã chiếm đoạt\"). Không nêu tên nạn nhân, "
     "người dưới 18 tuổi, nhân chứng, người thân. Khuyên đối chiếu báo chính thống "
-    "hoặc cơ quan chức năng. Không nói về \"hệ thống\" hay cách tìm kiếm.)"
+    "hoặc cơ quan chức năng. Không nói về \"hệ thống\" hay cách tìm kiếm. Lịch sử "
+    "đã tả ảnh hay đã có lời báo này thì không nhắc lại: chỉ nói điều mới.)"
 )
 # The same when the case was not looked up at all: a picture the guard took for
 # a private paper, or web search being off.
@@ -213,7 +214,8 @@ EVENT_UNSEARCHED_NOTE = (
     "Chỉ nêu ảnh/tệp VIẾT gì, mỗi ý đều gắn với \"ảnh ghi\", không viết như sự việc "
     "đã xảy ra (không viết \"đã bị khởi tố\", \"đã chiếm đoạt\"). Không nêu tên nạn "
     "nhân, người dưới 18 tuổi, nhân chứng, người thân. Khuyên đối chiếu báo chính "
-    "thống hoặc cơ quan chức năng. Không nói về \"hệ thống\" hay cách tìm kiếm.)"
+    "thống hoặc cơ quan chức năng. Không nói về \"hệ thống\" hay cách tìm kiếm. "
+    "Lịch sử đã tả ảnh hay đã có lời báo này thì không nhắc lại: chỉ nói điều mới.)"
 )
 
 # Added to the question when the guard recognised a public figure in a photo
@@ -247,7 +249,8 @@ WEB_NEED = {
 # may not leave (WebQuery.sendable): the user is asked for what is missing.
 EVENT_TOO_VAGUE_NOTE = (
     "(Chưa tìm vì {need}. Cuối câu trả lời, hỏi người dùng đúng điều đó một cách "
-    "tự nhiên; không hỏi lại điều lịch sử cho thấy đã hỏi.)"
+    "tự nhiên; không hỏi lại điều lịch sử cho thấy đã hỏi, và không hỏi điều người "
+    "dùng đã nói là không biết.)"
 )
 
 # Translating thought-summary headings for the stream's status line (see

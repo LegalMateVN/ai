@@ -22,8 +22,10 @@ from src.schemas.token_usage import TokenUsage, usage_from_response
 from src.services.attachment_service import ResolvedAttachment, build_multimodal_contents
 
 WEB_QUERY_PROMPT = load_prompt("intent_guard/web_query.md")
-# "who" of a name that may be searched (with "sure").
-CLEARED = "bao_chi_neu"
+# "who" of a name that may be searched (with "sure"): one the press has
+# named, or one the user typed to ask for news of a case in the press (a new
+# case or a nickname the model cannot know).
+CLEARED = ("bao_chi_neu", "nguoi_dung_neu")
 NEEDS = ("ai", "chi_tiet")
 WEB_QUERY_SCHEMA = types.Schema(
     type=types.Type.OBJECT,
@@ -39,7 +41,7 @@ WEB_QUERY_SCHEMA = types.Schema(
                     "name": types.Schema(type=types.Type.STRING),
                     "who": types.Schema(
                         type=types.Type.STRING,
-                        enum=[CLEARED, "nguoi_hoi", "nguoi_nha", "nan_nhan", "tre_em", "chua_ro"],
+                        enum=[*CLEARED, "nguoi_hoi", "nguoi_nha", "nan_nhan", "tre_em", "chua_ro"],
                     ),
                     "sure": types.Schema(type=types.Type.BOOLEAN),
                 },
@@ -77,7 +79,7 @@ class WebQuery:
     def withheld(self, asker: str = "") -> list[str]:
         """What must not leave: every name not cleared, every private
         detail, the asker's own name."""
-        held = [name for name, who, sure in self.names if not (who == CLEARED and sure)]
+        held = [name for name, who, sure in self.names if not (who in CLEARED and sure)]
         held += self.private
         if asker.strip():
             held.append(asker)
