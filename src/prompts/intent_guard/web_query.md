@@ -76,6 +76,15 @@ Trả về:
 tên trong một vụ việc công khai. Nếu có tên ở đây: ghi tên đó là
 "bao_chi_neu", "sure" true, và câu tìm "tra_tin" tìm đúng vụ của người đó.)
 
+[BÀI BÁO ĐÃ ĐĂNG ẢNH NÀY]
+{image_sources}
+(Tiêu đề các trang báo, trang nhà nước đã đăng đúng ảnh người dùng gửi, tìm bằng
+ảnh. Nếu có: coi như tệp/ảnh là bài báo đó. Tên trong tiêu đề xếp vai như tên
+trong một bài báo: bị can, bị cáo, quan chức, người nổi tiếng mà tiêu đề nêu là
+"bao_chi_neu", "sure" true; nạn nhân, người bị hại, trẻ em, nhân chứng theo vai
+được bảo vệ. Câu tìm "tra_tin" tìm đúng vụ trong các tiêu đề đó; các tiêu đề
+nói về những vụ khác nhau thì theo vụ mà nhiều tiêu đề nói tới nhất.)
+
 [LỊCH SỬ HỘI THOẠI]
 {history_text}
 

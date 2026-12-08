@@ -246,6 +246,33 @@ class Settings(BaseSettings):
     web_search_timeout_seconds: float = 6.0
     web_search_cache_ttl_seconds: int = 6 * 3600
 
+    # Where a news photo was published (ImageSourceService, Google Cloud
+    # Vision web detection): only for a photo of people or a scene the user
+    # asks about as a case in the news, with no name in it. The photo itself
+    # is sent to Google Cloud. Auth: vision_api_key (a key restricted to
+    # Vision) or else the service account (GOOGLE_APPLICATION_CREDENTIALS).
+    image_source_enabled: bool = False
+    vision_api_key: str = ""
+    image_source_timeout_seconds: float = 6.0
+    image_source_max_pages: int = 5
+    image_source_cache_ttl_seconds: int = 6 * 3600
+    # Calls per calendar month, per process (the first 1,000 a month are
+    # free on Google Cloud).
+    image_source_monthly_cap: int = 900
+    # Pages kept besides any .gov.vn site: Vietnamese newspapers.
+    image_source_domains: list[str] = [
+        "vnexpress.net", "tuoitre.vn", "thanhnien.vn", "dantri.com.vn",
+        "vietnamnet.vn", "vtv.vn", "vov.vn", "nld.com.vn", "sggp.org.vn",
+        "cand.com.vn", "congan.com.vn", "anninhthudo.vn", "baomoi.com",
+        "laodong.vn", "tienphong.vn", "plo.vn", "phapluat.vn", "baophapluat.vn",
+        "lsvn.vn", "nhandan.vn", "qdnd.vn", "vietnamplus.vn", "zingnews.vn",
+        "znews.vn", "kenh14.vn", "24h.com.vn", "vtc.vn", "baotintuc.vn",
+        "nguoiduatin.vn", "vietnamnews.vn", "vneconomy.vn", "cafef.vn",
+        "baochinhphu.vn", "toquoc.vn", "doisongphapluat.com", "thanhnien.com.vn",
+        "baothanhhoa.vn", "baolamdong.vn", "baonghean.vn", "baodanang.vn",
+        "hanoimoi.vn", "kinhtedothi.vn", "giaoducthoidai.vn", "suckhoedoisong.vn",
+    ]
+
     retrieval_top_k: int = 5
     retrieval_knn_k: int = 10
     retrieval_num_candidates: int = 50

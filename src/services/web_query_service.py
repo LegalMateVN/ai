@@ -10,7 +10,7 @@ private detail it listed or the signed-in asker's own name is not sent.
 
 import json
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from google.genai import types
 
@@ -25,7 +25,12 @@ WEB_QUERY_PROMPT = load_prompt("intent_guard/web_query.md")
 # "who" of a name that may be searched (with "sure"): one the press has
 # named, or one the user typed to ask for news of a case in the press (a new
 # case or a nickname the model cannot know).
-CLEARED = ("bao_chi_neu", "nguoi_dung_neu")
+USER_NAMED = "nguoi_dung_neu"
+CLEARED = ("bao_chi_neu", USER_NAMED)
+# The guard's roles (guard.md "event_names"): which agree that a name the user
+# typed may be searched, and which protect a name from ever being sent.
+GUARD_CLEARED = ("nguoi_dung_neu", "bi_can_bi_cao", "quan_chuc", "ten_vu")
+GUARD_PROTECTED = ("bi_hai", "nhan_chung", "duoi_18", "nguoi_than", "chinh_nguoi_hoi")
 NEEDS = ("ai", "chi_tiet")
 WEB_QUERY_SCHEMA = types.Schema(
     type=types.Type.OBJECT,
@@ -76,6 +81,39 @@ class WebQuery:
     need: str = ""
     failed: bool = False
 
+    def agreed_with(self, guard_names) -> "WebQuery":
+        """A second opinion on the names the user typed (nguoi_dung_neu): the
+        guard reads the same turn on its own (IntentClassification.event_names).
+        Such a name is cleared only when the guard also lists it as asked
+        about by the user, a defendant, an official or a case; and any name
+        the guard gives a protected role (a child, a victim, a relative, the
+        asker) is held back, whatever this reading says."""
+        agreed, protected = set(), set()
+        for name, role in guard_names or ():
+            key = _plain(name)
+            if not key:
+                continue
+            if role in GUARD_CLEARED:
+                agreed.add(key)
+            elif role in GUARD_PROTECTED:
+                protected.add(key)
+
+        def same(name: str, keys: set[str]) -> bool:
+            plain = _plain(name)
+            return any(plain in key or key in plain for key in keys)
+
+        names = []
+        for name, who, sure in self.names:
+            if same(name, protected) or (who == USER_NAMED and not same(name, agreed)):
+                who, sure = "chua_ro", False
+            names.append((name, who, sure))
+        names += [
+            (name, "chua_ro", False)
+            for name, role in guard_names or ()
+            if role in GUARD_PROTECTED and _plain(name)
+        ]
+        return replace(self, names=names)
+
     def withheld(self, asker: str = "") -> list[str]:
         """What must not leave: every name not cleared, every private
         detail, the asker's own name."""
@@ -119,10 +157,13 @@ class WebQueryService:
         attachments: list[ResolvedAttachment] | None = None,
         asker: str = "",
         recognized: str = "",
+        image_sources=(),
     ) -> tuple[WebQuery, TokenUsage]:
         prompt = WEB_QUERY_PROMPT.format(
             asker=asker.strip() or "(chưa đăng nhập hoặc không rõ tên)",
             recognized=recognized.strip() or "(không có)",
+            image_sources="\n".join(f"- {s.site}: {s.title}" for s in image_sources)
+            or "(không có)",
             history_text=history_text.strip() or "(không có)",
             question=question,
         )
