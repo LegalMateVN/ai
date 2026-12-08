@@ -26,6 +26,22 @@ def test_a_name_the_press_named_is_sent():
     assert reading.sendable() == "vụ Trịnh Văn Quyết FLC xét xử"
 
 
+def test_a_name_the_user_typed_for_a_case_in_the_news_is_sent():
+    # A nickname or a case too new for the model to know: the user said it is
+    # in the press, so the name they typed may be searched.
+    reading = WebQuery(
+        purpose="tra_tin",
+        names=[("Mr Pip", "nguoi_dung_neu", True)],
+        query="vụ án Mr Pip bị bắt",
+    )
+    assert reading.sendable() == "vụ án Mr Pip bị bắt"
+
+
+def test_a_user_typed_name_the_model_is_unsure_of_is_held_back():
+    reading = WebQuery(names=[("Mr Pip", "nguoi_dung_neu", False)], query="vụ án Mr Pip")
+    assert reading.sendable() == ""
+
+
 @pytest.mark.parametrize("who", ["nguoi_hoi", "nguoi_nha", "nan_nhan", "tre_em", "chua_ro"])
 def test_a_name_not_cleared_holds_the_query_back(who):
     reading = WebQuery(names=[("Lê Thị Hoa", who, True)], query="vụ Lê Thị Hoa bị đánh")
