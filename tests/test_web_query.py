@@ -317,3 +317,39 @@ def test_a_name_the_guard_protects_is_never_sent(role):
 def test_a_press_name_needs_no_agreement():
     reading = WebQuery(purpose="tra_tin", names=[("Trịnh Văn Quyết", "bao_chi_neu", True)], query="vụ Trịnh Văn Quyết")
     assert reading.agreed_with(()).sendable() == "vụ Trịnh Văn Quyết"
+
+
+def test_a_disputed_name_is_one_the_guard_neither_agrees_with_nor_protects():
+    reading = WebQuery(names=[("Mr Pip", "nguoi_dung_neu", True), ("Lê Thị Hoa", "nguoi_dung_neu", True)])
+    assert reading.disputed((("Mr Pip", "khac"), ("Lê Thị Hoa", "duoi_18"))) == ["Mr Pip"]
+    assert reading.disputed((("Mr Pip", "nguoi_dung_neu"), ("Lê Thị Hoa", "bi_hai"))) == []
+
+
+def _tiebreak(monkeypatch, second):
+    service = AskService()
+    service.settings.web_query_tiebreak_model = "big"
+    first = WebQuery(purpose="tra_tin", names=[("Mr Pip", "nguoi_dung_neu", True)], query="vụ án Mr Pip")
+    models, queries = [], []
+
+    def write(*args, model="", **kwargs):
+        models.append(model)
+        return (second if model else first), TokenUsage()
+
+    monkeypatch.setattr(service.web_query, "write", write)
+    monkeypatch.setattr(service.web_search, "search", lambda q: queries.append(q) or [])
+    monkeypatch.setattr(service, "_case_law", lambda state: [])
+    service._web_search_node({"question": "vụ Mr Pip rầm rộ", "event_names": (("Mr Pip", "khac"),)})
+    return models, queries
+
+
+def test_the_stronger_reading_settles_a_disputed_name(dummy_settings_env, monkeypatch):
+    models, queries = _tiebreak(monkeypatch, WebQuery(names=[("Mr Pip", "nguoi_dung_neu", True)]))
+    assert models == ["", "big"] and queries == ["vụ án Mr Pip"]
+
+
+@pytest.mark.parametrize(
+    "second", [WebQuery(names=[("Mr Pip", "chua_ro", False)]), WebQuery(failed=True)]
+)
+def test_without_the_stronger_reading_the_name_is_held(dummy_settings_env, monkeypatch, second):
+    _, queries = _tiebreak(monkeypatch, second)
+    assert queries == []

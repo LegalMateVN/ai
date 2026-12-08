@@ -243,6 +243,13 @@ IMAGE_SOURCE_NOTE = (
 )
 
 
+def _same_name(a: str, b: str) -> bool:
+    from src.services.web_query_service import _plain
+
+    a, b = _plain(a), _plain(b)
+    return bool(a and b) and (a in b or b in a)
+
+
 def _source_lines(sources) -> str:
     return "\n".join(f"- {s.site}: {s.title}" for s in sources)
 
@@ -1754,7 +1761,37 @@ class AskService:
             }
             # A name only the reader cleared as typed by the user, or one the
             # guard calls protected, is held back (WebQuery.agreed_with).
-            written = written.agreed_with(state.get("event_names"))
+            guard_names = tuple(state.get("event_names") or ())
+            if (
+                disputed := written.disputed(guard_names)
+            ) and self.settings.web_query_tiebreak_model:
+                # The guard (a lite model) did not agree that a name the user
+                # typed is one of a case in the news: a stronger model reads
+                # the turn again, and its agreement stands for the guard's.
+                second, second_usage = self.web_query.write(
+                    state.get("question", ""),
+                    state.get("guard_history_text", ""),
+                    state.get("attachments"),
+                    asker,
+                    recognized=state.get("recognized_person") or "",
+                    image_sources=state.get("image_sources") or (),
+                    model=self.settings.web_query_tiebreak_model,
+                )
+                purpose_state["token_usage"] = purpose_state["token_usage"] + second_usage
+                confirmed = {
+                    name for name, who, sure in second.names
+                    if who == "nguoi_dung_neu" and sure
+                }
+                self._log_node(
+                    "web_query_tiebreak",
+                    f"disputed={len(disputed)} confirmed={len(confirmed)} failed={second.failed}",
+                )
+                if not second.failed:
+                    guard_names += tuple(
+                        (name, "nguoi_dung_neu") for name in disputed
+                        if any(_same_name(name, other) for other in confirmed)
+                    )
+            written = written.agreed_with(guard_names)
             queries = [query] if (query := written.sendable(asker)) else []
             guard_saw_nothing = not (
                 state.get("attachments")

@@ -114,6 +114,23 @@ class WebQuery:
         ]
         return replace(self, names=names)
 
+    def disputed(self, guard_names) -> list[str]:
+        """Names this reading cleared as typed by the user that the guard
+        neither agrees with nor protects: worth a second, stronger reading
+        (AskService._web_search_node)."""
+        keys = {_plain(n): role for n, role in guard_names or () if _plain(n)}
+
+        def role_of(name: str) -> str:
+            plain = _plain(name)
+            return next((r for k, r in keys.items() if plain in k or k in plain), "")
+
+        return [
+            name
+            for name, who, sure in self.names
+            if who == USER_NAMED and sure
+            and role_of(name) not in GUARD_CLEARED + GUARD_PROTECTED
+        ]
+
     def withheld(self, asker: str = "") -> list[str]:
         """What must not leave: every name not cleared, every private
         detail, the asker's own name."""
@@ -158,6 +175,7 @@ class WebQueryService:
         asker: str = "",
         recognized: str = "",
         image_sources=(),
+        model: str = "",
     ) -> tuple[WebQuery, TokenUsage]:
         prompt = WEB_QUERY_PROMPT.format(
             asker=asker.strip() or "(chưa đăng nhập hoặc không rõ tên)",
@@ -170,7 +188,7 @@ class WebQueryService:
         usage = TokenUsage()
         try:
             response = self.client.models.generate_content(
-                model=self.settings.web_query_model or self.settings.intent_guard_model,
+                model=model or self.settings.web_query_model or self.settings.intent_guard_model,
                 contents=build_multimodal_contents(
                     prompt, attachments, text_char_limit=ATTACHMENT_PREVIEW_CHARS
                 ),
@@ -179,11 +197,11 @@ class WebQueryService:
                     response_mime_type="application/json",
                     response_schema=WEB_QUERY_SCHEMA,
                     thinking_config=types.ThinkingConfig(
-                        thinking_budget=self.settings.web_query_thinking_budget
+                        thinking_budget=1024 if model else self.settings.web_query_thinking_budget
                     ),
-                    max_output_tokens=1024,
+                    max_output_tokens=4096 if model else 1024,
                     http_options=types.HttpOptions(
-                        timeout=int(self.settings.web_query_timeout_seconds * 1000)
+                        timeout=int((self.settings.web_query_tiebreak_timeout_seconds if model else self.settings.web_query_timeout_seconds) * 1000)
                     ),
                 ),
             )

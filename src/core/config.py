@@ -320,6 +320,11 @@ class Settings(BaseSettings):
     web_query_model: str = ""
     web_query_thinking_budget: int = 0
     web_query_timeout_seconds: float = 6.0
+    # When the guard does not agree that a name the user typed is one of a
+    # case in the news, this model reads the turn again and settles it
+    # (AskService._web_search_node). Empty = off: the name is held back.
+    web_query_tiebreak_model: str = "gemini-3.8-flash"
+    web_query_tiebreak_timeout_seconds: float = 15.0
 
     # Items of amending laws added next to the articles they change, at
     # most (amendment_resolver.py), not counting those the search found
