@@ -641,9 +641,9 @@ class AskService:
             # a separate node in the graph — it only ever runs once per
             # request, so there's no need for an extra node/edge just for
             # this. Merged with attachments carried over from earlier turns
-            # in this session — see _merge_attachments.
-            "attachments": self.attachment_service.resolve(
-                self._merge_attachments(attachments, history)
+            # in this session — see _resolve_attachments.
+            "attachments": self._resolve_attachments(
+                self._merge_attachments(attachments, history), attachments
             ),
         }
 
@@ -787,7 +787,9 @@ class AskService:
         )
         if needs_slow_read:
             yield {"type": "status", "text": "Đang đọc tệp đính kèm..."}
-        state["attachments"] = self.attachment_service.resolve(merged_attachments)
+        state["attachments"] = self._resolve_attachments(
+            merged_attachments, attachments
+        )
 
         state.update(self._intent_guard_node(state))
         intent_route = self._route_intent(state)
@@ -2287,7 +2289,13 @@ class AskService:
         name found); the attachment is a photo of people or a scene
         ("public_event"/"other": never what the guard calls
         "private_document", a paper, a chat or a social media post); nobody was recognised; and web search
-        is on. What comes back is only the papers' pages (ImageSourceService)."""
+        is on. What comes back is only the papers' pages (ImageSourceService).
+
+        Earlier messages' photos ride along with every question
+        (_merge_attachments), so the photo is the one the guard says the
+        question is about (image_ref, numbered as build_multimodal_contents
+        labels them), else the one sent with this question, else the only
+        one there is. Several and none pointed at: not looked up."""
         if not (self.image_sources.enabled and self.web_search.enabled):
             return ()
         if classification.intent != AskIntent.LEGAL:
@@ -2302,11 +2310,23 @@ class AskService:
             or (request == "search" and not classification.event_names)
         ):
             return ()
-        images = [a.image_bytes for a in state.get("attachments") or [] if a.image_bytes]
-        if len(images) != 1:
-            # Several photos: which one the question is about is not known.
-            return ()
-        return tuple(self.image_sources.find(images[0]))
+        photo = self._asked_photo(state, classification)
+        return tuple(self.image_sources.find(photo)) if photo else ()
+
+    @staticmethod
+    def _asked_photo(
+        state: RAGState, classification: IntentClassification
+    ) -> bytes | None:
+        """The photo the question asks about, or None (see _image_sources)."""
+        photos = [a for a in state.get("attachments") or [] if a.image_bytes]
+        if 1 <= classification.image_ref <= len(photos):
+            return photos[classification.image_ref - 1].image_bytes
+        new = [a for a in photos if not a.earlier]
+        if len(new) == 1:
+            return new[0].image_bytes
+        if not new and len(photos) == 1:
+            return photos[0].image_bytes
+        return None
 
     def _event_names(self, state: RAGState, classification: IntentClassification) -> dict:
         """event_names, web_query_vi and retrieval_query_vi as the guard
@@ -2508,6 +2528,20 @@ class AskService:
             reindexed.append(citation.model_copy(update={"index": new_index}))
 
         return "\n".join(reference_blocks), reindexed
+
+    def _resolve_attachments(
+        self,
+        merged: list[AttachmentInput],
+        current: list[AttachmentInput] | None,
+    ) -> list[ResolvedAttachment]:
+        """merged (_merge_attachments) resolved, each one marked whether it
+        came with an earlier message (ResolvedAttachment.earlier)."""
+        current_keys = {attachment.object_key for attachment in current or []}
+        earlier = [attachment.object_key not in current_keys for attachment in merged]
+        return [
+            resolved._replace(earlier=index < len(earlier) and earlier[index])
+            for index, resolved in enumerate(self.attachment_service.resolve(merged))
+        ]
 
     def _merge_attachments(
         self,

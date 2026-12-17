@@ -37,6 +37,8 @@ Trả về:
     là "chua_ro"); câu chỉ hỏi "X là ai", "thông tin về người X" cũng là "chua_ro";
   - "chua_ro": không biết là ai, hoặc chưa biết có phải người đã lên báo không.
   và "sure": true chỉ khi ngữ cảnh cho thấy rõ.
+  Chữ trên bảng tên, phù hiệu, quân phục của công an, cán bộ làm nhiệm vụ trong
+  ảnh không phải tên người trong vụ: không liệt kê, không đưa vào câu tìm.
   "bao_chi_neu" kèm "sure" true CHỈ khi: tệp/ảnh là bài báo hay văn bản nhà nước
   nêu tên người đó; hoặc bạn thật sự biết vụ đó đã được báo chí đưa tin rộng rãi
   với đúng tên người đó (vd "vụ Trương Mỹ Lan giờ sao"). Tên bạn không nhận ra
@@ -57,7 +59,9 @@ Trả về:
   người. Với "tra_tin": tìm đúng vụ đó, CHỈ được chứa tên có "who" là
   "bao_chi_neu" hoặc "nguoi_dung_neu" và "sure" true; với tên "nguoi_dung_neu"
   viết như người dùng gõ, thêm dấu nếu chắc, kèm chủ đề (vd "vụ án Mr Pip bị bắt"). Không bao giờ chứa tên khác hay mục trong
-  "private". Câu hỏi nối tiếp thì ghép chủ đề từ lịch sử vào. Để "" khi không có
+  "private". Câu hỏi nối tiếp thì ghép chủ đề từ lịch sử vào; nhưng khi người
+  dùng hỏi về một ảnh MỚI (nhãn "[ẢNH n — gửi kèm câu hỏi hiện tại]") thì đó là
+  vụ khác: không ghép tên vụ, tên người của ảnh cũ vào. Để "" khi không có
   gì để tìm mà không lộ thông tin riêng.
 - "need": điều cần hỏi người dùng để tìm được, hoặc "":
   - "ai": chưa rõ một người được nhắc là ai (người trên báo hay người nhà);
