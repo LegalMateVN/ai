@@ -159,3 +159,76 @@ def test_the_answer_names_the_papers_not_the_face(dummy_settings_env):
     )
     assert "bocongan.gov.vn: Khởi tố X" in question
     assert "không nói là nhận ra khuôn mặt" in question
+
+
+# --- Which photo, when earlier messages' photos ride along -------------------
+
+OLD = ResolvedAttachment("cu.jpg", "image/jpeg", b"old", None, earlier=True)
+NEW = ResolvedAttachment("moi.jpg", "image/jpeg", b"new", None)
+
+
+def test_the_photo_sent_with_the_question_is_looked_up(dummy_settings_env, monkeypatch):
+    service, looked = _ask(monkeypatch)
+    service._image_sources({"attachments": [OLD, OLD, NEW]}, _classification())
+    assert looked == [b"new"]
+
+
+def test_the_photo_the_guard_points_at_is_looked_up(dummy_settings_env, monkeypatch):
+    service, looked = _ask(monkeypatch)
+    third = ResolvedAttachment("3.jpg", "image/jpeg", b"third", None, earlier=True)
+    service._image_sources(
+        {"attachments": [OLD, OLD, third]}, _classification(image_ref=3)
+    )
+    assert looked == [b"third"]
+
+
+def test_a_lone_earlier_photo_is_still_looked_up(dummy_settings_env, monkeypatch):
+    service, looked = _ask(monkeypatch)
+    service._image_sources({"attachments": [OLD]}, _classification())
+    assert looked == [b"old"]
+
+
+def test_several_earlier_photos_and_none_pointed_at(dummy_settings_env, monkeypatch):
+    service, looked = _ask(monkeypatch)
+    assert service._image_sources({"attachments": [OLD, OLD]}, _classification()) == ()
+    assert looked == []
+
+
+def test_attachments_of_earlier_messages_are_marked(dummy_settings_env, monkeypatch):
+    from src.schemas.ask import AttachmentInput
+
+    service = AskService()
+    monkeypatch.setattr(
+        service.attachment_service,
+        "resolve",
+        lambda items: [ResolvedAttachment(a.file_name, a.mime_type, b"x", None) for a in items],
+    )
+
+    def item(key):
+        return AttachmentInput(objectKey=key, fileName=f"{key}.jpg", mimeType="image/jpeg")
+
+    current = [item("b")]
+    resolved = service._resolve_attachments([item("a"), item("b")], current)
+    assert [(r.file_name, r.earlier) for r in resolved] == [("a.jpg", True), ("b.jpg", False)]
+
+
+def test_photos_are_labelled_once_there_is_more_than_one():
+    from src.services.attachment_service import build_multimodal_contents
+
+    single = build_multimodal_contents("hỏi", [NEW])
+    assert len(single) == 2 and not isinstance(single[1], str)
+    labels = [
+        part
+        for part in build_multimodal_contents("hỏi", [OLD, NEW])
+        if isinstance(part, str) and part.startswith("[ẢNH")
+    ]
+    assert labels == ["[ẢNH 1 — gửi ở tin nhắn trước]", "[ẢNH 2 — gửi kèm câu hỏi hiện tại]"]
+
+
+@pytest.mark.parametrize(
+    "raw, expected", [(2, 2), ("1", 1), (3, 0), (0, 0), (True, 0), (None, 0), ("x", 0)]
+)
+def test_the_guards_photo_number_must_exist(raw, expected):
+    from src.services.intent_guard_service import _image_ref
+
+    assert _image_ref(raw, [OLD, NEW]) == expected

@@ -11,6 +11,8 @@ tảng). Hãy:
   người dùng có thể hỏi (vd hỏi về nấu ăn → nếu kinh doanh quán ăn thì cần
   giấy phép an toàn thực phẩm gì). Nếu không có góc nào hợp lý, nói ngắn gọn
   bạn có thể giúp những việc gì.
+- Lượt này bạn không được xem ảnh/tệp người dùng gửi: đừng tả hay đoán nội
+  dung ảnh, và đừng nói là bạn không xem hay không nhận diện được ảnh.
 - Ngắn gọn: 2–4 câu. Số lần đã nhận câu trả lời ngoài phạm vi trước đó trong
   phiên: {repeat_count} — nếu lớn hơn 0, đừng giới thiệu lại toàn bộ khả năng
   của bạn như lần trước.

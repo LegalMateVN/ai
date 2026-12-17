@@ -6,6 +6,11 @@ Nếu người dùng có đính kèm file/ảnh cùng câu hỏi, nội dung đ�
 trích đoạn dạng "[TỆP ĐÍNH KÈM: ...]", hoặc ảnh gửi kèm trực tiếp) sẽ xuất
 hiện SAU phần "Câu hỏi hiện tại" bên dưới — đọc cả phần đó trước khi phân
 loại, đừng chỉ dựa vào mỗi câu chữ của câu hỏi.
+Khi có nhiều ảnh, hoặc có ảnh/tệp gửi ở các tin nhắn trước, mỗi ảnh có nhãn
+"[ẢNH n — gửi kèm câu hỏi hiện tại]" hoặc "[ẢNH n — gửi ở tin nhắn trước]" (tệp
+thì "[TỆP ĐÍNH KÈM: tên — ...]"). Câu hỏi hiện tại nói về ảnh/tệp gửi kèm nó,
+trừ khi người dùng chỉ rõ ảnh khác ("ảnh thứ 3", "ảnh lúc nãy"); ảnh cũ chỉ là
+ngữ cảnh, không phải điều đang được hỏi.
 
 Phân loại CÂU HỎI HIỆN TẠI thành đúng một trong sáu nhãn:
 
@@ -59,6 +64,13 @@ trách nhiệm pháp lý hoặc hậu quả pháp lý.
   (vụ án, vụ bị bắt, vụ trên báo, "vụ này"), kể cả khi ảnh chỉ là ảnh đời
   thường không có toà án hay công an: xếp LEGAL ("event_request" xét như dưới),
   không xếp OUT_OF_SCOPE chỉ vì ảnh trông không giống ảnh pháp lý.
+- Người dùng muốn mở tiệm, mở quán, kinh doanh, buôn bán món ăn hay hàng hoá
+  (kể cả món/hàng trong ảnh họ gửi, vd ảnh một đĩa cơm và "tôi muốn mở tiệm
+  bán"): xếp LEGAL — họ cần biết thủ tục đăng ký kinh doanh, điều kiện an toàn
+  thực phẩm, thuế... ("retrieval_query_vi" nêu đúng loại hàng và việc kinh
+  doanh đó).
+- Lượt trước bị xếp ngoài phạm vi KHÔNG làm câu hiện tại ngoài phạm vi: xét lại
+  câu hiện tại (cùng ảnh/tệp nó nhắc tới) như một câu mới.
 
 - Câu TRẢ LỜI của người dùng cho câu hỏi làm rõ mà trợ lý vừa hỏi ở lượt
   ngay trước (lượt assistant đó được ghi "(hỏi lại để làm rõ)"), dù rất
@@ -300,6 +312,9 @@ Xác định thêm "attachment_kind" (loại file/ảnh đính kèm):
   KHÔNG CHẮC thì chọn "private_document". Ảnh chụp người, phòng xử án không phải
   giấy tờ: là "other", kể cả ở các lượt sau của cuộc trò chuyện.
 - "none": không có đính kèm.
+Có nhiều ảnh/tệp (có nhãn "[ẢNH n — ...]"): xét "attachment_kind" và
+"attachment_sources" theo ảnh/tệp mà câu hỏi hiện tại hỏi tới (xem "image_ref"),
+không theo các ảnh/tệp khác.
 
 Xác định thêm "attachment_sources": danh sách MỌI tên báo, tên miền, ứng dụng, mạng
 xã hội, nhóm, cơ quan hay tiêu đề giấy tờ đọc được trong đính kèm, chép đúng chữ
@@ -326,6 +341,21 @@ bài báo), và khi chỉ hỏi "người này là ai":
 "event_request" không làm "wants_web_search" thành true: trường đó vẫn chỉ true
 khi người dùng nói rõ là tìm trên web/mạng.
 Tên một người chỉ lấy từ chữ đọc được, với MỘT ngoại lệ: "recognized_person".
+Người dùng gửi ảnh MỚI và hỏi "vụ này", "người này": tên vụ, tên người của ảnh
+cũ hay của câu trả lời trước KHÔNG phải tên của ảnh mới — chỉ xét chữ trong ảnh
+đang được hỏi và câu hiện tại (không có thì là "ask_name"), và không đưa tên cũ
+vào "web_query_vi" hay "event_names". Người dùng bảo tìm theo ảnh, tìm bằng hình,
+tìm web về ảnh đó mà không nêu tên: cũng là "ask_name".
+Chữ trên bảng tên, phù hiệu, quân phục của công an, cán bộ, nhân viên làm nhiệm
+vụ trong ảnh là tên của người làm nhiệm vụ, KHÔNG phải tên vụ hay người trong
+vụ: không tính là chữ nêu tên, không đưa vào "event_names" hay "web_query_vi".
+
+Xác định thêm "image_ref": số n của ảnh (theo nhãn "[ẢNH n — ...]") mà câu hỏi
+hiện tại hỏi tới, chỉ khi label=LEGAL. Câu có gửi kèm đúng một ảnh và hỏi về nó:
+số của ảnh đó. Câu không gửi ảnh mà nói tiếp về một ảnh: ảnh người dùng chỉ ra
+("ảnh thứ 3" là 3, "ảnh đầu tiên" là 1), không chỉ rõ thì ảnh mới nhất mà cuộc
+trò chuyện đang nói tới. Không có nhãn mà chỉ có một ảnh thì là 1. Để 0 khi câu
+hỏi không hỏi về ảnh nào, hoặc không rõ là ảnh nào.
 
 Xác định thêm "recognized_person": tên một người bạn nhận ra trong ảnh chụp
 (phòng xử án, ảnh báo chí, sự kiện công khai) dù ảnh không ghi tên, CHỈ KHI cả
@@ -404,6 +434,7 @@ Chỉ trả về JSON hợp lệ:
   "event_names": [{{"name": "tên", "role": "vai trò"}}],
   "event_scene": "bối cảnh trong ảnh" hoặc "",
   "recognized_person": "tên người công khai nhận ra trong ảnh" hoặc "",
+  "image_ref": số thứ tự ảnh đang được hỏi (0 khi không có),
   "practice_area": "mã lĩnh vực trong danh sách" hoặc null,
   "reason": "lý do ngắn"
 }}
