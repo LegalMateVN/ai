@@ -45,6 +45,11 @@ class ResolvedAttachment(NamedTuple):
     # matching against the placeholder text. Not used in
     # generate/intent_guard (both only need extracted_text).
     error: str | None = None
+    # Attached to an earlier message of the session, not to the question
+    # being asked now (AskService._resolve_attachments): the prompt labels
+    # it so (build_multimodal_contents) and the photo lookup prefers the
+    # new one (AskService._image_sources).
+    earlier: bool = False
 
 
 class AttachmentService:
@@ -167,9 +172,21 @@ def build_multimodal_contents(
     if not attachments:
         return prompt
 
+    # Several photos, or files carried over from earlier messages: each one
+    # is labelled with its number and whether it came with this question,
+    # so "ảnh thứ 3" and "vụ này" point at the right one. A single file of
+    # a first message keeps the plain form.
+    labelled = any(a.earlier for a in attachments) or (
+        sum(a.image_bytes is not None for a in attachments) > 1
+    )
     contents: list = [prompt]
+    image_number = 0
     for attachment in attachments:
+        when = "gửi ở tin nhắn trước" if attachment.earlier else "gửi kèm câu hỏi hiện tại"
         if attachment.image_bytes is not None:
+            image_number += 1
+            if labelled:
+                contents.append(f"[ẢNH {image_number} — {when}]")
             contents.append(
                 types.Part.from_bytes(
                     data=attachment.image_bytes, mime_type=attachment.mime_type
@@ -179,7 +196,6 @@ def build_multimodal_contents(
             text = attachment.extracted_text or ""
             if text_char_limit is not None:
                 text = text[:text_char_limit]
-            contents[0] = (
-                f"{contents[0]}\n\n[TỆP ĐÍNH KÈM: {attachment.file_name}]\n{text}"
-            )
+            name = f"{attachment.file_name} — {when}" if labelled else attachment.file_name
+            contents[0] = f"{contents[0]}\n\n[TỆP ĐÍNH KÈM: {name}]\n{text}"
     return contents

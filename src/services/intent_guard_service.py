@@ -115,6 +115,10 @@ class IntentClassification(NamedTuple):
     # (guard.md "recognized_person"): a defendant or official widely
     # reported under that name. "" for anyone else.
     recognized_person: str = ""
+    # Which photo the question is about, numbered as the prompt labels them
+    # ("[ẢNH n — ...]", build_multimodal_contents); 0 = none or unclear.
+    # See AskService._image_sources.
+    image_ref: int = 0
 
 
 ATTACHMENT_KINDS = frozenset({"none", "private_document", "public_event", "other"})
@@ -189,6 +193,18 @@ def _web_query(raw: object, retrieval_query_vi: str) -> str:
     words = set(re.findall(r"\w+", unicodedata.normalize("NFC", retrieval_query_vi.lower())))
     stripped = {_bare(word) for word in words if _has_diacritics(word)} - words
     return "" if stripped & set(re.findall(r"\w+", query.lower())) else query
+
+
+def _image_ref(raw: object, attachments: list[ResolvedAttachment] | None) -> int:
+    """The photo number the guard gave, when there is such a photo; else 0."""
+    photos = sum(a.image_bytes is not None for a in attachments or [])
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return 0
+    try:
+        number = int(raw)
+    except ValueError:
+        return 0
+    return number if 1 <= number <= photos else 0
 
 
 def _one_of(raw: object, allowed: frozenset[str], default: str) -> str:
@@ -490,6 +506,11 @@ class IntentGuardService:
                         " ".join(str(data.get("recognized_person") or "").split())
                         if intent == AskIntent.LEGAL and attachments
                         else ""
+                    ),
+                    image_ref=(
+                        _image_ref(data.get("image_ref"), attachments)
+                        if intent == AskIntent.LEGAL
+                        else 0
                     ),
                 )
 
