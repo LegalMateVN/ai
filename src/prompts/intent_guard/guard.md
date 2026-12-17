@@ -312,6 +312,9 @@ Xác định thêm "attachment_kind" (loại file/ảnh đính kèm):
   KHÔNG CHẮC thì chọn "private_document". Ảnh chụp người, phòng xử án không phải
   giấy tờ: là "other", kể cả ở các lượt sau của cuộc trò chuyện.
 - "none": không có đính kèm.
+Có nhiều ảnh/tệp (có nhãn "[ẢNH n — ...]"): xét "attachment_kind" và
+"attachment_sources" theo ảnh/tệp mà câu hỏi hiện tại hỏi tới (xem "image_ref"),
+không theo các ảnh/tệp khác.
 
 Xác định thêm "attachment_sources": danh sách MỌI tên báo, tên miền, ứng dụng, mạng
 xã hội, nhóm, cơ quan hay tiêu đề giấy tờ đọc được trong đính kèm, chép đúng chữ
